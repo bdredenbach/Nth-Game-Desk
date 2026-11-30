@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<com.winlator.games.GameLibraryLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent">
+
+    <ImageView
+        android:id="@+id/library_scenery"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:scaleType="centerCrop"
+        android:importantForAccessibility="no" />
+
+    <ScrollView
+        android:id="@+id/library_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:fillViewport="true">
+
+        <LinearLayout
+            android:id="@+id/library_column"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingTop="16dp"
+            android:paddingBottom="24dp">
+
+            <LinearLayout
+                android:id="@+id/library_heading"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical"
+                android:paddingBottom="12dp">
+
+                <TextView
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/pc_games_heading"
+                    android:textColor="#FFFFFF"
+                    android:textSize="42sp"
+                    android:fontFamily="@font/barlow_condensed_bold"
+                    android:shadowColor="#E00B1021"
+                    android:shadowRadius="5"
+                    android:shadowDy="1" />
+
+                <TextView
+                    android:id="@+id/library_game_count"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:fontFamily="monospace"
+                    android:textColor="#E8F7FA"
+                    android:textSize="13sp"
+                    android:shadowColor="#F00B1021"
+                    android:shadowRadius="4"
+                    android:shadowDy="1" />
+            </LinearLayout>
+
+            <LinearLayout
+                android:id="@+id/library_entries"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+        </LinearLayout>
+    </ScrollView>
+</com.winlator.games.GameLibraryLayout>

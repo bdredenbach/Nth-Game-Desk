@@ -574,17 +574,41 @@ public class LibraryLaunchTest {
         root.measure(View.MeasureSpec.makeMeasureSpec(393, View.MeasureSpec.EXACTLY),
                 View.MeasureSpec.makeMeasureSpec(825, View.MeasureSpec.EXACTLY));
         root.layout(0, 0, 393, 825);
-        String preview = System.getenv("NTH_SHELF_PREVIEW");
-        if (preview != null) {
-            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(393, 825, android.graphics.Bitmap.Config.ARGB_8888);
-            root.draw(new android.graphics.Canvas(image));
-            try (OutputStream out = Files.newOutputStream(new File(preview).toPath())) {
-                assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
-            }
-        }
+        View scene = root.findViewById(com.winlator.R.id.library_scenery);
+        android.widget.ScrollView scroll = root.findViewById(com.winlator.R.id.library_scroll);
+        assertEquals(393, scene.getWidth());
+        assertEquals(scroll.getHeight(), scene.getHeight());
+        writeShelfPreview(root, "NTH_SHELF_PREVIEW");
         for (String name : new String[]{"Import game", "Steam", "Play", "Install"}) {
             Button action = button(root, name);
             assertTrue(name + (action == null ? " missing" : " shown=" + action.isShown() + " size=" + action.getWidth() + "x" + action.getHeight()), action != null && action.isShown() && action.getHeight() >= 48 && action.getWidth() >= 48);
+        }
+
+        // Resize the same activity, as happens on rotation or split-screen on this app.
+        root.measure(View.MeasureSpec.makeMeasureSpec(825, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(393, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 825, 393);
+        android.widget.ImageView art = (android.widget.ImageView)scene;
+        assertEquals(825, scene.getWidth());
+        assertTrue(art.getDrawable().getIntrinsicWidth() > art.getDrawable().getIntrinsicHeight());
+        writeShelfPreview(root, "NTH_SHELF_WIDE_PREVIEW");
+        int[] before = new int[2];
+        int[] after = new int[2];
+        scene.getLocationInWindow(before);
+        scroll.scrollTo(0, 300);
+        assertTrue(scroll.getScrollY() > 0);
+        scene.getLocationInWindow(after);
+        assertArrayEquals(before, after);
+    }
+
+    private static void writeShelfPreview(View root, String variable) throws IOException {
+        String path = System.getenv(variable);
+        if (path == null) return;
+        android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(
+                root.getWidth(), root.getHeight(), android.graphics.Bitmap.Config.ARGB_8888);
+        root.draw(new android.graphics.Canvas(image));
+        try (OutputStream out = Files.newOutputStream(new File(path).toPath())) {
+            assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
         }
     }
 }

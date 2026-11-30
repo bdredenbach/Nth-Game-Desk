@@ -366,4 +366,9 @@
     <string name="missing_pinned_game">This game is no longer in PC games. Import it again to use this shortcut.</string>
     <string name="missing_windows_shortcut">This Windows shortcut was moved or removed. Add its current entry from Shortcuts.</string>
     <string name="close_current_session">Close the current Windows session before opening a different game.</string>
+    <string name="pc_games_heading">PC games</string>
+    <plurals name="imported_game_count">
+        <item quantity="one">%d imported game</item>
+        <item quantity="other">%d imported games</item>
+    </plurals>
 </resources>

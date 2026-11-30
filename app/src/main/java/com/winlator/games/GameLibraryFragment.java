@@ -274,19 +274,31 @@ public final class GameLibraryFragment extends Fragment {
     private void showEpic(Container c) {
         File client=EpicClient.installed(driveC(c));
         List<String> choices=new ArrayList<>();
+        boolean openGl = EpicLaunch.prefersOpenGl(requireContext(), c.id, true);
         choices.add(client==null?"Install Epic launcher":"Open Epic launcher");
-        if (client!=null) choices.add("Add installed game to shelf");
+        if (client!=null) {
+            choices.add(openGl ? "Open Epic with Direct3D" : "Open Epic with OpenGL");
+            choices.add("Add installed game to shelf");
+        }
         String last=LastRun.read(requireContext(),EpicClient.ID);
         if (!last.isEmpty()) choices.add("Last run");
         new AlertDialog.Builder(requireContext()).setTitle("Epic Games Store · experimental")
                 .setItems(choices.toArray(new String[0]),(d,i)->{
                     switch(choices.get(i)) {
                         case "Install Epic launcher": installEpic(c); break;
-                        case "Open Epic launcher": launch(EpicClient.ID,c,client,false,0); break;
+                        case "Open Epic launcher": openEpic(c, client, openGl); break;
+                        case "Open Epic with Direct3D": openEpic(c, client, false); break;
+                        case "Open Epic with OpenGL": openEpic(c, client, true); break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
                         default: showReport("Epic last run",last);
                     }
                 }).setNegativeButton("Close",null).show();
+    }
+
+    private void openEpic(Container container, File client, boolean openGl) {
+        Intent intent = launchIntent(EpicClient.ID, container, client, false, 0);
+        intent.putExtra(EpicLaunch.OPENGL, openGl);
+        XServerDisplayActivity.startOrResume(requireActivity(), intent);
     }
 
     private void installEpic(Container c) {
@@ -313,6 +325,7 @@ public final class GameLibraryFragment extends Fragment {
         if (client==null) { tell("Install the Windows launcher using Epic on the shelf."); return; }
         Intent intent=launchIntent(game.folder.getName(),c,client,false,profile(game));
         intent.putExtra("nth_epic_uri",game.epicUri);
+        intent.putExtra(EpicLaunch.OPENGL, EpicLaunch.prefersOpenGl(requireContext(), c.id, false));
         XServerDisplayActivity.startOrResume(requireActivity(), intent);
     }
 

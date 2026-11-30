@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.12
+# Nth Game Desk 0.1.13
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -38,7 +38,7 @@ Use **Options → Restore saves** for the same shelf game. Select the save folde
 
 ## Epic Games Store (experimental)
 
-Open **Epic → Install Epic launcher** to download Epic’s official Windows MSI. Finish setup using the default launcher location and close the session. Under **Epic → Open Epic launcher**, sign in with Epic and install an owned Windows title on C:. Exit the Windows session, then use **Epic → Add installed game to shelf**. **Play** and Android pins reopen the selected title through the Epic launcher. The storefront opens the installed client directly from its Windows installation folder. If it closes before showing a launcher window, **Epic → Last run** shows the exit status and a summary from the current attempt. The first device check should use one single-player title and verify sign-in, download, gameplay and relaunch.
+Open **Epic → Install Epic launcher** to download Epic’s official Windows MSI. Finish setup using the default launcher location and close the session. Under **Epic → Open Epic launcher**, sign in with Epic and install an owned Windows title on C:. Exit the Windows session, then use **Epic → Add installed game to shelf**. **Play** and Android pins reopen the selected title through the Epic launcher. The storefront opens the installed client directly from its Windows installation folder. The first attempt uses Epic’s OpenGL renderer. The Epic menu also offers Direct3D. Once a launcher window appears, subsequent opens, shelf titles, and home-screen shortcuts reuse that renderer for this Windows drive. During an Epic update, Game Desk keeps the Windows display open when the launcher requests a restart. **Epic → Last run** records the renderer, whether the replacement window appeared, and the exit status when available. For an early exit with status 137, it also records the available Android memory before launch and after exit. The first device check should use one single-player title and verify sign-in, download, gameplay and relaunch.
 
 ## Steam
 
@@ -67,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+Version 0.1.13 passed all 81 automated checks, including renderer selection, existing home-screen shortcuts, and update window replacement, closure and timeout. Epic’s official 20.3.3 Windows client rendered its update prompt with `-opengl` in an offline x86-64 Wine guest. Clicking **Update** started a second `EpicGamesLauncher.exe` with `-ForcedRestart`. The original process exited with status 0, and the replacement displayed “Please wait while we start your update.” Update completion and sign-in on an Android device remain unverified.
 
 Version 0.1.12 passed 76 automated checks. The Epic regression opens the installed client from the shelf, verifies the Windows path and working directory, and checks early-exit reporting on Android API 28 and 35. A separate offline x86-64 Wine 10.0 guest opened a 614 × 346 window titled “Epic Games Launcher” with the official 20.3.3 executable and attempted to reach Epic’s account service. The Pixel 10 sign-in flow still needs an on-device check.
 

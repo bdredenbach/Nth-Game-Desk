@@ -105,6 +105,8 @@ import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import com.winlator.games.EpicLaunch;
+import com.winlator.games.EpicUpdateSession;
+import com.winlator.xserver.XClient;
 import com.winlator.games.LastRun;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -126,6 +128,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (activeLaunch != null) {
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
+                    || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
@@ -145,6 +148,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private DrawerLayout drawerLayout;
     private Container container;
     private XServer xServer;
+    private final EpicUpdateSession<XClient> epicUpdate = new EpicUpdateSession<>();
     private InputControlsManager inputControlsManager;
     private RootFS rootFS;
     private FrameRating frameRating;
@@ -317,7 +321,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             private boolean reportedWindow;
 
             private void observeWindow(Window window) {
-                if (reportedWindow || !window.isRenderable()) return;
+                if ((!storefront && reportedWindow) || !window.isRenderable()) return;
                 String windowClass = window.getClassName();
                 boolean ready = storefront ? EpicLaunch.isClientWindow(windowClass, window.getName(),
                         window.getWidth(), window.getHeight()) : !windowClass.isEmpty();
@@ -327,9 +331,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     flags[0] = true;
                 }
                 if (!ready) return;
+                if (storefront && epicUpdate.windowOpened(window.originClient, window.getProcessId())) {
+                    window.originClient.addOnDestroyListener(epicUpdate::disconnected);
+                }
+                if (reportedWindow) return;
                 String key = getIntent().getStringExtra("nth_game_id");
                 LastRun.record(XServerDisplayActivity.this, key, storefront ? "Epic launcher window opened"
                         : "First Windows window · " + windowClass);
+                if (storefront) EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
                 LastRun.clearPending(XServerDisplayActivity.this, key);
                 reportedWindow = true;
             }
@@ -444,6 +453,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        epicUpdate.cancel();
         startup.shutdown();
         ForegroundService.setPipMode(false);
         if (isFinishing() && !LastRun.hasFailure(this)) {
@@ -551,6 +561,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        epicUpdate.cancel();
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
 
@@ -644,7 +655,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
 
             if (epicStorefront != null) {
-                stage("Starting the installed Epic launcher directly");
+                stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
+                stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
                 if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh");
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
@@ -699,15 +711,42 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
-            String result = epicStorefront != null && LastRun.isPending(this, key)
-                    ? epicStorefront.startupFailure(status) : "Windows runtime exited with status " + status;
+            String restart = status == 0 && epicStorefront != null ? epicStorefront.latestRestart() : "";
+            boolean handoff = !restart.isEmpty();
+            EpicUpdateSession.Result updateResult = null;
+            while (!restart.isEmpty()) {
+                stage("Epic requested an update restart. Waiting for its replacement window.");
+                try {
+                    updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::logModified,
+                            () -> stage("Epic’s replacement launcher window opened."));
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (updateResult == EpicUpdateSession.Result.CANCELLED) return;
+                if (updateResult == EpicUpdateSession.Result.NO_WINDOW) break;
+                String next = epicStorefront.latestRestart();
+                restart = next.compareTo(restart) > 0 ? next : "";
+            }
+            final boolean missingUpdateWindow = updateResult == EpicUpdateSession.Result.NO_WINDOW;
+            String exit = handoff
+                    ? (missingUpdateWindow ? "Epic requested a restart. No replacement window appeared, and its launcher log was idle for 60 seconds."
+                            : "Epic’s replacement launcher closed its display connection.")
+                    : "Windows runtime exited with status " + status;
+            String result = !handoff && epicStorefront != null && LastRun.isPending(this, key)
+                    ? epicStorefront.startupFailure(status) : exit;
+            String memory = epicStorefront != null && status == 137
+                    ? "\nAndroid memory after Epic exited: " + EpicLaunch.availableMemory(this) : "";
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed()) return;
-                if (LastRun.isPending(this, key)) {
-                    LastRun.fail(this, key, result);
+                if (missingUpdateWindow) {
+                    LastRun.failAfterWindow(this, key, result);
+                    finish();
+                } else if (LastRun.isPending(this, key)) {
+                    LastRun.fail(this, key, result + memory);
                     finish();
                 } else {
-                    LastRun.record(this, key, "Windows runtime exited with status " + status);
+                    LastRun.record(this, key, exit + memory);
                     exit();
                 }
             });
@@ -1137,7 +1176,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     execPath = "C:\\windows\\system32\\msiexec.exe";
                 }
                 else if (com.winlator.games.GameImport.validEpicUri(intent.getStringExtra("nth_epic_uri"))) {
-                    execArgs = " \"" + intent.getStringExtra("nth_epic_uri") + "\"";
+                    String renderer = intent.getBooleanExtra(EpicLaunch.OPENGL, false) ? " -opengl" : "";
+                    execArgs = renderer + " \"" + intent.getStringExtra("nth_epic_uri") + "\"";
                 }
                 else if (execPath.toLowerCase(java.util.Locale.ROOT).endsWith(".lnk")) {
                     cmdArgs = "\""+execPath+"\"";

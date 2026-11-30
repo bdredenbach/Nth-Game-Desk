@@ -1,5 +1,7 @@
 package com.winlator.games;
 
+import android.app.ActivityManager;
+import android.content.Context;
 import android.content.Intent;
 
 import com.winlator.container.Container;
@@ -17,9 +19,13 @@ import java.util.regex.Pattern;
 
 /** A storefront session owns the Epic client process. Game shortcuts use the controller bridge. */
 public final class EpicLaunch {
+    public static final String OPENGL = "nth_epic_opengl";
+    private static final String RENDERER_PREFERENCES = "epic-renderer";
     public final File workingDirectory;
+    private final boolean openGl;
     private final String executable;
     private final File logFile;
+    private final long startedAt = System.currentTimeMillis();
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
@@ -35,8 +41,22 @@ public final class EpicLaunch {
                 && path != null && "EpicGamesLauncher.exe".equalsIgnoreCase(new File(path).getName());
     }
 
+    public static boolean prefersOpenGl(Context context, int container, boolean defaultValue) {
+        return context.getSharedPreferences(RENDERER_PREFERENCES, Context.MODE_PRIVATE)
+                .getBoolean(Integer.toString(container), defaultValue);
+    }
+
+    public static void rememberOpenedRenderer(Context context, Intent launch) {
+        int container = launch.getIntExtra("container_id", -1);
+        if (container >= 0 && isStorefront(launch)) {
+            context.getSharedPreferences(RENDERER_PREFERENCES, Context.MODE_PRIVATE).edit()
+                    .putBoolean(Integer.toString(container), launch.getBooleanExtra(OPENGL, true)).apply();
+        }
+    }
+
     public EpicLaunch(Intent intent, Container container) {
         String path = intent.getStringExtra("exec_path");
+        openGl = intent.getBooleanExtra(OPENGL, true);
         executable = WineUtils.unixToDOSPath(path, container);
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
@@ -46,7 +66,25 @@ public final class EpicLaunch {
     }
 
     public String[] wineArguments() {
+        if (openGl) return new String[]{"wine", executable, "-debuglogging", "-opengl"};
         return new String[]{"wine", executable, "-debuglogging"};
+    }
+
+    public String rendererName() {
+        return openGl ? "OpenGL" : "Direct3D";
+    }
+
+    public static String availableMemory(Context context) {
+        ActivityManager manager = context.getSystemService(ActivityManager.class);
+        if (manager == null) return "unavailable";
+        ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
+        try {
+            manager.getMemoryInfo(memory);
+        } catch (RuntimeException unavailable) {
+            return "unavailable";
+        }
+        if (memory.totalMem <= 0) return "unavailable";
+        return (memory.availMem / 1048576L) + " MiB available" + (memory.lowMemory ? " (Android low-memory flag set)" : "");
     }
 
     public static boolean isClientWindow(String windowClass, String title, int width, int height) {
@@ -75,21 +113,60 @@ public final class EpicLaunch {
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)
             return result + "\nEpic wrote no launcher log for this attempt.";
-        try (RandomAccessFile log = new RandomAccessFile(logFile, "r")) {
+        try {
+            String tail = newLogTail(logFile);
+            return result + "\n" + (tail.isEmpty() ? "Epic wrote no new launcher log entries." : summarize(tail));
+        } catch (IOException unavailable) {
+            return result + "\nEpic’s launcher log could not be read.";
+        }
+    }
+
+    // Wine may deliver the original exit after Epic has rotated that process's log.
+    // The timestamp identifies one restart even if the file moves during the handoff.
+    private static final Pattern RESTART = Pattern.compile(
+            "(?im)^\\[([0-9.:\\-]+)\\][^\\r\\n]*?(?:Application: Restarting (?:elevated |application )"
+                    + "|LogInit: Bootstrap shutdown: Set bShouldPrimeEms=true for restart)");
+
+    public long logModified() {
+        return logFile.lastModified();
+    }
+
+    public String latestRestart() {
+        String latest = restartIn(logFile);
+        File[] backups = logFile.getParentFile().listFiles((dir, name) ->
+                name.startsWith("EpicGamesLauncher-backup-") && name.endsWith(".log"));
+        if (backups != null) for (File file : backups) {
+            if (file.lastModified() >= startedAt) {
+                String stamp = restartIn(file);
+                if (stamp.compareTo(latest) > 0) latest = stamp;
+            }
+        }
+        return latest;
+    }
+
+    private String restartIn(File file) {
+        String latest = "";
+        try {
+            Matcher lines = RESTART.matcher(newLogTail(file));
+            while (lines.find()) latest = lines.group(1);
+        } catch (IOException unavailable) { /* A rotation can also remove the file mid-read. */ }
+        return latest;
+    }
+
+    private String newLogTail(File file) throws IOException {
+        BasicFileAttributes current = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
+        try (RandomAccessFile log = new RandomAccessFile(file, "r")) {
             long end = log.length();
             long start = 0;
             if (previousLog != null && end >= previousLog.size()
                     && java.util.Objects.equals(previousLog.fileKey(), current.fileKey())
-                    && previousHeader != null && java.util.Arrays.equals(previousHeader, readHeader(logFile, previousLog.size()))) {
+                    && previousHeader != null && java.util.Arrays.equals(previousHeader, readHeader(file, previousLog.size()))) {
                 start = previousLog.size();
             }
-            if (start == end) return result + "\nEpic wrote no new launcher log entries.";
             log.seek(Math.max(start, end - 65536));
             byte[] tail = new byte[(int)(end - log.getFilePointer())];
             log.readFully(tail);
-            return result + "\n" + summarize(new String(tail, StandardCharsets.UTF_8));
-        } catch (IOException unavailable) {
-            return result + "\nEpic’s launcher log could not be read.";
+            return new String(tail, StandardCharsets.UTF_8);
         }
     }
 
@@ -111,6 +188,8 @@ public final class EpicLaunch {
         String value = tail.toLowerCase(Locale.ROOT);
         if (value.contains("fatal error") || value.contains("unhandled exception"))
             return "Epic logged a fatal error.";
+        if (value.contains("failed to compile shader") || value.contains("failed to link glsl"))
+            return "Epic reported an OpenGL shader error.";
         if (value.contains("failed to create d3d") || value.contains("unsupported graphics")
                 || value.contains("dxgi_error_device_removed"))
             return "Epic reported a graphics initialization or device error.";
@@ -118,6 +197,9 @@ public final class EpicLaunch {
             return "Epic could not resolve a service hostname.";
         if (value.contains("request failed") || value.contains("connection timed out"))
             return "Epic logged a failed network request.";
+        if (value.contains("logslateopengl:")) return "Epic reached its OpenGL renderer.";
+        if (value.contains("selected d3d11 description:")) return "Epic selected a Direct3D 11 adapter.";
+        if (value.contains("testing d3d11 adapter:")) return "Epic reached the Direct3D 11 adapter test.";
         if (value.contains("logstandalonerenderer")) return "Epic reached graphics initialization.";
         if (value.contains("logslate")) return "Epic reached user interface initialization.";
         return "Epic wrote a launcher log for this attempt.";

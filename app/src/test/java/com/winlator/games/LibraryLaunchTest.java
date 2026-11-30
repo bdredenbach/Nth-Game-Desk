@@ -417,7 +417,7 @@ public class LibraryLaunchTest {
         com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
         EpicLaunch attempt = new EpicLaunch(launch, container);
         assertEquals(client.getParentFile().getCanonicalFile(), attempt.workingDirectory.getCanonicalFile());
-        assertArrayEquals(new String[]{"wine", "C:\\" + relative.replace('/', '\\'), "-debuglogging"}, attempt.wineArguments());
+        assertArrayEquals(new String[]{"wine", "C:\\" + relative.replace('/', '\\'), "-debuglogging", "-opengl"}, attempt.wineArguments());
         assertFalse(EpicLaunch.isClientWindow("explorer.exe", "Epic Games Launcher", 1024, 768));
         assertFalse(EpicLaunch.isClientWindow("services.exe", "Services", 640, 480));
         assertFalse(EpicLaunch.isClientWindow("epicgameslauncher.exe", "Default IME", 1, 1));
@@ -441,6 +441,66 @@ public class LibraryLaunchTest {
         Files.write(log.toPath(), "LogStandaloneRenderer: Failed to create D3D device".getBytes("UTF-8"));
         assertTrue(attempt.startupFailure(1).contains("graphics initialization or device error"));
         assertFalse(EpicLaunch.isStorefront(new Intent(launch).putExtra("nth_installer", true)));
+    }
+
+    @Test public void epicRemembersOnlyAWindowThatOpenedAndOffersBothRenderers() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(),"game-library"));
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with Direct3D");
+        Intent direct = shadowOf(activity).getNextStartedActivity();
+        EpicLaunch directAttempt = new EpicLaunch(direct, container);
+        assertEquals("Direct3D", directAttempt.rendererName());
+        assertArrayEquals(new String[]{"wine", "C:\\Program Files\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesLauncher.exe", "-debuglogging"},
+                directAttempt.wineArguments());
+        assertTrue(EpicLaunch.prefersOpenGl(activity, 1, true));
+        EpicLaunch.rememberOpenedRenderer(activity, direct);
+        assertFalse(EpicLaunch.prefersOpenGl(activity, 1, true));
+        assertTrue(EpicLaunch.prefersOpenGl(activity, 2, true));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        assertFalse(shadowOf(activity).getNextStartedActivity().getBooleanExtra(EpicLaunch.OPENGL, true));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with OpenGL");
+        Intent gl = shadowOf(activity).getNextStartedActivity();
+        assertEquals("OpenGL", new EpicLaunch(gl, container).rendererName());
+        EpicLaunch.rememberOpenedRenderer(activity, new Intent(gl).putExtra("nth_installer", true));
+        assertFalse(EpicLaunch.prefersOpenGl(activity, 1, true));
+        EpicLaunch.rememberOpenedRenderer(activity, gl);
+        assertTrue(EpicLaunch.prefersOpenGl(activity, 1, false));
+
+        File log = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
+        Files.createDirectories(log.getParentFile().toPath());
+        Files.write(log.toPath(), "LogStandaloneRenderer: Testing D3D11 adapter: 0".getBytes("UTF-8"));
+        assertTrue(directAttempt.startupFailure(137).contains("Direct3D 11 adapter test"));
+        EpicLaunch glAttempt = new EpicLaunch(gl, container);
+        Files.write(log.toPath(), "\nLogSlateOpenGL: starting".getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertTrue(glAttempt.startupFailure(137).contains("reached its OpenGL renderer"));
+        String restart = "\n[2026.11.30-19.33.20:354]Application: Restarting elevated C:/EpicGamesLauncher.exe";
+        assertEquals("", glAttempt.latestRestart());
+        Files.write(log.toPath(), restart.getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertEquals("2026.11.30-19.33.20:354", glAttempt.latestRestart());
+        EpicLaunch later = new EpicLaunch(gl, container);
+        assertEquals("", later.latestRestart());
+        Files.move(log.toPath(), new File(log.getParentFile(), "EpicGamesLauncher-backup-2026.11.30-19.33.20.log").toPath());
+        Files.write(log.toPath(), "AppSettings: ForcedRestart: true".getBytes("UTF-8"));
+        assertEquals("2026.11.30-19.33.20:354", glAttempt.latestRestart());
+        assertEquals("", later.latestRestart());
+        String captured = System.getenv("NTH_EPIC_RESTART_LOG");
+        if (captured != null) {
+            EpicLaunch capturedAttempt = new EpicLaunch(gl, container);
+            Files.copy(new File(captured).toPath(), log.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            assertFalse(capturedAttempt.latestRestart().isEmpty());
+        }
+        LastRun.clearPending(activity, EpicClient.ID);
+        LastRun.failAfterWindow(activity, EpicClient.ID, "Replacement did not open");
+        assertTrue(LastRun.takeFailure(activity).contains("Replacement did not open"));
+        assertNull(LastRun.takeFailure(activity));
     }
 
     @Test public void epicManifestCreatesShelfCardAndPinnedProtocolLaunch() throws Exception {
@@ -477,7 +537,14 @@ public class LibraryLaunchTest {
         shadowOf(manager).setIsRequestPinShortcutSupported(true);
         tap(activity,"Options"); choose(latestDialog(),"Add to home screen");
         HomeShortcutActivity pinned=Robolectric.buildActivity(HomeShortcutActivity.class,manager.getPinnedShortcuts().get(0).getIntent()).setup().get();
-        assertEquals(uri,shadowOf(pinned).getNextStartedActivity().getStringExtra("nth_epic_uri"));
+        Intent pinnedLaunch = shadowOf(pinned).getNextStartedActivity();
+        assertEquals(uri,pinnedLaunch.getStringExtra("nth_epic_uri"));
+        assertFalse(pinnedLaunch.getBooleanExtra(EpicLaunch.OPENGL, true));
+        Intent storefront = new Intent(play).putExtra("nth_game_id", EpicClient.ID).putExtra(EpicLaunch.OPENGL, true);
+        EpicLaunch.rememberOpenedRenderer(activity, storefront);
+        assertTrue(windowsCommand(tap(activity, "Play")).endsWith("\"EpicGamesLauncher.exe\" -opengl \"" + uri + "\""));
+        HomeShortcutActivity reopened = Robolectric.buildActivity(HomeShortcutActivity.class, manager.getPinnedShortcuts().get(0).getIntent()).setup().get();
+        assertTrue(windowsCommand(shadowOf(reopened).getNextStartedActivity()).endsWith("\"EpicGamesLauncher.exe\" -opengl \"" + uri + "\""));
     }
 
     @Test @Config(sdk=35) public void epicButtonDownloadsOfficialMsiAndStartsWine() throws Exception {

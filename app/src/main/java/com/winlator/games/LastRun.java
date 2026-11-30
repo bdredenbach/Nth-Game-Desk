@@ -82,6 +82,16 @@ public final class LastRun {
         if (key.equals(saved.getString("pending", null))) saved.edit().putBoolean("failed", true).commit();
     }
 
+    public static synchronized void failAfterWindow(Context context, String key, String detail) {
+        if (key == null) return;
+        SharedPreferences saved = prefs(context);
+        String pending = saved.getString("pending", null);
+        record(context, key, detail);
+        if (pending == null || key.equals(pending)) {
+            saved.edit().putString("pending", key).putBoolean("failed", true).commit();
+        }
+    }
+
     public static boolean hasFailure(Context context) {
         SharedPreferences saved = prefs(context);
         return saved.contains("pending") && (saved.getInt("pid", -1) != Process.myPid() || saved.getBoolean("failed", false));

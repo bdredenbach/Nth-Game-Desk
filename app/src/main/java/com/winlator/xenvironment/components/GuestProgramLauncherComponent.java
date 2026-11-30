@@ -72,7 +72,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             if (child != null) {
                 java.lang.Process stopped = child;
                 child = null;
-                stopped.destroyForcibly();
+                if (stopped.isAlive()) stopped.destroyForcibly();
             }
         }
     }
@@ -154,7 +154,6 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             int status = started.waitFor();
             synchronized (lock) {
                 if (child != started) return;
-                child = null;
             }
             if (report != null && status != 0) synchronized (outputTail) {
                 if (!outputTail.isEmpty()) report.call(String.join("\n", outputTail));
@@ -162,6 +161,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             if (terminationCallback != null) terminationCallback.call(status);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+        } finally {
+            synchronized (lock) {
+                if (child == started) child = null;
+            }
         }
     }
 
@@ -238,7 +241,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     @Override
     public void onPause() {
         synchronized (lock) {
-            if (child != null && child.isAlive()) {
+            if (child != null && (child.isAlive() || guestArguments != null)) {
                 List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
                 for (int i = processes.size()-1; i >= 0; i--) {
                     ProcessHelper.PStat process = processes.get(i);
@@ -253,7 +256,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     @Override
     public void onResume() {
         synchronized (lock) {
-            if (child != null && child.isAlive()) {
+            if (child != null && (child.isAlive() || guestArguments != null)) {
                 List<ProcessHelper.PStat> processes = ProcessHelper.getChildProcesses();
                 for (int i = 0; i < processes.size(); i++) {
                     ProcessHelper.PStat process = processes.get(i);

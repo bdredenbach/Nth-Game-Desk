@@ -348,10 +348,11 @@ public class GLXExtension extends Extension {
     }
 
     @Keep
-    private long getGLXContextPtr(int clientFd, int id) {
+    private long acquireGLXContextPtr(int clientFd, int id) {
         synchronized (clientGLXContexts) {
             SparseLongArray contexts = clientGLXContexts.get(clientFd);
-            return contexts != null ? contexts.get(id) : 0;
+            long context = contexts != null ? contexts.get(id) : 0;
+            return context != 0 ? retainGLXContext(context) : 0;
         }
     }
 
@@ -382,6 +383,8 @@ public class GLXExtension extends Extension {
     private native void destroyGLContext(long contextPtr);
 
     private native long createGLXContext(int contextId, long sharedContextPtr);
+
+    private native long retainGLXContext(long contextPtr);
 
     private native void destroyGLXContext(long contextPtr);
 }

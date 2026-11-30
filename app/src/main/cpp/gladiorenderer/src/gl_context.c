@@ -18,7 +18,7 @@ static void loadJMethods(JMethods* jmethods) {
     jmethods->getWindowSize = (*env)->GetMethodID(env, cls, "getWindowSize", "(I)[S");
     jmethods->clearWindowContent = (*env)->GetMethodID(env, cls, "clearWindowContent", "(I)V");
     jmethods->updateWindowContent = (*env)->GetMethodID(env, cls, "updateWindowContent", "(ISSZ)Z");
-    jmethods->getGLXContextPtr = (*env)->GetMethodID(env, cls, "getGLXContextPtr", "(II)J");
+    jmethods->acquireGLXContextPtr = (*env)->GetMethodID(env, cls, "acquireGLXContextPtr", "(II)J");
 }
 
 static void getWindowSize(JMethods* jmethods, int windowId, short* outWidth, short* outHeight) {
@@ -202,17 +202,24 @@ static void* requestHandlerThread(void* param) {
                 int windowId = ArrayBuffer_getInt(&context->inputBuffer);
                 int contextId = ArrayBuffer_getInt(&context->inputBuffer);
                 JMethods* jmethods = &context->jmethods;
-                GLXContext* glxContext = (GLXContext*)(*jmethods->env)->CallLongMethod(jmethods->env, jmethods->obj, jmethods->getGLXContextPtr, context->clientFd, contextId);
+                GLXContext* glxContext = (GLXContext*)(*jmethods->env)->CallLongMethod(jmethods->env, jmethods->obj, jmethods->acquireGLXContextPtr, context->clientFd, contextId);
 
                 if (!glxContext) goto disconnect;
                 if (context->glxContext != glxContext) {
                     destroyDisplayBuffer();
                     destroyDisplayBufAttachment(context);
                     if (!eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE,
-                                        EGL_NO_SURFACE, glxContext->eglContext)) goto disconnect;
+                                        EGL_NO_SURFACE, glxContext->eglContext)) {
+                        destroyGLXContext(glxContext);
+                        goto disconnect;
+                    }
+                    GLXContext* previous = context->glxContext;
                     context->glxContext = glxContext;
                     currentRenderer = &glxContext->renderer;
                     GLRenderer_resetFrameCount(currentRenderer);
+                    destroyGLXContext(previous);
+                } else {
+                    destroyGLXContext(glxContext); // This worker already owns a reference.
                 }
 
                 setCurrentRenderWindow(context, windowId);
@@ -255,6 +262,8 @@ disconnect:
     destroyDisplayBufAttachment(context);
     if (context->glxContext) {
         eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        currentRenderer = NULL;
+        destroyGLXContext(context->glxContext);
         context->glxContext = NULL;
     }
     (*context->jmethods.jvm)->DetachCurrentThread(context->jmethods.jvm);
@@ -335,6 +344,9 @@ GLXContext* createGLXContext(int contextId, GLXContext* sharedContext) {
         eglDestroyContext(eglDisplay, eglContext);
         return NULL;
     }
+    atomic_init(&context->references, 1);
+    // All members share the original owner's object tables, even if Wine deletes its GLX handle first.
+    if (sharedContext) context->shareOwner = retainGLXContext(sharedContext->shareOwner ? sharedContext->shareOwner : sharedContext);
     context->eglContext = eglContext;
     context->renderer.contextId = contextId;
     GLVertexArrayObject_setBound(&context->renderer.clientState, 0);
@@ -347,15 +359,29 @@ GLXContext* createGLXContext(int contextId, GLXContext* sharedContext) {
     return context;
 }
 
+GLXContext* retainGLXContext(GLXContext* context) {
+    atomic_fetch_add_explicit(&context->references, 1, memory_order_relaxed);
+    return context;
+}
+
 void destroyGLXContext(GLXContext* context) {
+    if (!context || atomic_fetch_sub_explicit(&context->references, 1, memory_order_acq_rel) != 1) return;
+    EGLDisplay display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
+    EGLContext previous = eglGetCurrentContext();
+    EGLSurface draw = eglGetCurrentSurface(EGL_DRAW);
+    EGLSurface read = eglGetCurrentSurface(EGL_READ);
     GLX_CONTEXT_LOCK();
-    GLClientState_destroy(&context->renderer.clientState);
-    EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, context->eglContext);
+    bool bound = eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, context->eglContext);
+    // On context loss, detach before cleanup so no GL deletes reach a different context.
+    if (!bound) eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     GLRenderer_destroy(&context->renderer);
-    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+    GLClientState_destroy(&context->renderer.clientState);
+    eglMakeCurrent(display, draw, read, previous);
+    eglDestroyContext(display, context->eglContext);
     GLX_CONTEXT_UNLOCK();
-    eglDestroyContext(eglDisplay, context->eglContext);
+    GLXContext* owner = context->shareOwner;
+    free(context);
+    destroyGLXContext(owner);
 }
 
 static void internalReadVertexArrayElement(GLContext* context, int arrayIdx, int elementIdx, ArrayBuffer* dstBuffer, float* constValue) {

@@ -73,7 +73,7 @@ public final class GameLibraryFragment extends Fragment {
             String failure = LastRun.takeFailure(app);
             if (failure == null) return;
             new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
-                if (isResumed() && visible()) showReport("Windows stopped during startup", failure);
+                if (isResumed() && visible()) showReport("Windows session report", failure);
             });
         });
     }

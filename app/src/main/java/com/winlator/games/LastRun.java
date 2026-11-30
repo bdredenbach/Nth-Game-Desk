@@ -26,7 +26,7 @@ public final class LastRun {
                 " · Android " + Build.VERSION.RELEASE + " · " + Os.sysconf(OsConstants._SC_PAGESIZE) +
                 "-byte pages\nRequested " + file;
         prefs(app).edit().putString(key, report).putString("pending", key)
-                .putLong("started", System.currentTimeMillis()).putInt("pid", Process.myPid()).remove("failed").commit();
+                .putLong("started", System.currentTimeMillis()).putInt("pid", Process.myPid()).remove("failed").remove("epicWindow").commit();
         if (reporter == null) {
             Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
             reporter = (thread, error) -> {
@@ -61,13 +61,23 @@ public final class LastRun {
     }
 
     public static boolean isPending(Context context, String key) {
-        return key != null && key.equals(prefs(context).getString("pending", null));
+        SharedPreferences saved = prefs(context);
+        return key != null && key.equals(saved.getString("pending", null)) && !saved.getBoolean("epicWindow", false);
+    }
+
+    /** Keep the process ID for Android exit history while the Epic updater owns the display. */
+    public static synchronized void epicWindowOpened(Context context) {
+        SharedPreferences saved = prefs(context);
+        if (EpicClient.ID.equals(saved.getString("pending", null)) && !saved.getBoolean("failed", false)) {
+            record(context, EpicClient.ID, "Epic launcher window opened");
+            saved.edit().putBoolean("epicWindow", true).commit();
+        }
     }
 
     public static synchronized void clearPending(Context context, String key) {
         SharedPreferences saved = prefs(context);
         if (key != null && key.equals(saved.getString("pending", null)))
-            saved.edit().remove("pending").remove("failed").commit();
+            saved.edit().remove("pending").remove("failed").remove("epicWindow").commit();
     }
 
     public static synchronized void forget(Context context, String key) {
@@ -124,6 +134,8 @@ public final class LastRun {
                 }
             } catch (RuntimeException ignored) {}
         }
+        if (pid != Process.myPid() && state.getBoolean("epicWindow", false))
+            record(context, key, "The Android session ended after Epic showed its launcher window.");
         clearPending(context, key);
         return read(context, key);
     }

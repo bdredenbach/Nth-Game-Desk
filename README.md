@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.15
+# Nth Game Desk 0.1.16
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -67,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+The Pixel 10 on Android 17 showed Epic’s update prompt with Gladio in 0.1.15, then returned to the shelf after **Update**. Version 0.1.16 keeps the session report active after the first window and watches for Epic’s replacement process even if the original process exits with a nonzero status or rotates its log late. The ARM64 Gladio check read a shared texture after the original graphics context closed. All 88 offline Android checks passed. On-device update completion and sign-in remain unverified.
 
 Version 0.1.15 uses the 16-byte shared-memory header expected by Gladio, reads the selected compressed texture mip, and requests an ES 3 configuration for both Gladio and VirGL. The ARM64 client in `tools/GladioGuestCheck.c` runs against the bundled Gladio library. On a headless Mesa host it bound a window, queried the texture limit, read back an RGBA pixel and checked an odd-sized DXT1 texture and mip. A VirGL check read a shared texture through a client context. Epic sign-in on the Pixel 10 still requires an on-device test.
 

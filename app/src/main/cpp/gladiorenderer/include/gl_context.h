@@ -7,6 +7,8 @@
 
 typedef struct GLXContext {
     EGLContext eglContext;
+    atomic_uint references;
+    struct GLXContext* shareOwner;
     GLRenderer renderer;
 } GLXContext;
 
@@ -38,6 +40,7 @@ typedef struct GLContext {
 extern GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd);
 extern void destroyGLContext(JNIEnv* env, GLContext* context);
 extern GLXContext* createGLXContext(int contextId, GLXContext* sharedContext);
+extern GLXContext* retainGLXContext(GLXContext* context);
 extern void destroyGLXContext(GLXContext* glxContext);
 extern void readCommandBuffer(GLContext* context);
 extern void readVertexArrayElement(GLContext* context, int arrayIdx, int elementIdx);

@@ -115,6 +115,25 @@ public class LibraryLaunchTest {
         assertNull(LastRun.takeFailure(app));
     }
 
+    @Test public void epicReportsProcessLossAfterTheFirstWindowAndClearsOnNormalExit() {
+        Context app = RuntimeEnvironment.getApplication();
+        LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
+        LastRun.epicWindowOpened(app);
+        assertFalse(LastRun.isPending(app, EpicClient.ID));
+        assertFalse(LastRun.hasFailure(app));
+        app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
+        assertTrue(LastRun.hasFailure(app));
+        String report = LastRun.takeFailure(app);
+        assertTrue(report.contains("Epic launcher window opened"));
+        assertTrue(report.contains("ended after Epic showed"));
+        assertNull(LastRun.takeFailure(app));
+        LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
+        LastRun.epicWindowOpened(app);
+        LastRun.clearPending(app, EpicClient.ID);
+        app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
+        assertFalse(LastRun.hasFailure(app));
+    }
+
     @Test public void installerPreparesWineBeforeTheNativeDisplayStarts() throws Exception {
         prepareToDisplay("TheSpiritEngine2v106.msi", msiHeader(), "Install");
     }
@@ -497,9 +516,13 @@ public class LibraryLaunchTest {
         EpicLaunch later = new EpicLaunch(gl, container);
         assertEquals("", later.latestRestart());
         Files.move(log.toPath(), new File(log.getParentFile(), "EpicGamesLauncher-backup-2026.11.30-19.33.20.log").toPath());
-        Files.write(log.toPath(), "AppSettings: ForcedRestart: true".getBytes("UTF-8"));
+        Files.write(log.toPath(), "AppSettings: ForcedRestart: true\r\n".getBytes("UTF-8"));
         assertEquals("2026.11.30-19.33.20:354", glAttempt.latestRestart());
         assertEquals("", later.latestRestart());
+        assertTrue(glAttempt.replacementStarted());
+        assertFalse(new EpicLaunch(gl, container).replacementStarted());
+        Files.write(log.toPath(), new byte[66000], java.nio.file.StandardOpenOption.APPEND);
+        assertTrue(glAttempt.replacementStarted());
         String captured = System.getenv("NTH_EPIC_RESTART_LOG");
         if (captured != null) {
             EpicLaunch capturedAttempt = new EpicLaunch(gl, container);

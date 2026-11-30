@@ -12,7 +12,7 @@ public class EpicUpdateSessionTest {
         Object original = new Object(), replacement = new Object();
         assertTrue(session.windowOpened(original, 168));
         assertFalse(session.windowOpened(original, 168));
-        assertFalse(session.windowOpened(new Object(), 168));
+        assertTrue(session.windowOpened(new Object(), 168));
         session.disconnected(original);
         CountDownLatch opened = new CountDownLatch(1);
         FutureTask<EpicUpdateSession.Result> result = new FutureTask<>(() -> session.awaitReplacement(2_000, () -> 1L, opened::countDown));
@@ -39,6 +39,38 @@ public class EpicUpdateSessionTest {
         assertTrue(opened.await(2, TimeUnit.SECONDS));
         session.cancel();
         assertEquals(EpicUpdateSession.Result.CANCELLED, result.get(2, TimeUnit.SECONDS));
+    }
+
+    @Test public void waitsForLateRestartEvidenceAfterAVisibleWindow() throws Exception {
+        EpicUpdateSession<Object> session = new EpicUpdateSession<>();
+        Object first = new Object();
+        session.windowOpened(first, 168);
+        session.disconnected(first);
+        java.util.concurrent.atomic.AtomicBoolean rotating = new java.util.concurrent.atomic.AtomicBoolean();
+        CountDownLatch checked = new CountDownLatch(1);
+        FutureTask<Boolean> handoff = new FutureTask<>(() -> session.awaitRestart(2_000, () -> {
+            checked.countDown();
+            return rotating.get();
+        }));
+        Thread thread = new Thread(handoff);
+        thread.setDaemon(true);
+        thread.start();
+        assertTrue(checked.await(1, TimeUnit.SECONDS));
+        rotating.set(true);
+        assertTrue(handoff.get(2, TimeUnit.SECONDS));
+    }
+
+    @Test public void aReplacementWindowCountsEvenWithNoRestartLog() throws Exception {
+        EpicUpdateSession<Object> session = new EpicUpdateSession<>();
+        assertFalse(session.awaitRestart(0, () -> false));
+        Object replacement = new Object();
+        session.windowOpened(replacement, 291);
+        assertTrue(session.awaitRestart(0, () -> false));
+        session.disconnected(replacement);
+        assertEquals(EpicUpdateSession.Result.CLOSED, session.awaitReplacement(0, () -> 0L, () -> {}));
+        assertFalse(session.awaitRestart(0, () -> false));
+        session.cancel();
+        assertFalse(session.awaitRestart(0, () -> true));
     }
 
     @Test public void distinguishesTimeoutCloseAndARestartBeforeTheExitCallback() throws Exception {

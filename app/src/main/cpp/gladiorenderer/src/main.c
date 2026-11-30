@@ -20,6 +20,11 @@ Java_com_winlator_xserver_extensions_GLXExtension_createGLXContext(JNIEnv *env, 
     return (jlong)context;
 }
 
+JNIEXPORT jlong JNICALL
+Java_com_winlator_xserver_extensions_GLXExtension_retainGLXContext(JNIEnv* env, jobject obj, jlong contextPtr) {
+    return (jlong)retainGLXContext((GLXContext*)contextPtr);
+}
+
 JNIEXPORT void JNICALL
 Java_com_winlator_xserver_extensions_GLXExtension_destroyGLXContext(JNIEnv *env, jobject obj,
                                                                     jlong contextPtr) {

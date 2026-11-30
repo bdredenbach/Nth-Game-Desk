@@ -102,7 +102,7 @@ typedef struct JMethods {
     jmethodID getWindowSize;
     jmethodID clearWindowContent;
     jmethodID updateWindowContent;
-    jmethodID getGLXContextPtr;
+    jmethodID acquireGLXContextPtr;
 } JMethods;
 
 #else // GL_SERVER

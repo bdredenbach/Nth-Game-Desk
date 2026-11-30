@@ -32,7 +32,7 @@ public final class EpicLaunch {
     private final boolean gladio;
     private final String executable;
     private final File logFile;
-    private final long startedAt = System.currentTimeMillis();
+    private final java.util.Set<String> existingBackups;
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
@@ -73,6 +73,9 @@ public final class EpicLaunch {
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
                 ".wine/drive_c/users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
+        File[] backups = backupLogs();
+        existingBackups = new java.util.HashSet<>();
+        if (backups != null) for (File file : backups) existingBackups.add(file.getName());
         previousLog = attributes(logFile);
         previousHeader = previousLog == null ? null : readHeader(logFile, previousLog.size());
     }
@@ -159,12 +162,35 @@ public final class EpicLaunch {
         return logFile.lastModified();
     }
 
+    private File[] backupLogs() {
+        return logFile.getParentFile().listFiles((dir, name) ->
+                name.startsWith("EpicGamesLauncher-backup-") && name.endsWith(".log"));
+    }
+
+    public boolean replacementStarted() {
+        // Epic writes this setting near the beginning of its replacement log.
+        BasicFileAttributes current = attributes(logFile);
+        if (current == null || current.size() == 0) return false;
+        if (previousLog != null && previousLog.size() > 0
+                && java.util.Objects.equals(previousLog.fileKey(), current.fileKey())
+                && java.util.Arrays.equals(previousHeader, readHeader(logFile, previousLog.size()))) {
+            try { return FORCED_RESTART.matcher(newLogTail(logFile)).find(); }
+            catch (IOException ignored) { return false; }
+        }
+        try (RandomAccessFile log = new RandomAccessFile(logFile, "r")) {
+            byte[] header = new byte[(int)Math.min(log.length(), 8192)];
+            log.readFully(header);
+            return FORCED_RESTART.matcher(new String(header, StandardCharsets.UTF_8)).find();
+        } catch (IOException ignored) { return false; }
+    }
+
+    private static final Pattern FORCED_RESTART = Pattern.compile("(?im)^AppSettings: ForcedRestart: true[\\t ]*\\r?$");
+
     public String latestRestart() {
         String latest = restartIn(logFile);
-        File[] backups = logFile.getParentFile().listFiles((dir, name) ->
-                name.startsWith("EpicGamesLauncher-backup-") && name.endsWith(".log"));
+        File[] backups = backupLogs();
         if (backups != null) for (File file : backups) {
-            if (file.lastModified() >= startedAt) {
+            if (!existingBackups.contains(file.getName())) {
                 String stamp = restartIn(file);
                 if (stamp.compareTo(latest) > 0) latest = stamp;
             }

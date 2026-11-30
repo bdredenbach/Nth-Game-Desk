@@ -49,6 +49,29 @@ static int checkTextureLevels(void) {
     return (blocks[0] & 0x07e0) > 0x0600 || (blocks[1] & 0x07e0) > 0x0600;
 }
 
+// Wine can destroy the first context while a replacement uses its textures.
+static int checkSharedTextureAfterOwnerCloses(void* owner) {
+    const unsigned int target = 0x0de1;  // GL_TEXTURE_2D
+    unsigned int texture = 0;
+    const uint64_t green = 0x07e0;
+    glGenTextures(1, &texture);
+    glBindTexture(target, texture);
+    glCompressedTexImage2D(target, 0, 0x83f0, 4, 4, 0, sizeof(green), &green);
+    int bytes = 0;
+    glGetTexLevelParameteriv(target, 0, 0x86a0, &bytes);
+    if (bytes != sizeof(green)) return 0;
+    void* shared = glXCreateContext(NULL, NULL, owner, 1);
+    if (!shared || !glXMakeCurrent(NULL, 0x10203, shared)) return 0;
+    glXDestroyContext(NULL, owner);
+    glBindTexture(target, texture);
+    uint16_t blocks[4] = {0};
+    glGetCompressedTexImage(target, 0, blocks);
+    glDeleteTextures(1, &texture);
+    if (!glXMakeCurrent(NULL, 0, NULL)) return 0;
+    glXDestroyContext(NULL, shared);
+    return (blocks[0] & 0x07e0) > 0x0600 || (blocks[1] & 0x07e0) > 0x0600;
+}
+
 int main(int argc, char** argv) {
     if (argc == 2) serverFd = atoi(argv[1]);
     void* context = glXCreateContext(NULL, NULL, NULL, 1);
@@ -63,8 +86,8 @@ int main(int argc, char** argv) {
     printf("Gladio texture limit %d, RGBA %u %u %u %u\n", maxTexture, pixel[0], pixel[1], pixel[2], pixel[3]);
     if (!checkTextureLevels()) return 5;
     puts("Gladio returned the expected 7x7 and 3x3 DXT1 sizes and green mip data.");
-    if (!glXMakeCurrent(NULL, 0, NULL)) return 3;
-    glXDestroyContext(NULL, context);
+    if (!checkSharedTextureAfterOwnerCloses(context)) return 6;
+    puts("Gladio retained the shared texture after its original context closed.");
     return abs(pixel[0] - 64) <= 1 && abs(pixel[1] - 128) <= 1 &&
            abs(pixel[2] - 191) <= 1 && pixel[3] == 255 ? 0 : 4;
 }

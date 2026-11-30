@@ -348,13 +348,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }
                 if (reportedWindow) return;
                 String key = getIntent().getStringExtra("nth_game_id");
-                if (storefront) runOnUiThread(() -> {
-                    if (isFinishing() || isDestroyed()) return;
-                    LastRun.record(XServerDisplayActivity.this, key, "Epic launcher window opened");
+                if (storefront) {
+                    LastRun.epicWindowOpened(XServerDisplayActivity.this);
                     EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
-                    LastRun.clearPending(XServerDisplayActivity.this, key);
-                });
-                else {
+                } else {
                     LastRun.record(XServerDisplayActivity.this, key, "First Windows window · " + windowClass);
                     LastRun.clearPending(XServerDisplayActivity.this, key);
                 }
@@ -730,42 +727,52 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
-            String restart = status == 0 && epicStorefront != null ? epicStorefront.latestRestart() : "";
-            boolean handoff = !restart.isEmpty();
+            boolean handoff = false;
             EpicUpdateSession.Result updateResult = null;
-            while (!restart.isEmpty()) {
-                stage("Epic requested an update restart. Waiting for its replacement window.");
+            if (epicStorefront != null) {
+                stage("Epic’s first process exited with status " + status + ".");
                 try {
-                    updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::logModified,
-                            () -> stage("Epic’s replacement launcher window opened."));
+                    handoff = epicUpdate.awaitRestart(5_000, () -> epicStorefront.replacementStarted()
+                            || !epicStorefront.latestRestart().isEmpty());
+                    if (epicUpdate.isCancelled()) return;
+                    String restart = epicStorefront.latestRestart();
+                    while (handoff) {
+                        stage("Epic requested an update restart. Waiting for its replacement window.");
+                        updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::logModified,
+                                () -> stage("Epic’s replacement launcher window opened."));
+                        if (updateResult == EpicUpdateSession.Result.CANCELLED) return;
+                        if (updateResult == EpicUpdateSession.Result.NO_WINDOW) break;
+                        String next = epicStorefront.latestRestart();
+                        if (next.compareTo(restart) <= 0) break;
+                        restart = next;
+                    }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return;
                 }
-                if (updateResult == EpicUpdateSession.Result.CANCELLED) return;
-                if (updateResult == EpicUpdateSession.Result.NO_WINDOW) break;
-                String next = epicStorefront.latestRestart();
-                restart = next.compareTo(restart) > 0 ? next : "";
             }
             final boolean missingUpdateWindow = updateResult == EpicUpdateSession.Result.NO_WINDOW;
-            String exit = handoff
-                    ? (missingUpdateWindow ? "Epic requested a restart. No replacement window appeared, and its launcher log was idle for 60 seconds."
-                            : "Epic’s replacement launcher closed its display connection.")
-                    : "Windows runtime exited with status " + status;
-            String result = !handoff && epicStorefront != null && LastRun.isPending(this, key)
-                    ? epicStorefront.startupFailure(status) : exit;
+            final boolean updateClosed = handoff && !missingUpdateWindow;
             String memory = epicStorefront != null && status == 137
                     ? "\nAndroid memory after Epic exited: " + EpicLaunch.availableMemory(this) : "";
+            String details = epicStorefront == null ? "" : "\n" + epicStorefront.startupDetails();
             runOnUiThread(() -> {
-                if (isFinishing() || isDestroyed()) return;
+                if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
                 if (missingUpdateWindow) {
-                    LastRun.failAfterWindow(this, key, result);
+                    LastRun.failAfterWindow(this, key, "Epic requested a restart. No replacement window appeared, and its launcher log was idle for 60 seconds." + details + memory);
                     finish();
                 } else if (LastRun.isPending(this, key)) {
+                    String result = epicStorefront == null ? "Windows runtime exited with status " + status
+                            : "Epic closed before showing its launcher window (exit status " + status + ")." + details;
                     LastRun.fail(this, key, result + memory);
                     finish();
+                } else if (epicStorefront != null && status != 0 && !updateClosed) {
+                    LastRun.failAfterWindow(this, key, "Epic exited after showing its launcher window (exit status " + status + ")." + details + memory);
+                    finish();
                 } else {
-                    LastRun.record(this, key, exit + memory);
+                    String result = updateClosed ? "Epic’s replacement launcher closed its display connection."
+                            : "Windows runtime exited with status " + status;
+                    LastRun.record(this, key, result + details + memory);
                     exit();
                 }
             });

@@ -59,30 +59,43 @@ bool RingBuffer_hasStatus(RingBuffer* ring, uint32_t status) {
     return (atomic_load_explicit(ring->status, memory_order_seq_cst) & status);
 }
 
-RingBuffer* RingBuffer_create(int shmFd, uint32_t bufferSize) {
+static RingBuffer* createRing(int shmFd, uint32_t bufferSize, bool gladio) {
     STRUCT_OFFSETS();
 
-    int shmSize = RingBuffer_getSHMemSize(bufferSize);
+    size_t headerSize = gladio ? GLADIO_RING_HEADER_SIZE : offsetof(struct Offsets, buffer);
+    size_t shmSize = headerSize + bufferSize;
     void* sharedData = mmap(NULL, shmSize, PROT_READ | PROT_WRITE, MAP_SHARED, shmFd, 0);
     if (sharedData == MAP_FAILED) return NULL;
     memset(sharedData, 0, shmSize);
 
     RingBuffer* ring = calloc(1, sizeof(RingBuffer));
-    ring->useSemaphores = false;
+    if (!ring) {
+        munmap(sharedData, shmSize);
+        return NULL;
+    }
     ring->sharedData = sharedData;
     ring->head = sharedData + offsetof(struct Offsets, head);
     ring->tail = sharedData + offsetof(struct Offsets, tail);
     ring->status = sharedData + offsetof(struct Offsets, status);
-    ring->writeSemaphore = sharedData + offsetof(struct Offsets, writeSemaphore);
-    ring->readSemaphore = sharedData + offsetof(struct Offsets, readSemaphore);
-    ring->buffer = sharedData + offsetof(struct Offsets, buffer);
+    ring->buffer = (char*)sharedData + headerSize;
     ring->bufferSize = bufferSize;
-
-    atomic_init(ring->writeSemaphore, bufferSize);
-    atomic_init(ring->readSemaphore, 0);
+    if (!gladio) {
+        ring->writeSemaphore = sharedData + offsetof(struct Offsets, writeSemaphore);
+        ring->readSemaphore = sharedData + offsetof(struct Offsets, readSemaphore);
+        atomic_init(ring->writeSemaphore, bufferSize);
+        atomic_init(ring->readSemaphore, 0);
+    }
 
     RingBuffer_setStatus(ring, RING_STATUS_IDLE);
     return ring;
+}
+
+RingBuffer* RingBuffer_createGladio(int shmFd, uint32_t bufferSize) {
+    return createRing(shmFd, bufferSize, true);
+}
+
+RingBuffer* RingBuffer_create(int shmFd, uint32_t bufferSize) {
+    return createRing(shmFd, bufferSize, false);
 }
 
 uint32_t RingBuffer_size(RingBuffer* ring) {
@@ -152,7 +165,8 @@ void RingBuffer_free(RingBuffer* ring) {
 
     if (ring->sharedData) {
         RingBuffer_setStatus(ring, RING_STATUS_EXIT);
-        munmap(ring->sharedData, RingBuffer_getSHMemSize(ring->bufferSize));
+        size_t headerSize = (char*)ring->buffer - (char*)ring->sharedData;
+        munmap(ring->sharedData, headerSize + ring->bufferSize);
         ring->sharedData = NULL;
     }
 

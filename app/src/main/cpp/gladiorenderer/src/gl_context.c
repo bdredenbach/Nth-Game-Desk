@@ -1,4 +1,5 @@
 #include "gl_context.h"
+#include "renderer_egl.h"
 #include "gl_renderer.h"
 #include "gl_dsa.h"
 #include "sysvshared_memory.h"
@@ -193,6 +194,7 @@ static void* requestHandlerThread(void* param) {
     while (context->running) {
         if (!gl_recv(context->serverRing, &requestCode, &context->inputBuffer)) break;
 
+        if (!currentRenderer && requestCode != REQUEST_CODE_SET_CURRENT_RENDER_WINDOW) break;
         if (isCanDrawImmediate(requestCode)) GLRenderer_drawImmediate(currentRenderer);
 
         switch (requestCode) {
@@ -202,9 +204,12 @@ static void* requestHandlerThread(void* param) {
                 JMethods* jmethods = &context->jmethods;
                 GLXContext* glxContext = (GLXContext*)(*jmethods->env)->CallLongMethod(jmethods->env, jmethods->obj, jmethods->getGLXContextPtr, context->clientFd, contextId);
 
-                if (glxContext && context->glxContext != glxContext) {
+                if (!glxContext) goto disconnect;
+                if (context->glxContext != glxContext) {
                     destroyDisplayBuffer();
-                    eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE, EGL_NO_SURFACE, glxContext->eglContext);
+                    destroyDisplayBufAttachment(context);
+                    if (!eglMakeCurrent(eglGetDisplay(EGL_DEFAULT_DISPLAY), EGL_NO_SURFACE,
+                                        EGL_NO_SURFACE, glxContext->eglContext)) goto disconnect;
                     context->glxContext = glxContext;
                     currentRenderer = &glxContext->renderer;
                     GLRenderer_resetFrameCount(currentRenderer);
@@ -243,6 +248,9 @@ static void* requestHandlerThread(void* param) {
 #endif
     }
 
+disconnect:
+    RingBuffer_setStatus(context->serverRing, RING_STATUS_EXIT);
+    RingBuffer_setStatus(context->clientRing, RING_STATUS_EXIT);
     destroyDisplayBuffer();
     destroyDisplayBufAttachment(context);
     if (context->glxContext) {
@@ -258,13 +266,13 @@ GLContext* createGLContext(JNIEnv* env, jobject obj, int clientFd) {
     context->clientFd = clientFd;
 
     int shmFds[2];
-    shmFds[0] = ashmemCreateRegion("gl-server-ring", RingBuffer_getSHMemSize(SERVER_RING_BUFFER_SIZE));
-    shmFds[1] = ashmemCreateRegion("gl-client-ring", RingBuffer_getSHMemSize(CLIENT_RING_BUFFER_SIZE));
+    shmFds[0] = ashmemCreateRegion("gl-server-ring", GLADIO_RING_HEADER_SIZE + SERVER_RING_BUFFER_SIZE);
+    shmFds[1] = ashmemCreateRegion("gl-client-ring", GLADIO_RING_HEADER_SIZE + CLIENT_RING_BUFFER_SIZE);
 
-    context->serverRing = RingBuffer_create(shmFds[0], SERVER_RING_BUFFER_SIZE);
+    context->serverRing = RingBuffer_createGladio(shmFds[0], SERVER_RING_BUFFER_SIZE);
     if (!context->serverRing) goto error;
 
-    context->clientRing = RingBuffer_create(shmFds[1], CLIENT_RING_BUFFER_SIZE);
+    context->clientRing = RingBuffer_createGladio(shmFds[1], CLIENT_RING_BUFFER_SIZE);
     if (!context->clientRing) goto error;
 
     int result = send_fds(clientFd, shmFds, 2, NULL, 0);
@@ -316,42 +324,23 @@ void destroyGLContext(JNIEnv* env, GLContext* context) {
 }
 
 GLXContext* createGLXContext(int contextId, GLXContext* sharedContext) {
-    static const EGLint confAttribList[] = {
-        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT,
-        EGL_RED_SIZE, 8,
-        EGL_GREEN_SIZE, 8,
-        EGL_BLUE_SIZE, 8,
-        EGL_ALPHA_SIZE, 8,
-        EGL_NONE,
-    };
-    static const EGLint ctxAttribList[] = {
-        EGL_CONTEXT_CLIENT_VERSION, 3,
-        EGL_NONE
-    };
-    EGLBoolean success;
-
     EGLDisplay eglDisplay = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-    if (!eglDisplay) return NULL;
-
-    EGLint major, minor;
-    success = eglInitialize(eglDisplay, &major, &minor);
-    if (!success) return NULL;
-
-    int numConfigs;
-    EGLConfig eglConfig;
-    success = eglChooseConfig(eglDisplay, confAttribList, &eglConfig, 1, &numConfigs);
-    if (!success || numConfigs != 1) return NULL;
-
-    EGLContext eglContext = eglCreateContext(eglDisplay, eglConfig, sharedContext ? sharedContext->eglContext : globalEGLContext, ctxAttribList);
-
+    EGLConfig config;
+    EGLContext share = sharedContext ? sharedContext->eglContext : globalEGLContext;
+    EGLContext eglContext = createRendererEGLContext(eglDisplay, share, &config);
+    if (eglContext == EGL_NO_CONTEXT) return NULL;
     GLXContext* context = calloc(1, sizeof(GLXContext));
+    if (!context || !eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, eglContext)) {
+        free(context);
+        eglDestroyContext(eglDisplay, eglContext);
+        return NULL;
+    }
     context->eglContext = eglContext;
     context->renderer.contextId = contextId;
     GLVertexArrayObject_setBound(&context->renderer.clientState, 0);
     GLClientState_init(&context->renderer.clientState, sharedContext ? &sharedContext->renderer.clientState : NULL);
 
     GLX_CONTEXT_LOCK();
-    eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, context->eglContext);
     GLRenderer_initOnEGLContext(&context->renderer);
     eglMakeCurrent(eglDisplay, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
     GLX_CONTEXT_UNLOCK();

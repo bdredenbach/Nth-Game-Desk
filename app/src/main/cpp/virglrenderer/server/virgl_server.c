@@ -79,6 +79,10 @@ static void virgl_server_handle_request(struct virgl_client *client)
       }
 
       ret = virgl_server_create_renderer(client, header[0]);
+      if (ret != 0) {
+         virgl_server_kill_connection(client);
+         return;
+      }
       client->initialized = true;
    }
 

@@ -1314,6 +1314,30 @@ void GLRenderer_setTexParameter(GLRenderer* renderer, GLenum target, GLenum pnam
     }
 }
 
+// Gladio expands S3TC uploads into a color texture. Read the selected face
+// and mip from that actual texture, including levels defined independently.
+static int compressedLevelSize(GLTexture* texture, GLenum target, GLint level, GLint* width, GLint* height) {
+    if (!texture || !isCompressedFormat(texture->originFormat) || level < 0 || level >= 31) return 0;
+    target = parseTexTarget(target);
+    if (target != GL_TEXTURE_2D && (target < GL_TEXTURE_CUBE_MAP_POSITIVE_X || target > GL_TEXTURE_CUBE_MAP_NEGATIVE_Z))
+        return 0;
+
+    *width = 0;
+    *height = 0;
+    GLint minor = 0;
+    glGetIntegerv(GL_MINOR_VERSION, &minor);
+    if (minor >= 1) {
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_WIDTH, width);
+        glGetTexLevelParameteriv(target, level, GL_TEXTURE_HEIGHT, height);
+    }
+    else if (texture->width > 0 && texture->height > 0) {
+        // ES 3.0 does not expose level dimensions.
+        *width = TEXLEVEL(texture->width, level);
+        *height = TEXLEVEL(texture->height, level);
+    }
+    return getCompressedImageSize(texture->originFormat, *width, *height);
+}
+
 void GLRenderer_getTexParameter(GLRenderer* renderer, GLenum target, GLint level, GLenum pname, GLfloat* params) {
     GLTexture* texture = GLTexture_getBound(target);
     *params = 0;
@@ -1350,7 +1374,8 @@ void GLRenderer_getTexParameter(GLRenderer* renderer, GLenum target, GLint level
             break;
         case GL_TEXTURE_COMPRESSED_IMAGE_SIZE:
             if (isCompressedFormat(texture->originFormat)) {
-                *params = getCompressedImageSize(texture->originFormat, texture->width, texture->height, level);
+                GLint width, height;
+                *params = compressedLevelSize(texture, target, level, &width, &height);
             }
             else *params = texture->width * texture->height * 4;
             break;
@@ -1415,18 +1440,45 @@ void* GLRenderer_getTexImage(GLRenderer* renderer, GLenum target, GLint level, G
 }
 
 void* GLRenderer_getCompressedTexImage(GLRenderer* renderer, GLenum target, GLint level, int* compressedSize) {
+    *compressedSize = 0;
+    if (!renderer) return NULL;
     target = parseTexTarget(target);
     GLTexture* texture = GLTexture_getBound(target);
-    *compressedSize = texture ? getCompressedImageSize(texture->originFormat, texture->width, texture->height, level) : 0;
-    if (*compressedSize == 0) return NULL;
+    GLint width, height;
+    int size = compressedLevelSize(texture, target, level, &width, &height);
+    if (size == 0 || size > CLIENT_RING_BUFFER_SIZE) return NULL;
 
-    int imageSize;
-    void* imageData = GLRenderer_getTexImage(renderer, target, level, GL_RGBA, GL_UNSIGNED_BYTE, &imageSize);
-
-    void* compressedData = malloc(*compressedSize);
-    compressTexImage2D(texture->originFormat, texture->width, texture->height, imageData, compressedData);
-    free(imageData);
-    return compressedData;
+    GLuint framebuffer;
+    GLint previousRead;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &previousRead);
+    glGenFramebuffers(1, &framebuffer);
+    if (!framebuffer) return NULL;
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, framebuffer);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, target, texture->id, level);
+    void* compressed = NULL;
+    if (glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE) {
+        void* rgba = calloc((size_t)width * height, 4);
+        if (rgba) compressed = malloc(size);
+        if (compressed) {
+            const GLenum packParams[] = {GL_PACK_ALIGNMENT, GL_PACK_ROW_LENGTH, GL_PACK_SKIP_ROWS, GL_PACK_SKIP_PIXELS};
+            GLint previousPack[ARRAY_SIZE(packParams)], previousBuffer;
+            glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &previousBuffer);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+            for (int i = 0; i < ARRAY_SIZE(packParams); i++) {
+                glGetIntegerv(packParams[i], &previousPack[i]);
+                glPixelStorei(packParams[i], i == 0 ? 1 : 0);
+            }
+            glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba);
+            for (int i = 0; i < ARRAY_SIZE(packParams); i++) glPixelStorei(packParams[i], previousPack[i]);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, previousBuffer);
+            compressTexImage2D(texture->originFormat, width, height, rgba, compressed);
+            *compressedSize = size;
+        }
+        free(rgba);
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, previousRead);
+    glDeleteFramebuffers(1, &framebuffer);
+    return compressed;
 }
 
 void GLRenderer_setDrawBuffer(GLRenderer* renderer, GLenum drawBuffer) {

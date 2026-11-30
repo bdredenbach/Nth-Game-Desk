@@ -29,6 +29,9 @@ extern uint32_t RingBuffer_getTail(RingBuffer* ring);
 extern void RingBuffer_setStatus(RingBuffer* ring, uint32_t status);
 extern void RingBuffer_unsetStatus(RingBuffer* ring, uint32_t status);
 extern bool RingBuffer_hasStatus(RingBuffer* ring, uint32_t status);
+// Gladio 1.1's shared header contains head, tail, status and one padding word.
+#define GLADIO_RING_HEADER_SIZE 16u
+extern RingBuffer* RingBuffer_createGladio(int shmFd, uint32_t bufferSize);
 extern RingBuffer* RingBuffer_create(int shmFd, uint32_t bufferSize);
 extern uint32_t RingBuffer_size(RingBuffer* ring);
 extern uint32_t RingBuffer_freeSpace(RingBuffer* ring);

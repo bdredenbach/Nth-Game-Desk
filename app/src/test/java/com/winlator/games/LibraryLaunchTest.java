@@ -443,7 +443,12 @@ public class LibraryLaunchTest {
         assertNull(LastRun.takeFailure(activity));
         Files.move(log.toPath(), new File(log.getParentFile(), "previous.log").toPath());
         Files.write(log.toPath(), "LogStandaloneRenderer: Failed to create D3D device".getBytes("UTF-8"));
-        assertTrue(attempt.startupFailure(1).contains("graphics initialization or device error"));
+        assertTrue(attempt.startupFailure(1).contains("could not create its Direct3D device"));
+        Files.write(log.toPath(), "Testing D3D11 adapter: 0.\n  Failed to create test device.".getBytes("UTF-8"));
+        assertTrue(attempt.startupDetails().contains("during the Direct3D 11 adapter test"));
+        Files.write(log.toPath(), "Failed to create device [0x887A0004] user@example.com".getBytes("UTF-8"));
+        assertTrue(attempt.startupDetails().contains("0x887a0004"));
+        assertFalse(attempt.startupDetails().contains("user@example.com"));
         assertFalse(EpicLaunch.isStorefront(new Intent(launch).putExtra("nth_installer", true)));
     }
 
@@ -529,6 +534,9 @@ public class LibraryLaunchTest {
         gladio.observeWineOutput("00fc:err:wgl:private_example cannot create context");
         assertTrue(gladio.startupDetails().contains("OpenGL context"));
         assertFalse(gladio.startupDetails().contains("private_example"));
+        gladio.observeWineOutput("00fc:err:wgl:probe Unable to activate OpenGL context, most likely your private GPU");
+        assertTrue(gladio.startupDetails().contains("could not activate an OpenGL context"));
+        assertFalse(gladio.startupDetails().contains("private GPU"));
         EpicLaunch.rememberOpenedRenderer(activity, launch);
         assertFalse(EpicLaunch.prefersOpenGl(activity, 1, true));
         assertFalse(EpicLaunch.usesGladio(new Intent(launch).putExtra("nth_installer", true)));

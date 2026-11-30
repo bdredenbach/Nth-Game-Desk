@@ -4,7 +4,8 @@ project(VirGLRenderer)
 
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -O2 -Wno-unused-function -Wimplicit-function-declaration")
 
-include_directories(src
+include_directories(../winlator/include
+                    src
                     src/gallium/include
                     src/gallium/auxiliary
                     src/gallium/auxiliary/util

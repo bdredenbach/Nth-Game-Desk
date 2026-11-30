@@ -36,10 +36,14 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private static final String GENERIC_GL_ERROR = "Wine reported an OpenGL context or rendering error.";
     private static final Pattern MISSING_DLL = Pattern.compile(
             "err:module:import_dll Library ([a-z0-9_.+-]{1,80}\\.dll) .*not found", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXCEPTION = Pattern.compile(
             "Unhandled (?:exception|page fault).*?\\b(0x[0-9a-f]{8})\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern DEVICE_ERROR_CODE = Pattern.compile(
+            "failed to create device \\[(0x[0-9a-f]{8})\\]");
 
     public static boolean isStorefront(Intent intent) {
         String path = intent.getStringExtra("exec_path");
@@ -111,8 +115,17 @@ public final class EpicLaunch {
         if (dll.find()) {
             wineError = "Wine could not load " + dll.group(1) + ".";
         } else if ((line.contains("err:wgl:") || line.contains("err:opengl:"))
-                && wineError == null) {
-            wineError = "Wine reported an OpenGL context or rendering error.";
+                && (wineError == null || GENERIC_GL_ERROR.equals(wineError))) {
+            String message = line.toLowerCase(Locale.ROOT);
+            if (message.contains("glx extension is missing")) wineError = "Wine could not find the GLX display extension.";
+            else if (message.contains("not found in libgl") || message.contains("could not find glxgetprocaddressarb"))
+                wineError = "Wine could not load a required OpenGL function.";
+            else if (message.contains("unable to activate opengl context") || message.contains("no active wgl context"))
+                wineError = "Wine could not activate an OpenGL context.";
+            else if (message.contains("no opengl version found")) wineError = "Wine could not read the OpenGL version.";
+            else if (message.contains("no opengl extensions found")) wineError = "Wine could not read the OpenGL extensions.";
+            else if (message.contains("format not found for drawable visual")) wineError = "Wine could not match the window’s pixel format.";
+            else wineError = GENERIC_GL_ERROR;
         } else if (wineError == null) {
             Matcher exception = EXCEPTION.matcher(line);
             if (exception.find()) wineError = "Wine reported an unhandled exception (" + exception.group(1) + ").";
@@ -205,10 +218,13 @@ public final class EpicLaunch {
             return "Epic logged a fatal error.";
         if (value.contains("failed to compile shader") || value.contains("failed to link glsl"))
             return "Epic reported an OpenGL shader error.";
-        if (value.contains("failed to create test device") || value.contains("failed to create device [")
-                || value.contains("failed to create d3d") || value.contains("unsupported graphics")
-                || value.contains("dxgi_error_device_removed"))
-            return "Epic reported a graphics initialization or device error.";
+        Matcher deviceCode = DEVICE_ERROR_CODE.matcher(value);
+        if (deviceCode.find()) return "Epic could not create its graphics device (" + deviceCode.group(1) + ").";
+        if (value.contains("dxgi_error_device_removed")) return "Epic reported that the Direct3D device was removed.";
+        if (value.contains("failed to create test device")) return "Epic could not create a device during the Direct3D 11 adapter test.";
+        if (value.contains("failed to create d3d")) return "Epic could not create its Direct3D device.";
+        if (value.contains("failed to create device [")) return "Epic could not create its graphics device.";
+        if (value.contains("unsupported graphics")) return "Epic reported unsupported graphics.";
         if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))
             return "Epic could not resolve a service hostname.";
         if (value.contains("request failed") || value.contains("connection timed out"))

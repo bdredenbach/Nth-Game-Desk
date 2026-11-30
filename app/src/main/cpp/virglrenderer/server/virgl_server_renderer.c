@@ -30,6 +30,7 @@
 #include <limits.h>
 
 #include "virgl_hw.h"
+#include "renderer_egl.h"
 
 #include <sys/uio.h>
 #include <sys/socket.h>
@@ -88,47 +89,15 @@ struct vrend_if_cbs virgl_server_cbs = {
 
 static bool virgl_server_egl_init(struct virgl_server_renderer *renderer)
 {
-    static EGLint conf_att[] = {
-       EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
-       EGL_RENDERABLE_TYPE, EGL_OPENGL_ES_BIT,
-       EGL_RED_SIZE, 8,
-       EGL_GREEN_SIZE, 8,
-       EGL_BLUE_SIZE, 8,
-       EGL_ALPHA_SIZE, 0,
-       EGL_NONE,
-    };
-    static const EGLint ctx_att[] = {
-       EGL_CONTEXT_CLIENT_VERSION, 3,
-       EGL_NONE
-    };
-
-    EGLBoolean success;
-    EGLint major, minor, num_configs;
-
     renderer->egl_display = eglGetDisplay(EGL_DEFAULT_DISPLAY);
-
-    if (!renderer->egl_display)
+    renderer->egl_ctx = createRendererEGLContext(renderer->egl_display, globalEGLContext, &renderer->egl_conf);
+    if (renderer->egl_ctx == EGL_NO_CONTEXT)
         return false;
-
-    success = eglInitialize(renderer->egl_display, &major, &minor);
-    if (!success)
+    if (!eglMakeCurrent(renderer->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, renderer->egl_ctx)) {
+        eglDestroyContext(renderer->egl_display, renderer->egl_ctx);
+        renderer->egl_ctx = EGL_NO_CONTEXT;
         return false;
-
-    success = eglBindAPI(EGL_OPENGL_ES_API);
-    if (!success)
-        return false;
-
-    success = eglChooseConfig(renderer->egl_display, conf_att, &renderer->egl_conf,
-                              1, &num_configs);
-
-    if (!success || num_configs != 1)
-        return false;
-
-    renderer->egl_ctx = eglCreateContext(renderer->egl_display, renderer->egl_conf, globalEGLContext, ctx_att);
-
-    eglMakeCurrent(renderer->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, renderer->egl_ctx);
-    if (!renderer->egl_ctx)
-        return false;
+    }
 
     return true;
 }
@@ -230,24 +199,38 @@ static int virgl_server_send_fd(int sock_fd, int fd)
     return 0;
 }
 
+static void free_server_renderer(struct virgl_client *client)
+{
+   struct virgl_server_renderer *renderer = client->renderer;
+   if (renderer->egl_ctx != EGL_NO_CONTEXT) {
+      if (eglGetCurrentContext() == renderer->egl_ctx)
+         eglMakeCurrent(renderer->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+      eglDestroyContext(renderer->egl_display, renderer->egl_ctx);
+   }
+   if (renderer->iovec_hash) util_hash_table_destroy(renderer->iovec_hash);
+   free(renderer);
+   client->renderer = NULL;
+}
+
 int virgl_server_create_renderer(struct virgl_client *client, uint32_t length)
 {
-   int ret;
-
    struct virgl_server_renderer *renderer = calloc(1, sizeof(struct virgl_server_renderer));
-   renderer->iovec_hash = util_hash_table_create(hash_func, compare_iovecs, free_iovec);
-   renderer->ctx_id = 1;
-
+   if (!renderer) return -1;
    client->renderer = renderer;
-
-   virgl_server_egl_init(renderer);
-
-   ret = vrend_renderer_init(client, &virgl_server_cbs);
-   if (ret)
+   renderer->ctx_id = 1;
+   renderer->iovec_hash = util_hash_table_create(hash_func, compare_iovecs, free_iovec);
+   if (!renderer->iovec_hash || !virgl_server_egl_init(renderer)) {
+      free_server_renderer(client);
       return -1;
+   }
 
-   ret = vrend_renderer_context_create(client, renderer->ctx_id);
-   return ret;
+   if (vrend_renderer_init(client, &virgl_server_cbs) != 0 ||
+       vrend_renderer_context_create(client, renderer->ctx_id) != 0) {
+      vrend_renderer_fini(client);
+      free_server_renderer(client);
+      return -1;
+   }
+   return 0;
 }
 
 void virgl_server_destroy_renderer(struct virgl_client *client)
@@ -260,11 +243,7 @@ void virgl_server_destroy_renderer(struct virgl_client *client)
 
    vrend_renderer_context_destroy(client, client->renderer->ctx_id);
    vrend_renderer_fini(client);
-   util_hash_table_destroy(client->renderer->iovec_hash);
-   client->renderer->iovec_hash = NULL;
-
-   free(client->renderer);
-   client->renderer = NULL;
+   free_server_renderer(client);
    client->initialized = false;
 }
 

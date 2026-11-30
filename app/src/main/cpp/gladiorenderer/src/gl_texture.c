@@ -20,17 +20,28 @@ GLuint GLTexture_create() {
     return id;
 }
 
+static GLTexture** textureSlot(GLenum target) {
+    if (!currentRenderer) return NULL;
+    target = parseTexTarget(target);
+    bool cubeFace = target >= GL_TEXTURE_CUBE_MAP_POSITIVE_X && target <= GL_TEXTURE_CUBE_MAP_NEGATIVE_Z;
+    if (target != GL_TEXTURE_2D && target != GL_TEXTURE_3D && target != GL_TEXTURE_2D_ARRAY &&
+        target != GL_TEXTURE_CUBE_MAP && !cubeFace) return NULL;
+    GLClientState* state = &currentRenderer->clientState;
+    return &state->texture[state->activeTexture][indexOfGLTarget(target)];
+}
+
 GLTexture* GLTexture_getBound(GLenum target) {
-    uint8_t activeTexture = currentRenderer->clientState.activeTexture;
-    return currentRenderer->clientState.texture[activeTexture][indexOfGLTarget(target)];
+    GLTexture** slot = textureSlot(target);
+    return slot ? *slot : NULL;
 }
 
 void GLTexture_bind(GLenum target, GLuint id) {
     bool isTextureRect = target == GL_TEXTURE_RECTANGLE;
     target = parseTexTarget(target);
-    uint8_t activeTexture = currentRenderer->clientState.activeTexture;
+    GLTexture** slot = textureSlot(target);
+    if (!slot) return;
     if (id == 0) {
-        currentRenderer->clientState.texture[activeTexture][indexOfGLTarget(target)] = NULL;
+        *slot = NULL;
         glBindTexture(target, 0);
         return;
     }
@@ -40,7 +51,7 @@ void GLTexture_bind(GLenum target, GLuint id) {
     texture->type = target;
     texture->normalizeCoords = isTextureRect;
     GLX_CONTEXT_UNLOCK();
-    currentRenderer->clientState.texture[activeTexture][indexOfGLTarget(target)] = texture;
+    *slot = texture;
     glBindTexture(target, texture->id);
 }
 
@@ -75,10 +86,11 @@ void GLTexture_delete(GLuint id) {
 }
 
 GLuint GLTexture_getBindingId(GLenum target) {
+    if (!currentRenderer) return 0;
     GLX_CONTEXT_LOCK();
     GLuint bindingId = 0;
     GLClientState* clientState = &currentRenderer->clientState;
-    GLTexture* texture = clientState->texture[clientState->activeTexture][indexOfGLTarget(target)];
+    GLTexture* texture = GLTexture_getBound(target);
     if (texture) {
         for (int i = 0; i < clientState->textures->size; i++) {
             if (clientState->textures->entries[i].value == texture) {

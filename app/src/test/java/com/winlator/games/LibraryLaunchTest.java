@@ -1,7 +1,10 @@
 package com.winlator.games;
 
 import android.app.Application;
+import android.content.ClipData;
 import android.content.Context;
+import android.net.Uri;
+import androidx.core.content.FileProvider;
 import android.content.Intent;
 import android.content.pm.ShortcutInfo;
 import android.content.pm.ShortcutManager;
@@ -43,6 +46,10 @@ public class LibraryLaunchTest {
         Context app=RuntimeEnvironment.getApplication();
         File shelf=new File(app.getFilesDir(),"game-library");
         GameImport.fromStream(shelf,fileName,input);
+        return createContainer(app, shelf);
+    }
+
+    private static File createContainer(Context app, File shelf) throws IOException {
         File container=new File(RootFS.find(app).getRootDir(),"home/xuser-1");
         Files.createDirectories(container.toPath());
         Files.write(new File(container,".container").toPath(), ("{\"id\":1,\"name\":\"Nth Games\",\"drives\":\"G:"+shelf.getCanonicalPath()+"\"}").getBytes("UTF-8"));
@@ -218,6 +225,76 @@ public class LibraryLaunchTest {
         assertEquals(6,play.getIntExtra("nth_profile",-1));
         assertFalse(play.getBooleanExtra("nth_installer",true));
         assertTrue(windowsCommand(play).endsWith("\"The Spirit Engine 2.exe\""));
+    }
+
+    @Test public void gogPickerImportsPartsAndPinnedGameRemembersSelectedExe() throws Exception {
+        MainActivity activity = home();
+        File shelf = new File(activity.getFilesDir(), "game-library");
+        File drive = createContainer(activity, shelf);
+        byte[] pe = steamProgram(false);
+        String installer = "setup_Adventure_2_1.0_(123).exe";
+        File bin = new File(activity.getFilesDir(), "setup_Adventure_2_1.0_(123)-1.bin");
+        File setup = new File(activity.getFilesDir(), installer);
+        Files.write(setup.toPath(), pe);
+        Files.write(bin.toPath(), new byte[]{11, 12, 13});
+        String authority = activity.getPackageName() + ".FileProvider";
+        Uri setupUri = FileProvider.getUriForFile(activity, authority, setup);
+        Uri binUri = FileProvider.getUriForFile(activity, authority, bin);
+
+        tap(activity, "GOG");
+        latestDialog().getButton(-3).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("https://www.gog.com/account", shadowOf(activity).getNextStartedActivity().getDataString());
+        tap(activity, "GOG");
+        latestDialog().getButton(-1).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        Intent picker = shadowOf(activity).getNextStartedActivity();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, picker.getAction());
+        assertTrue(picker.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false));
+        ClipData selected = ClipData.newRawUri("bin", binUri);
+        selected.addItem(new ClipData.Item(setupUri));
+        Intent result = new Intent();
+        result.setClipData(selected);
+        shadowOf(activity).receiveResult(picker, android.app.Activity.RESULT_OK, result);
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        while (button(activity.getWindow().getDecorView(), "Install") == null && System.nanoTime() < deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(10);
+        }
+        assertFalse("Picker result: " + org.robolectric.shadows.ShadowToast.getTextOfLatestToast(), GameImport.list(shelf).isEmpty());
+        GameImport game = GameImport.list(shelf).get(0);
+        assertEquals("Adventure 2", game.title);
+        assertTrue(game.gogOffline);
+        assertArrayEquals(Files.readAllBytes(bin.toPath()), Files.readAllBytes(game.program(bin.getName()).toPath()));
+
+        ShortcutManager manager = activity.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        tap(activity, "Options");
+        choose(latestDialog(), "Add to home screen");
+        ShortcutInfo pin = manager.getPinnedShortcuts().get(0);
+        activity.getSharedPreferences("games", 0).edit().putInt(game.folder.getName()+".controller", 5).apply();
+        Intent install = tap(activity, "Install");
+        assertTrue(windowsCommand(install).endsWith("\"" + installer + "\""));
+        assertTrue(windowsCommand(install).contains("/dir G:"));
+        assertEquals(0, install.getIntExtra("nth_profile", -1));
+
+        File exe = new File(drive, "GOG Games/Adventure 2/Adventure.exe");
+        Files.createDirectories(exe.getParentFile().toPath());
+        Files.write(exe.toPath(), pe);
+        MainActivity returned = home();
+        tap(returned, "Options");
+        choose(latestDialog(), "Open installer");
+        assertEquals(install.getStringExtra("exec_path"), shadowOf(returned).getNextStartedActivity().getStringExtra("exec_path"));
+        tap(returned, "Choose game EXE");
+        choose(latestDialog(), "Adventure 2/");
+        choose(latestDialog(), "Adventure.exe");
+        Intent play = tap(returned, "Play");
+        assertEquals(exe.getCanonicalPath(), play.getStringExtra("exec_path"));
+        HomeShortcutActivity pinned = Robolectric.buildActivity(HomeShortcutActivity.class, pin.getIntent()).setup().get();
+        Intent fromHome = shadowOf(pinned).getNextStartedActivity();
+        assertEquals(play.getStringExtra("exec_path"), fromHome.getStringExtra("exec_path"));
+        assertTrue(windowsCommand(fromHome).endsWith("\"Adventure.exe\""));
+        assertEquals(5, fromHome.getIntExtra("nth_profile", -1));
     }
 
     private static byte[] steamProgram(boolean x64) throws IOException {
@@ -579,7 +656,7 @@ public class LibraryLaunchTest {
         assertEquals(393, scene.getWidth());
         assertEquals(scroll.getHeight(), scene.getHeight());
         writeShelfPreview(root, "NTH_SHELF_PREVIEW");
-        for (String name : new String[]{"Import game", "Steam", "Play", "Install"}) {
+        for (String name : new String[]{"Import game", "Steam", "GOG", "Play", "Install"}) {
             Button action = button(root, name);
             assertTrue(name + (action == null ? " missing" : " shown=" + action.isShown() + " size=" + action.getWidth() + "x" + action.getHeight()), action != null && action.isShown() && action.getHeight() >= 48 && action.getWidth() >= 48);
         }

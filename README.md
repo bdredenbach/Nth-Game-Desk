@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.9
+# Nth Game Desk 0.1.10
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -20,6 +20,13 @@ Choose **Options → Controller skin** for a game with a controller assigned, or
 The initial container is 1024 × 768 with WineD3D and VirGL. ZIP imports keep directory structure and companion files and offer a program picker when an archive contains multiple executables. The app retains imports and the Windows drive across launches.
 
 In the in-game drawer, **Close game** opens Android’s picture-in-picture window. Tap the window to see its controls. Expand it to resume, or use the **×** to end the session. If picture-in-picture is unavailable, the app offers to close the game or keep playing.
+
+## GOG offline installers
+
+1. Open **PC games → GOG → My GOG library**. In your account, choose a game, expand **Download offline backup game installers**, and download the Windows setup EXE and every matching BIN. Keep their original filenames.
+2. Open **GOG → Select files**. In the Android file picker, press and hold a file to select multiple parts. Select the EXE by itself for a single-file installer. The app copies the set to private storage, so allow space for the installer files and the installed game.
+3. Tap **Install**, finish the Windows wizard on drive C:, and close the Windows session. Tap **Choose game EXE**, open the installed game's folder, and select its main executable once. The card changes to **Play**. For a custom folder, use **Up** to navigate drive C:. To retry a cancelled installation, select **Options → Open installer**.
+4. Use **Options → Add to home screen** to pin the game. The shelf and the Android shortcut both remember the selected executable and controller. This flow uses the offline installer and requires no GOG Galaxy client.
 
 ## Steam
 

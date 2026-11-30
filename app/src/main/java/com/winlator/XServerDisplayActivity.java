@@ -120,19 +120,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         return activeLaunch != null && gameId != null && gameId.equals(activeLaunch.getStringExtra("nth_game_id"));
     }
 
-    public static void startOrResume(Activity caller, Intent launch) {
+    public static boolean startOrResume(Activity caller, Intent launch) {
         Intent activeLaunch = activeLaunch();
         if (activeLaunch != null) {
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
-                return;
+                return false;
             }
         } else if (launch.hasExtra("nth_game_id")) {
             LastRun.begin(caller, launch.getStringExtra("nth_game_id"), new File(launch.getStringExtra("exec_path")).getName());
         }
         caller.startActivity(launch);
+        return true;
     }
 
     private XServerView xServerView;

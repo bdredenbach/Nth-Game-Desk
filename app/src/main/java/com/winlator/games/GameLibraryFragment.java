@@ -38,6 +38,7 @@ import java.util.concurrent.Executors;
 
 public final class GameLibraryFragment extends Fragment {
     private static final int PICK_GAME = 91;
+    private static final int PICK_GOG = 92;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private String progress;
@@ -139,8 +140,9 @@ public final class GameLibraryFragment extends Fragment {
         TextView count = requireView().findViewById(R.id.library_game_count);
         count.setText(getResources().getQuantityString(R.plurals.imported_game_count, games.size(), games.size()));
         LinearLayout shortcuts = actions(page);
-        action(shortcuts,"Import game",true,this::pickGame);
+        action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
         action(shortcuts,"Steam",false,() -> withContainer(this::showSteam));
+        action(shortcuts,"GOG",false,this::showGog);
         if (games.isEmpty()) {
             sceneMessage("Choose a Windows EXE or MSI. For games with several files, import the ZIP.");
         }
@@ -169,14 +171,19 @@ public final class GameLibraryFragment extends Fragment {
         page.addView(card,lp);
         label(card,game.title,24,true).setPadding(0, 0, 0, dp(2));
         String target=chosen(game);
-        boolean installer=isMsi(target);
+        boolean installer=game.gogOffline || isMsi(target);
         Container container=gameContainer();
         File installed=installedProgram(game,container);
-        TextView filename = label(card,installed!=null ? installed.getName() : target==null ? game.programs.size()+" Windows programs" : new File(target).getName(),14,false);
+        boolean chooseInstalled = installed==null && needsGogTarget(game);
+        String detail = installed!=null ? installed.getName() : chooseInstalled ? "Select the installed game on drive C:."
+                : target==null ? game.programs.size()+" Windows programs" : new File(target).getName();
+        TextView filename = label(card,detail,14,false);
         filename.setTypeface(Typeface.MONOSPACE);
         filename.setPadding(0, 0, 0, dp(8));
         LinearLayout buttons=actions(card);
-        action(buttons,installed!=null?"Play":installer?"Install":target==null?"Choose program":"Play",true,() -> play(game));
+        String primary = installed!=null ? "Play" : chooseInstalled ? "Choose game EXE"
+                : installer ? "Install" : target==null ? "Choose program" : "Play";
+        action(buttons,primary,true,() -> play(game));
         Button more=action(buttons,"Options",false,() -> options(game));
         more.setContentDescription("Options for "+game.title);
     }
@@ -186,6 +193,7 @@ public final class GameLibraryFragment extends Fragment {
         File installed = installedProgram(game, container);
         String target = chosen(game);
         if (installed != null) launch(game, container, installed, false);
+        else if (needsGogTarget(game)) withContainer(c -> chooseInstalled(game, c));
         else if (target == null) chooseTarget(game);
         else openTarget(game, target);
     }
@@ -241,33 +249,60 @@ public final class GameLibraryFragment extends Fragment {
         });
     }
 
-    private void pickGame() {
+    private void showGog() {
+        new AlertDialog.Builder(requireContext()).setTitle("GOG offline installers")
+                .setMessage("Download the Windows offline backup installer from your GOG library. Select the setup EXE and every BIN for that game together. A single-file installer only needs its EXE.")
+                .setNeutralButton("My GOG library", (d, which) -> {
+                    try { startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("https://www.gog.com/account"))); }
+                    catch (ActivityNotFoundException e) { tell("Open gog.com/account in your browser to download your installer."); }
+                })
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Select files", (d, which) -> pickGame(PICK_GOG)).show();
+    }
+
+    private void pickGame(int request) {
         Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
         pick.setType("*/*");
-        startActivityForResult(pick,PICK_GAME);
+        if (request == PICK_GOG) pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+        startActivityForResult(pick,request);
     }
 
     @Override public void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
-        if (request!=PICK_GAME || result!=Activity.RESULT_OK || data==null || data.getData()==null) return;
-        Uri uri=data.getData();
+        if ((request!=PICK_GAME && request!=PICK_GOG) || result!=Activity.RESULT_OK || data==null) return;
+        Set<Uri> uris = new LinkedHashSet<>();
+        if (data.getData()!=null) uris.add(data.getData());
+        ClipData clip = data.getClipData();
+        if (request==PICK_GOG && clip!=null)
+            for (int i=0; i<clip.getItemCount(); i++) uris.add(clip.getItemAt(i).getUri());
+        uris.remove(null);
+        if (uris.isEmpty()) return;
         Context app=requireContext().getApplicationContext();
         progress="Importing game files…";
         render();
         IO.execute(() -> {
             String message;
             try {
-                String name=null;
-                try (Cursor c=app.getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
-                    if (c!=null && c.moveToFirst()) name=c.getString(0);
+                ContentResolver resolver = app.getContentResolver();
+                GameImport game;
+                if (request==PICK_GOG) {
+                    Map<String,GameImport.OpenPart> parts = new LinkedHashMap<>();
+                    for (Uri uri : uris) {
+                        String name = displayName(resolver, uri);
+                        if (parts.put(name, () -> resolver.openInputStream(uri))!=null)
+                            throw new IOException("Two selected files have the same name.");
+                    }
+                    game = GameImport.fromGog(shelf(app), parts);
+                } else {
+                    Uri uri = uris.iterator().next();
+                    String name = displayName(resolver, uri);
+                    try (InputStream in=resolver.openInputStream(uri)) {
+                        if (in==null) throw new IOException("Cannot open the selected file.");
+                        game = GameImport.fromStream(shelf(app),name,in);
+                    }
                 }
-                if (name==null) throw new IOException("The selected file has no name.");
-                try (InputStream in=app.getContentResolver().openInputStream(uri)) {
-                    if (in==null) throw new IOException("Cannot open the selected file.");
-                    GameImport game=GameImport.fromStream(shelf(app),name,in);
-                    message=game.title+" is in your library.";
-                }
+                message=game.title+" is in your library.";
             } catch (IOException | RuntimeException error) {
                 message="Import failed. "+(error.getMessage()==null?"Check the file and available storage.":error.getMessage());
             }
@@ -277,6 +312,17 @@ public final class GameLibraryFragment extends Fragment {
                 if (visible()) { render(); Toast.makeText(app,notice,Toast.LENGTH_LONG).show(); }
             });
         });
+    }
+
+    private static String displayName(ContentResolver resolver, Uri uri) throws IOException {
+        try (Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
+            if (c!=null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
+        }
+        throw new IOException("The selected file has no name.");
+    }
+
+    private boolean needsGogTarget(GameImport game) {
+        return game.gogOffline && prefs().getBoolean(key(game, "setupStarted"), false);
     }
 
     private String key(GameImport g,String name) { return g.folder.getName()+"."+name; }
@@ -298,7 +344,10 @@ public final class GameLibraryFragment extends Fragment {
         try {
             File file=game.program(target);
             if (!file.isFile()) { tell("The imported program is missing."); return; }
-            withContainer(container -> launch(game,container,file,isMsi(target)));
+            withContainer(container -> {
+                boolean started = launch(game,container,file,game.gogOffline || isMsi(target));
+                if (started && game.gogOffline) prefs().edit().putBoolean(key(game, "setupStarted"), true).apply();
+            });
         } catch (IOException e) { tell(e.getMessage()); }
     }
 
@@ -341,7 +390,7 @@ public final class GameLibraryFragment extends Fragment {
     }
     private static File driveC(Container c) { return new File(c.getRootDir(),".wine/drive_c"); }
     private File installedProgram(GameImport g,Container c) {
-        if (c==null || !isMsi(chosen(g))) return null;
+        if (c==null || (!g.gogOffline && !isMsi(chosen(g)))) return null;
         List<String> paths=new ArrayList<>();
         String selected=prefs().getString(key(g,"installed"),null);
         if (selected!=null) paths.add(selected);
@@ -353,18 +402,18 @@ public final class GameLibraryFragment extends Fragment {
         } catch (IOException ignored) {}
         return null;
     }
-    private void launch(GameImport g,Container c,File program,boolean installer) {
-        launch(g.folder.getName(), c, program, installer, installer ? 0 : profile(g));
+    private boolean launch(GameImport g,Container c,File program,boolean installer) {
+        return launch(g.folder.getName(), c, program, installer && isMsi(program.getName()), installer ? 0 : profile(g));
     }
-    private void launch(String gameId, Container c, File program, boolean installer, int controller) {
+    private boolean launch(String gameId, Container c, File program, boolean msi, int controller) {
         Intent i=new Intent(requireContext(),XServerDisplayActivity.class);
         i.putExtra("container_id",c.id);
         i.putExtra("exec_path",program.getAbsolutePath());
         i.putExtra("nth_game_id",gameId);
         i.putExtra("nth_game",true);
-        i.putExtra("nth_installer",installer);
+        i.putExtra("nth_installer",msi);
         i.putExtra("nth_profile",controller);
-        XServerDisplayActivity.startOrResume(requireActivity(), i);
+        return XServerDisplayActivity.startOrResume(requireActivity(), i);
     }
     private int profile(GameImport g) {
         int preset=".kkrieger".equals(g.title)?5:"The Spirit Engine 2".equals(g.title)?6:0;
@@ -380,9 +429,9 @@ public final class GameLibraryFragment extends Fragment {
             choices.add("Edit controller layout");
         }
         if (game.programs.size()>1) choices.add("Choose Windows program");
-        if (isMsi(chosen(game))) {
+        if (game.gogOffline || isMsi(chosen(game))) {
             choices.add("Choose installed EXE");
-            if (installedProgram(game,gameContainer())!=null) choices.add("Open installer");
+            if (needsGogTarget(game) || installedProgram(game,gameContainer())!=null) choices.add("Open installer");
         }
         String lastRun=LastRun.read(requireContext(),game.folder.getName());
         if (!lastRun.isEmpty()) choices.add("Last run");
@@ -407,7 +456,7 @@ public final class GameLibraryFragment extends Fragment {
                     if (new InputControlsManager(requireContext()).getProfile(profile(game))==null) { chooseProfile(game); break; }
                     startActivity(new Intent(requireContext(),ControlsEditorActivity.class).putExtra("profile_id",profile(game))); break;
                 case "Choose Windows program": chooseTarget(game); break;
-                case "Choose installed EXE": withContainer(c->browseInstalled(game,c,driveC(c))); break;
+                case "Choose installed EXE": withContainer(c->chooseInstalled(game,c)); break;
                 case "Open installer": openTarget(game,chosen(game)); break;
             }
         }).show();
@@ -438,7 +487,7 @@ public final class GameLibraryFragment extends Fragment {
             }
             if (!java.nio.file.Files.exists(game.folder.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 app.getSharedPreferences("games", Context.MODE_PRIVATE).edit()
-                        .remove(key(game, "program")).remove(key(game, "installed")).remove(key(game, "controller")).apply();
+                        .remove(key(game, "program")).remove(key(game, "installed")).remove(key(game, "controller")).remove(key(game, "setupStarted")).apply();
                 LastRun.forget(app, game.folder.getName());
             }
             String message = notice;
@@ -471,6 +520,13 @@ public final class GameLibraryFragment extends Fragment {
             render();
         }).show();
     }
+    private void chooseInstalled(GameImport game, Container container) {
+        File root = driveC(container);
+        File gog = new File(root, "GOG Games");
+        File start = game.gogOffline && gog.isDirectory() && !java.nio.file.Files.isSymbolicLink(gog.toPath()) ? gog : root;
+        browseInstalled(game, container, start);
+    }
+
     private void browseInstalled(GameImport g,Container c,File dir) {
         File root=driveC(c);
         File[] files=dir.listFiles(f-> !java.nio.file.Files.isSymbolicLink(f.toPath()) &&

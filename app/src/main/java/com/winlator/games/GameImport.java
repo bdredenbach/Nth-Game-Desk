@@ -2,9 +2,12 @@ package com.winlator.games;
 
 import java.io.*;
 import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipInputStream;
 
@@ -12,16 +15,19 @@ import java.util.zip.ZipInputStream;
 public final class GameImport {
     private static final long MAX_BYTES = 4096L * 1024 * 1024;
     private static final int MAX_FILES = 32768;
+    private static final Pattern NUMBERED_BIN = Pattern.compile("(?i)^(.+)-([0-9]+)\\.bin$");
     private static final byte[] MSI_MAGIC = {(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1};
     private static final byte[] MSI_CLASS = {(byte)0x84,0x10,0x0c,0,0,0,0,0,(byte)0xc0,0,0,0,0,0,0,0x46};
 
     public final File folder;
     public final String title;
+    public final boolean gogOffline;
     public final List<String> programs;
 
     private GameImport(File folder, Properties meta) throws IOException {
         this.folder = folder;
         title = meta.getProperty("title", folder.getName());
+        gogOffline = "gog-offline".equals(meta.getProperty("source"));
         programs = new ArrayList<>();
         for (int i = 0; meta.containsKey("program."+i); i++) {
             String path = meta.getProperty("program."+i);
@@ -65,28 +71,114 @@ public final class GameImport {
         clear(trash);
     }
 
+    interface OpenPart { InputStream open() throws IOException; }
+
+    /** Each opener is called once, so even multi-gigabyte bundles use only one open document at a time. */
+    static synchronized GameImport fromGog(File shelf, Map<String, OpenPart> parts) throws IOException {
+        SortedSet<String> names = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+        String setup = null;
+        for (String name : parts.keySet()) {
+            if (name == null || name.contains("/") || name.contains("\\") || invalidComponent(name))
+                throw new IOException("Each installer part needs a Windows-compatible filename.");
+            if (!names.add(name)) throw new IOException("Two selected files have the same name.");
+            String lower = name.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".exe") && setup == null) setup = name;
+            else if (!lower.endsWith(".bin"))
+                throw new IOException("Select one setup EXE and all its BIN files for a single game.");
+        }
+        if (setup == null) throw new IOException("Include the game's setup EXE.");
+        String stem = setup.substring(0, setup.length() - 4);
+        names.remove(setup);
+        validateBinNumbers(stem, names);
+        List<String> ordered = new ArrayList<>();
+        ordered.add(setup);
+        ordered.addAll(names);
+
+        File stage = prepareStage(shelf);
+        try {
+            File data = new File(stage, "data");
+            Files.createDirectory(data.toPath());
+            MessageDigest bundle = sha256();
+            bundle.update("gog-offline".getBytes(StandardCharsets.UTF_8));
+            for (String name : ordered) {
+                File target = new File(data, name);
+                MessageDigest part = sha256();
+                try (InputStream in = parts.get(name).open(); OutputStream out = new FileOutputStream(target)) {
+                    if (in == null) throw new IOException("Cannot open " + name + ".");
+                    if (copy(in, out, Long.MAX_VALUE, part) == 0) throw new IOException(name + " is empty.");
+                }
+                if (name.equals(setup) && !recognized(target, name.toLowerCase(Locale.ROOT)))
+                    throw new IOException("Choose the Windows x86 or x64 setup EXE from your GOG downloads.");
+                bundle.update(name.toLowerCase(Locale.ROOT).getBytes(StandardCharsets.UTF_8));
+                bundle.update((byte)0);
+                bundle.update(part.digest());
+            }
+            File dest = destination(shelf, bundle);
+            if (dest.isDirectory()) return read(dest);
+            Properties meta = new Properties();
+            String title = stem.replaceFirst("(?i)^setup[_ -]+", "")
+                    .replaceFirst("(?i)_(?:v?[0-9]+[.][0-9]+.*|\\([0-9]+\\))$", "").replace('_', ' ').trim();
+            meta.setProperty("title", title.isEmpty() ? stem : title);
+            meta.setProperty("source", "gog-offline");
+            meta.setProperty("program.0", setup);
+            return publish(stage, dest, meta);
+        } finally { clear(stage); }
+    }
+
+    private static void validateBinNumbers(String stem, Set<String> names) throws IOException {
+        Set<Integer> numbers = new HashSet<>();
+        for (String name : names) {
+            Matcher numbered = NUMBERED_BIN.matcher(name);
+            if (!numbered.matches()) continue;
+            if (!numbered.group(1).equalsIgnoreCase(stem))
+                throw new IOException(name + " belongs to a different installer. Select the matching parts.");
+            try {
+                if (!numbers.add(Integer.parseInt(numbered.group(2)))) throw new IOException("Duplicate BIN part number.");
+            } catch (NumberFormatException invalid) { throw new IOException("Invalid BIN part number."); }
+        }
+        for (int i = 1; i <= numbers.size(); i++)
+            if (!numbers.contains(i)) throw new IOException("Missing BIN part " + i + ". Select all the parts together.");
+    }
+
+    private static MessageDigest sha256() {
+        try { return MessageDigest.getInstance("SHA-256"); }
+        catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+    }
+
+    private static File destination(File shelf, MessageDigest digest) {
+        StringBuilder id = new StringBuilder();
+        for (byte b : digest.digest()) id.append(String.format(Locale.ROOT, "%02x", b & 255));
+        return new File(shelf, id.toString());
+    }
+
+    private static File prepareStage(File shelf) throws IOException {
+        Files.createDirectories(shelf.toPath());
+        File stage = new File(shelf, ".importing");
+        clear(new File(shelf, ".removing"));
+        clear(stage);
+        Files.createDirectory(stage.toPath());
+        return stage;
+    }
+
+    private static GameImport publish(File stage, File dest, Properties meta) throws IOException {
+        try (OutputStream out = new FileOutputStream(new File(stage,"game.properties"))) { meta.store(out, null); }
+        Files.move(stage.toPath(), dest.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        return new GameImport(dest, meta);
+    }
+
     public static synchronized GameImport fromStream(File shelf, String name, InputStream in) throws IOException {
-        if (!shelf.isDirectory() && !shelf.mkdirs()) throw new IOException("Cannot open game storage.");
         String lower = name.toLowerCase(Locale.ROOT);
         if (!(lower.endsWith(".zip") || lower.endsWith(".exe") || lower.endsWith(".msi")))
             throw new IOException("Choose a Windows EXE, MSI, or ZIP containing a game.");
         if (name.contains("/") || name.contains("\\") || invalidComponent(name))
             throw new IOException("Rename the file using a Windows-compatible filename.");
 
-        // A single importer owns this private directory. Discard an interrupted previous import.
-        File stage = new File(shelf, ".importing");
-        clear(new File(shelf, ".removing"));
-        clear(stage);
-        Files.createDirectory(stage.toPath());
+        File stage = prepareStage(shelf);
         try {
             File source = new File(stage, "input");
-            MessageDigest digest;
-            try { digest = MessageDigest.getInstance("SHA-256"); }
-            catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }
+            MessageDigest digest = sha256();
             try (OutputStream out = new FileOutputStream(source)) { copy(in, out, MAX_BYTES, digest); }
-            StringBuilder id = new StringBuilder();
-            for (byte b : digest.digest()) id.append(String.format(Locale.ROOT, "%02x", b & 255));
-            File dest = new File(shelf, id.toString());
+            File dest = destination(shelf, digest);
             if (dest.isDirectory()) return read(dest);
             File data = new File(stage, "data");
             Files.createDirectory(data.toPath());
@@ -109,9 +201,7 @@ public final class GameImport {
             Properties meta = new Properties();
             meta.setProperty("title",title);
             for (int i=0; i<programs.size(); i++) meta.setProperty("program."+i, programs.get(i));
-            try (OutputStream out = new FileOutputStream(new File(stage,"game.properties"))) { meta.store(out, null); }
-            Files.move(stage.toPath(),dest.toPath(),StandardCopyOption.ATOMIC_MOVE);
-            return new GameImport(dest, meta);
+            return publish(stage, dest, meta);
         } finally { clear(stage); }
     }
 

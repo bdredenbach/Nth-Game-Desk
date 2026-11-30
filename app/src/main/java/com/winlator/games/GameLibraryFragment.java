@@ -3,7 +3,10 @@ package com.winlator.games;
 import android.app.Activity;
 import android.content.*;
 import android.database.Cursor;
+import android.content.res.ColorStateList;
 import android.graphics.Typeface;
+import android.graphics.drawable.RippleDrawable;
+import com.winlator.core.AppUtils;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -41,8 +44,9 @@ public final class GameLibraryFragment extends Fragment {
         ScrollView scroll = new ScrollView(requireContext());
         page = new LinearLayout(requireContext());
         page.setOrientation(LinearLayout.VERTICAL);
-        page.setPadding(dp(20),dp(22),dp(20),dp(30));
-        scroll.addView(page);
+        page.setPadding(dp(18),dp(16),dp(18),dp(30));
+        scroll.setFillViewport(true);
+        scroll.addView(page, new ScrollView.LayoutParams(-1, -2));
         return scroll;
     }
 
@@ -65,35 +69,98 @@ public final class GameLibraryFragment extends Fragment {
     private int dp(int n) { return Math.round(n*getResources().getDisplayMetrics().density); }
     private boolean visible() { return isAdded() && page!=null; }
 
-    private TextView label(LinearLayout parent, String value, int size, boolean bold) {
+    private int color(int attr) { return AppUtils.getThemeColor(requireContext(), attr); }
+
+    private TextView label(LinearLayout parent, String value, int size, boolean heading) {
         TextView text = new TextView(requireContext());
         text.setText(value);
         text.setTextSize(size);
-        if (bold) text.setTypeface(Typeface.DEFAULT,Typeface.BOLD);
-        text.setPadding(0,0,0,dp(8));
+        text.setTextColor(color(heading ? R.attr.colorPrimaryText : R.attr.colorSecondaryText));
+        if (heading) text.setTypeface(getResources().getFont(R.font.barlow_condensed_bold));
+        text.setPadding(0, 0, 0, dp(8));
         parent.addView(text);
         return text;
     }
 
-    private Button action(LinearLayout parent, String title, Runnable run) {
+    private LinearLayout actions(LinearLayout parent) {
+        LinearLayout row = new LinearLayout(requireContext());
+        boolean stack = getResources().getConfiguration().fontScale >= 1.3f
+                || getResources().getConfiguration().screenWidthDp < 330;
+        row.setOrientation(stack ? LinearLayout.VERTICAL : LinearLayout.HORIZONTAL);
+        parent.addView(row, new LinearLayout.LayoutParams(-1, -2));
+        return row;
+    }
+
+    private Button action(LinearLayout parent, String title, boolean primary, Runnable run) {
         Button button = new Button(requireContext());
         button.setText(title);
         button.setAllCaps(false);
-        button.setEnabled(progress==null);
+        button.setTextSize(16);
+        button.setTypeface(getResources().getFont(R.font.barlow_condensed_bold));
+        button.setLetterSpacing(.035f);
+        button.setMinWidth(0);
+        button.setMinimumWidth(0);
+        button.setMinHeight(dp(48));
+        button.setMinimumHeight(dp(48));
+        button.setPadding(dp(10), dp(6), dp(10), dp(6));
+        button.setStateListAnimator(null);
+        int accent = color(androidx.appcompat.R.attr.colorAccent);
+        int surface = color(R.attr.colorSecondarySurface);
+        int foreground = primary ? (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .4
+                ? 0xff081c23 : 0xffffffff) : color(R.attr.colorPrimaryText);
+        button.setTextColor(foreground);
+        GradientDrawable shape = new GradientDrawable();
+        shape.setColor(primary ? accent : surface);
+        shape.setStroke(dp(1), primary ? accent : color(R.attr.colorSecondaryVariant));
+        float corner = dp(10);
+        shape.setCornerRadii(new float[]{corner,corner,dp(2),dp(2),corner,corner,dp(2),dp(2)});
+        button.setBackgroundTintList(null);
+        button.setBackground(new RippleDrawable(ColorStateList.valueOf(0x447d97b9), shape, null));
+        button.setEnabled(progress == null);
+        button.setAlpha(progress == null ? 1f : .6f);
         button.setOnClickListener(v -> run.run());
-        parent.addView(button);
+        boolean horizontal = parent.getOrientation() == LinearLayout.HORIZONTAL;
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(horizontal ? 0 : -1, -2, horizontal ? 1f : 0f);
+        if (parent.getChildCount() > 0) {
+            if (horizontal) lp.setMarginStart(dp(10)); else lp.topMargin = dp(8);
+        }
+        parent.addView(button, lp);
         return button;
+    }
+
+    private void libraryHeader(int count) {
+        FrameLayout frame = new FrameLayout(requireContext());
+        float fontScale = getResources().getConfiguration().fontScale;
+        int heroHeight = dp(Math.max(164, Math.round(58 * fontScale + 64)));
+        frame.addView(new DeskSkyline(requireContext(), null), new FrameLayout.LayoutParams(-1, -1));
+        LinearLayout words = new LinearLayout(requireContext());
+        words.setOrientation(LinearLayout.VERTICAL);
+        words.setPadding(dp(18), dp(22), dp(12), dp(22));
+        TextView title = label(words, "PC games", 42, true);
+        title.setTextColor(0xfff5f7ff);
+        title.setPadding(0, 0, 0, 0);
+        TextView subtitle = label(words, count == 1 ? "1 imported game" : count + " imported games", 13, false);
+        subtitle.setTypeface(Typeface.MONOSPACE);
+        subtitle.setTextColor(0xffb2d9de);
+        frame.addView(words, new FrameLayout.LayoutParams(-2, -2, Gravity.START | Gravity.BOTTOM));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, heroHeight);
+        lp.bottomMargin = dp(14);
+        page.addView(frame, lp);
     }
 
     private void render() {
         if (!visible()) return;
         ((MainActivity)requireActivity()).getSupportActionBar().setTitle("Nth Game Desk");
         page.removeAllViews();
-        label(page,"PC games",30,true);
         List<GameImport> games=GameImport.list(shelf(requireContext()));
-        if (games.isEmpty()) label(page,"Import a Windows game or installer. For games with several files, choose the ZIP so the files stay together.",16,false);
-        action(page,"Import game",this::pickGame);
-        action(page,"Steam",() -> withContainer(this::showSteam));
+        libraryHeader(games.size());
+        LinearLayout shortcuts = actions(page);
+        action(shortcuts,"Import game",true,this::pickGame);
+        action(shortcuts,"Steam",false,() -> withContainer(this::showSteam));
+        if (games.isEmpty()) {
+            TextView hint = label(page, "Choose a Windows EXE or MSI. For games with several files, import the ZIP.", 15, false);
+            hint.setPadding(dp(2), dp(18), dp(2), dp(6));
+        }
         if (progress!=null) {
             ProgressBar bar = new ProgressBar(requireContext(),null,android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(true);
@@ -106,29 +173,30 @@ public final class GameLibraryFragment extends Fragment {
     private void card(GameImport game) {
         LinearLayout card=new LinearLayout(requireContext());
         card.setOrientation(LinearLayout.VERTICAL);
-        card.setPadding(dp(14),dp(14),dp(14),dp(10));
+        card.setPadding(dp(16),dp(14),dp(16),dp(14));
         GradientDrawable border=new GradientDrawable();
-        border.setColor(0x00000000);
+        border.setColor(color(R.attr.colorSecondarySurface));
         border.setCornerRadius(dp(12));
-        border.setStroke(dp(1),0x80788894);
+        border.setStroke(dp(1),color(R.attr.colorSecondaryVariant));
         card.setBackground(border);
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(-1,-2);
         lp.topMargin=dp(14);
         page.addView(card,lp);
-        label(card,game.title,22,true);
+        label(card,game.title,26,true);
         String target=chosen(game);
         boolean installer=isMsi(target);
         Container container=gameContainer();
         File installed=installedProgram(game,container);
-        label(card,installed!=null ? installed.getName() : target==null ? game.programs.size()+" Windows programs" : new File(target).getName(),14,false);
-        LinearLayout buttons=new LinearLayout(requireContext());
-        card.addView(buttons);
-        action(buttons,installed!=null?"Play":installer?"Install":target==null?"Choose program":"Play",() -> {
+        TextView filename = label(card,installed!=null ? installed.getName() : target==null ? game.programs.size()+" Windows programs" : new File(target).getName(),14,false);
+        filename.setTypeface(Typeface.MONOSPACE);
+        filename.setPadding(0, 0, 0, dp(14));
+        LinearLayout buttons=actions(card);
+        action(buttons,installed!=null?"Play":installer?"Install":target==null?"Choose program":"Play",true,() -> {
             if (installed!=null) launch(game,container,installed,false);
             else if (target==null) chooseTarget(game);
             else openTarget(game,target);
         });
-        Button more=action(buttons,"Options",() -> options(game));
+        Button more=action(buttons,"Options",false,() -> options(game));
         more.setContentDescription("Options for "+game.title);
     }
 

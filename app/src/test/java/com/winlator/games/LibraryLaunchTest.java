@@ -320,4 +320,28 @@ public class LibraryLaunchTest {
         String command = windowsCommand(launch);
         assertTrue(command, command.contains("G:") && command.contains(com.winlator.core.StringUtils.escapeDOSPath("Steam Setup")) && command.endsWith("\"SteamSetup.exe\""));
     }
+
+    @Test @Config(sdk=35, qualifiers="en-w393dp-h825dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void styledShelfKeepsGameAndSteamActionsVisible() throws Exception {
+        seed("pno0001.exe", steamProgram(false));
+        seed("TheSpiritEngine2v106.msi", msiHeader());
+        MainActivity activity = home();
+        View root = activity.getWindow().getDecorView();
+        root.measure(View.MeasureSpec.makeMeasureSpec(393, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(825, View.MeasureSpec.EXACTLY));
+        root.layout(0, 0, 393, 825);
+        String preview = System.getenv("NTH_SHELF_PREVIEW");
+        if (preview != null) {
+            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(393, 825, android.graphics.Bitmap.Config.ARGB_8888);
+            root.draw(new android.graphics.Canvas(image));
+            try (OutputStream out = Files.newOutputStream(new File(preview).toPath())) {
+                assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
+            }
+        }
+        for (String name : new String[]{"Import game", "Steam", "Play", "Install"}) {
+            Button action = button(root, name);
+            assertTrue(name + (action == null ? " missing" : " shown=" + action.isShown() + " size=" + action.getWidth() + "x" + action.getHeight()), action != null && action.isShown() && action.getHeight() >= 48 && action.getWidth() >= 48);
+        }
+    }
 }

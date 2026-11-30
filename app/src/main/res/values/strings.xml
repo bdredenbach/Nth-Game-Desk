@@ -319,7 +319,8 @@
     <string name="show_desktop">Show Desktop</string>
     <string name="language">Language</string>
     <string name="image_cache_size">Image Cache Size</string>
-    <string name="pip_mode">PiP Mode</string>
+    <string name="close_game">Close game</string>
+    <string name="close_without_pip">Picture-in-picture is unavailable. Close this game now?</string>
     <string name="resource_memory_type">Resource Memory Type</string>
     <string name="zero_no_limit">0 (No limit)</string>
     <string name="custom">Custom</string>

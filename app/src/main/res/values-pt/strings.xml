@@ -261,7 +261,8 @@
     <string name="show_desktop">Exibir Desktop</string>
     <string name="language">Idioma</string>
     <string name="image_cache_size">Tamanho do Cache de Imagem</string>
-    <string name="pip_mode">Modo PiP</string>
+    <string name="close_game">Fechar jogo</string>
+    <string name="close_without_pip">O modo picture-in-picture está indisponível. Fechar o jogo agora?</string>
     <string name="resource_memory_type">Tipo de Memória de Recurso</string>
     <string name="zero_no_limit">0 (Sem limite)</string>
     <string name="custom">Personalizado</string>

@@ -1,18 +1,8 @@
-<?xml version="1.0" encoding="utf-8"?>
-<FrameLayout
-    xmlns:android="http://schemas.android.com/apk/res/android"
-    android:layout_width="match_parent"
-    android:layout_height="124dp"
-    android:background="?attr/colorPrimaryDark"
-    android:paddingLeft="16dp"
-    android:paddingBottom="24dp">
-
-    <TextView
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_gravity="left|bottom"
-        android:text="Nth Game Desk"
-        android:textSize="26sp"
-        android:textStyle="bold"
-        android:textColor="#ffffff" />
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent" android:layout_height="140dp">
+    <com.winlator.games.DeskSkyline android:layout_width="match_parent" android:layout_height="match_parent" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content"
+        android:layout_gravity="start|bottom" android:layout_marginStart="18dp" android:layout_marginBottom="19dp"
+        android:text="@string/app_name" android:fontFamily="@font/barlow_condensed_bold"
+        android:textSize="30sp" android:textColor="#F2F6FF" />
 </FrameLayout>

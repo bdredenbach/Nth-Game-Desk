@@ -13,3 +13,8 @@
 .externalNativeBuild
 .cxx
 local.properties
+*.p12
+*.jks
+*.keystore
+*signing-private.zip
+*.apk

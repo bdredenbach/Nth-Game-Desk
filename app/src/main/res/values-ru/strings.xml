@@ -261,7 +261,8 @@
     <string name="show_desktop">Показать рабочий стол</string>
     <string name="language">Язык</string>
     <string name="image_cache_size">Размер кэша изображения</string>
-    <string name="pip_mode">Режим PiP</string>
+    <string name="close_game">Закрыть игру</string>
+    <string name="close_without_pip">Режим «картинка в картинке» недоступен. Закрыть игру сейчас?</string>
     <string name="resource_memory_type">Тип памяти ресурса</string>
     <string name="zero_no_limit">0 (Нет ограничений)</string>
     <string name="custom">Пользовательский</string>

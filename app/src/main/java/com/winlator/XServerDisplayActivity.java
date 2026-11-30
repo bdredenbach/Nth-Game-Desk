@@ -387,6 +387,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     @Override
     protected void onDestroy() {
         startup.shutdown();
+        ForegroundService.setPipMode(false);
+        if (isFinishing() && !LastRun.hasFailure(this)) {
+            LastRun.clearPending(this, getIntent().getStringExtra("nth_game_id"));
+        }
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
@@ -405,7 +409,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     public boolean onNavigationItemSelected(@NonNull MenuItem item) {
-        final GLRenderer renderer = xServerView.getRenderer();
         switch (item.getItemId()) {
             case R.id.menu_item_keyboard:
                 AppUtils.showKeyboard(this);
@@ -416,7 +419,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_toggle_fullscreen:
-                renderer.toggleFullscreen();
+                xServerView.getRenderer().toggleFullscreen();
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_task_manager:
@@ -428,6 +431,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 drawerLayout.closeDrawers();
                 break;
             case R.id.menu_item_magnifier:
+                final GLRenderer renderer = xServerView.getRenderer();
                 if (magnifierView == null) {
                     final FrameLayout container = findViewById(R.id.FLXServerDisplay);
                     magnifierView = new MagnifierView(this);
@@ -448,12 +452,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 (new ScreenEffectDialog(this)).show();
                 drawerLayout.closeDrawers();
                 break;
-            case R.id.menu_item_pip_mode:
-                PictureInPictureParams pipParams = (new PictureInPictureParams.Builder())
-                    .setAspectRatio(screenInfo.aspectRatio())
-                    .build();
-                enterPictureInPictureMode(pipParams);
+            case R.id.menu_item_close_game:
                 drawerLayout.closeDrawers();
+                minimizeGame();
                 break;
             case R.id.menu_item_logs:
                 debugDialog.show();
@@ -471,6 +472,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     public SharedPreferences getPreferences() {
         return preferences;
+    }
+
+    private void minimizeGame() {
+        if (getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                android.util.Rational ratio = screenInfo.aspectRatio();
+                PictureInPictureParams.Builder params = new PictureInPictureParams.Builder();
+                if (ratio.floatValue() >= 1f / 2.39f && ratio.floatValue() <= 2.39f) params.setAspectRatio(ratio);
+                if (enterPictureInPictureMode(params.build())) return;
+            } catch (IllegalStateException unavailable) {
+                android.util.Log.i("Nth Game Desk", "Picture-in-picture unavailable", unavailable);
+            }
+        }
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+                .setMessage(R.string.close_without_pip)
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton(R.string.close_game, (dialog, which) -> exit()).show();
     }
 
     private void exit() {

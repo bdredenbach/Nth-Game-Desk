@@ -9,7 +9,18 @@
     <FrameLayout
         android:id="@+id/FLXServerDisplay"
         android:layout_width="match_parent"
-        android:layout_height="match_parent" />
+        android:layout_height="match_parent">
+        <TextView
+            android:id="@+id/EpicRestartWait"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_gravity="center"
+            android:padding="14dp"
+            android:background="#E819253A"
+            android:textColor="#FFFFFF"
+            android:text="@string/epic_restart_wait"
+            android:visibility="gone" />
+    </FrameLayout>
 
     <com.google.android.material.navigation.NavigationView
         android:layout_width="wrap_content"

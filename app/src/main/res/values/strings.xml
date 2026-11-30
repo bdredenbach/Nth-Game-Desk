@@ -372,4 +372,5 @@
         <item quantity="one">%d imported game</item>
         <item quantity="other">%d imported games</item>
     </plurals>
+    <string name="epic_restart_wait">Waiting for Epic to reopen after its update…</string>
 </resources>

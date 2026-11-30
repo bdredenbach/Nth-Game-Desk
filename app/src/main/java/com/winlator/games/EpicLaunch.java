@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.Intent;
 
 import com.winlator.container.Container;
+import com.winlator.core.EnvVars;
 import com.winlator.core.WineUtils;
 
 import java.io.File;
@@ -13,7 +14,9 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.HashSet;
 import java.util.Locale;
+import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -21,6 +24,12 @@ import java.util.regex.Pattern;
 public final class EpicLaunch {
     public static final String OPENGL = "nth_epic_opengl";
     public static final String GLADIO = "nth_epic_gladio";
+
+    public static final String DXVK = "nth_epic_dxvk";
+
+    public static boolean usesDxvk(Intent launch) {
+        return launch.getBooleanExtra(DXVK, false) && usesGladio(launch);
+    }
 
     public static boolean usesGladio(Intent launch) {
         return launch.getBooleanExtra(GLADIO, false) && isStorefront(launch);
@@ -30,9 +39,14 @@ public final class EpicLaunch {
     public final File workingDirectory;
     private final boolean openGl;
     private final boolean gladio;
+    private final boolean dxvk;
+    private File dxvkLog;
+    private volatile String dxvkFeature;
+    private static final Pattern DXVK_FEATURE = Pattern.compile("Using feature level D3D_FEATURE_LEVEL_([0-9]{1,2})_([0-9])\\b");
+    private final Set<Object> restartingLogs = new HashSet<>();
     private final String executable;
     private final File logFile;
-    private final java.util.Set<String> existingBackups;
+    private final Set<String> existingBackups;
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
@@ -68,13 +82,14 @@ public final class EpicLaunch {
     public EpicLaunch(Intent intent, Container container) {
         String path = intent.getStringExtra("exec_path");
         gladio = usesGladio(intent);
+        dxvk = usesDxvk(intent);
         openGl = gladio || intent.getBooleanExtra(OPENGL, true);
         executable = WineUtils.unixToDOSPath(path, container);
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
                 ".wine/drive_c/users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
         File[] backups = backupLogs();
-        existingBackups = new java.util.HashSet<>();
+        existingBackups = new HashSet<>();
         if (backups != null) for (File file : backups) existingBackups.add(file.getName());
         previousLog = attributes(logFile);
         previousHeader = previousLog == null ? null : readHeader(logFile, previousLog.size());
@@ -86,6 +101,7 @@ public final class EpicLaunch {
     }
 
     public String rendererName() {
+        if (dxvk) return "OpenGL (Gladio) + DXVK";
         if (gladio) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
     }
@@ -113,7 +129,34 @@ public final class EpicLaunch {
                     && title.toLowerCase(Locale.ROOT).contains("epic games"));
     }
 
+    public void configureDxvkOutput(EnvVars env, File tmpDir) {
+        if (!dxvk) return;
+        env.put("DXVK_LOG_LEVEL", "info");
+        env.put("DXVK_LOG_PATH", "Z:\\tmp");
+        dxvkLog = new File(tmpDir, "EpicGamesLauncher_d3d11.log");
+    }
+
+    private String dxvkDetails() {
+        if (dxvkLog != null && dxvkLog.isFile()) {
+            try (RandomAccessFile log = new RandomAccessFile(dxvkLog, "r")) {
+                long end = log.length();
+                int count = (int)Math.min(end, 32_768);
+                byte[] tail = new byte[count];
+                log.seek(end - count);
+                log.readFully(tail);
+                Matcher feature = DXVK_FEATURE.matcher(new String(tail, StandardCharsets.UTF_8));
+                while (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
+            } catch (IOException ignored) { /* An updater can rotate its graphics log. */ }
+        }
+        return dxvkFeature == null ? "DXVK has not reported a Direct3D feature level.\n"
+                : "DXVK reported Direct3D feature level " + dxvkFeature + " during this session.\n";
+    }
+
     public void observeWineOutput(String line) {
+        if (dxvk && line.contains("D3D11CoreCreateDevice:")) {
+            Matcher feature = DXVK_FEATURE.matcher(line);
+            if (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
+        }
         Matcher dll = MISSING_DLL.matcher(line);
         if (dll.find()) {
             wineError = "Wine could not load " + dll.group(1) + ".";
@@ -141,6 +184,7 @@ public final class EpicLaunch {
 
     public String startupDetails() {
         String result = wineError == null ? "" : wineError + "\n";
+        if (dxvk) result += dxvkDetails();
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)
             return result + "Epic wrote no launcher log for this attempt.";
@@ -153,7 +197,7 @@ public final class EpicLaunch {
     }
 
     // Wine may deliver the original exit after Epic has rotated that process's log.
-    // The timestamp identifies one restart even if the file moves during the handoff.
+    // A process can write both lines for one restart, then rotate the log.
     private static final Pattern RESTART = Pattern.compile(
             "(?im)^\\[([0-9.:\\-]+)\\][^\\r\\n]*?(?:Application: Restarting (?:elevated |application )"
                     + "|LogInit: Bootstrap shutdown: Set bShouldPrimeEms=true for restart)");
@@ -171,64 +215,82 @@ public final class EpicLaunch {
         // Epic writes this setting near the beginning of its replacement log.
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0) return false;
-        if (previousLog != null && previousLog.size() > 0
-                && java.util.Objects.equals(previousLog.fileKey(), current.fileKey())
-                && java.util.Arrays.equals(previousHeader, readHeader(logFile, previousLog.size()))) {
-            try { return FORCED_RESTART.matcher(newLogTail(logFile)).find(); }
-            catch (IOException ignored) { return false; }
-        }
         try (RandomAccessFile log = new RandomAccessFile(logFile, "r")) {
-            byte[] header = new byte[(int)Math.min(log.length(), 8192)];
-            log.readFully(header);
-            return FORCED_RESTART.matcher(new String(header, StandardCharsets.UTF_8)).find();
+            String text = sameLog(log, current) ? newLogTail(log, previousLog.size())
+                    : new String(readBytesAtStart(log, 8192), StandardCharsets.UTF_8);
+            return FORCED_RESTART.matcher(text).find();
         } catch (IOException ignored) { return false; }
     }
 
     private static final Pattern FORCED_RESTART = Pattern.compile("(?im)^AppSettings: ForcedRestart: true[\\t ]*\\r?$");
 
-    public String latestRestart() {
-        String latest = restartIn(logFile);
-        File[] backups = backupLogs();
-        if (backups != null) for (File file : backups) {
-            if (!existingBackups.contains(file.getName())) {
-                String stamp = restartIn(file);
-                if (stamp.compareTo(latest) > 0) latest = stamp;
-            }
-        }
-        return latest;
+    public boolean latestDeviceFailed() {
+        try {
+            String log = newLogTail(logFile).toLowerCase(Locale.ROOT);
+            int failure = log.lastIndexOf("failed to create device [");
+            return failure >= 0 && failure > log.lastIndexOf("selected d3d11 description:");
+        } catch (IOException unavailable) { return false; }
     }
 
-    private String restartIn(File file) {
-        String latest = "";
-        try {
-            Matcher lines = RESTART.matcher(newLogTail(file));
-            while (lines.find()) latest = lines.group(1);
-        } catch (IOException unavailable) { /* A rotation can also remove the file mid-read. */ }
-        return latest;
+    private static final Pattern SESSION_ID = Pattern.compile("Session CrashGUID >\\s*(UECC-[A-Za-z0-9-]+)");
+    private static final Pattern LOG_OPEN = Pattern.compile("Log file open, ([^\\r\\n]+)");
+
+    public synchronized int restartRequests() {
+        recordRestart(logFile);
+        File[] backups = backupLogs();
+        if (backups != null) for (File file : backups) {
+            if (!existingBackups.contains(file.getName())) recordRestart(file);
+        }
+        return restartingLogs.size();
+    }
+
+    private void recordRestart(File file) {
+        BasicFileAttributes current = attributes(file);
+        if (current == null) return;
+        try (RandomAccessFile log = new RandomAccessFile(file, "r")) {
+            Matcher event = RESTART.matcher(newLogTail(log, sameLog(log, current) ? previousLog.size() : 0));
+            if (!event.find()) return;
+            // Read the session identity from the same descriptor, even if Epic renames the file.
+            String text = new String(readBytesAtStart(log, 4096), StandardCharsets.UTF_8);
+            Matcher session = SESSION_ID.matcher(text);
+            Matcher opened = LOG_OPEN.matcher(text);
+            if (session.find()) restartingLogs.add(session.group(1));
+            else if (opened.find()) restartingLogs.add(opened.group(1));
+            else restartingLogs.add(current.fileKey() != null ? current.fileKey() : event.group(1));
+        } catch (IOException unavailable) { /* The updater can move the file between reads. */ }
     }
 
     private String newLogTail(File file) throws IOException {
         BasicFileAttributes current = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
         try (RandomAccessFile log = new RandomAccessFile(file, "r")) {
-            long end = log.length();
-            long start = 0;
-            if (previousLog != null && end >= previousLog.size()
-                    && java.util.Objects.equals(previousLog.fileKey(), current.fileKey())
-                    && previousHeader != null && java.util.Arrays.equals(previousHeader, readHeader(file, previousLog.size()))) {
-                start = previousLog.size();
-            }
-            log.seek(Math.max(start, end - 65536));
-            byte[] tail = new byte[(int)(end - log.getFilePointer())];
-            log.readFully(tail);
-            return new String(tail, StandardCharsets.UTF_8);
+            return newLogTail(log, sameLog(log, current) ? previousLog.size() : 0);
         }
+    }
+
+    private boolean sameLog(RandomAccessFile log, BasicFileAttributes current) throws IOException {
+        return previousLog != null && previousLog.size() > 0 && log.length() >= previousLog.size()
+                && java.util.Objects.equals(previousLog.fileKey(), current.fileKey()) && previousHeader != null
+                && java.util.Arrays.equals(previousHeader, readBytesAtStart(log, previousHeader.length));
+    }
+
+    private static String newLogTail(RandomAccessFile log, long start) throws IOException {
+        long end = log.length();
+        log.seek(Math.min(end, Math.max(start, end - 65536)));
+        byte[] tail = new byte[(int)(end - log.getFilePointer())];
+        log.readFully(tail);
+        return new String(tail, StandardCharsets.UTF_8);
+    }
+
+    private static byte[] readBytesAtStart(RandomAccessFile log, int limit) throws IOException {
+        log.seek(0);
+        byte[] header = new byte[(int)Math.min(log.length(), limit)];
+        log.readFully(header);
+        return header;
     }
 
     private static byte[] readHeader(File file, long length) {
         try (RandomAccessFile input = new RandomAccessFile(file, "r")) {
-            byte[] header = new byte[(int)Math.min(length, 256)];
-            input.readFully(header);
-            return header;
+            return readBytesAtStart(input, (int)Math.min(length, 256));
         } catch (IOException unavailable) { return null; }
     }
 

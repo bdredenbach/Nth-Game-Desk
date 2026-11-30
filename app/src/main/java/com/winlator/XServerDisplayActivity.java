@@ -283,6 +283,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             if (EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
+            if (EpicLaunch.usesDxvk(getIntent())) {
+                dxwrapper = DXWrappers.DXVK;
+                dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
+            }
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
         }
@@ -385,6 +389,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             public void onUnmapWindow(Window window) {
                 changeFrameRatingVisibility(window, false);
             }
+        });
+    }
+
+    private void showEpicRestartWait(boolean visible) {
+        runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
+            View label = findViewById(R.id.EpicRestartWait);
+            if (visible) label.bringToFront();
+            label.setVisibility(visible ? View.VISIBLE : View.GONE);
         });
     }
 
@@ -689,6 +702,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
         }
 
+        if (epicStorefront != null) epicStorefront.configureDxvkOutput(envVars, rootFS.getTmpDir());
+
         environment = new XEnvironment(this, rootFS);
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
@@ -733,18 +748,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 stage("Epic’s first process exited with status " + status + ".");
                 try {
                     handoff = epicUpdate.awaitRestart(5_000, () -> epicStorefront.replacementStarted()
-                            || !epicStorefront.latestRestart().isEmpty());
+                            || epicStorefront.restartRequests() > 0);
                     if (epicUpdate.isCancelled()) return;
-                    String restart = epicStorefront.latestRestart();
+                    int completedRestarts = 0;
                     while (handoff) {
                         stage("Epic requested an update restart. Waiting for its replacement window.");
+                        showEpicRestartWait(true);
                         updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::logModified,
-                                () -> stage("Epic’s replacement launcher window opened."));
+                                () -> {
+                                    showEpicRestartWait(false);
+                                    stage("Epic’s replacement launcher window opened.");
+                                });
                         if (updateResult == EpicUpdateSession.Result.CANCELLED) return;
                         if (updateResult == EpicUpdateSession.Result.NO_WINDOW) break;
-                        String next = epicStorefront.latestRestart();
-                        if (next.compareTo(restart) <= 0) break;
-                        restart = next;
+                        completedRestarts++;
+                        if (epicStorefront.restartRequests() <= completedRestarts) break;
                     }
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
@@ -753,6 +771,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }
             final boolean missingUpdateWindow = updateResult == EpicUpdateSession.Result.NO_WINDOW;
             final boolean updateClosed = handoff && !missingUpdateWindow;
+            final boolean deviceFailedAfterUpdate = updateClosed && epicStorefront.latestDeviceFailed();
             String memory = epicStorefront != null && status == 137
                     ? "\nAndroid memory after Epic exited: " + EpicLaunch.availableMemory(this) : "";
             String details = epicStorefront == null ? "" : "\n" + epicStorefront.startupDetails();
@@ -760,6 +779,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
                 if (missingUpdateWindow) {
                     LastRun.failAfterWindow(this, key, "Epic requested a restart. No replacement window appeared, and its launcher log was idle for 60 seconds." + details + memory);
+                    finish();
+                } else if (deviceFailedAfterUpdate) {
+                    LastRun.failAfterWindow(this, key, "Epic’s replacement window closed. Its launcher log reported a graphics-device failure." + details + memory);
                     finish();
                 } else if (LastRun.isPending(this, key)) {
                     String result = epicStorefront == null ? "Windows runtime exited with status " + status
@@ -1052,9 +1074,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private boolean extractDXWrapperFiles() {
         String cacheId = "";
+        String defaultDxvk = "";
         if (dxwrapper.equals(DXWrappers.DXVK)) {
+            defaultDxvk = EpicLaunch.usesDxvk(getIntent()) ? DefaultVersion.MINOR_DXVK : DefaultVersion.DXVK(graphicsDriver[0]);
             DXVKConfigDialog.setEnvVars(this, dxwrapperConfig[0], envVars);
-            cacheId += dxwrapper+"-"+dxwrapperConfig[0].get("version", DefaultVersion.DXVK(graphicsDriver[0]));
+            cacheId += dxwrapper+"-"+dxwrapperConfig[0].get("version", defaultDxvk);
         }
         else if (dxwrapper.equals(DXWrappers.WINED3D)) {
             WineD3DConfigDialog.setEnvVars(dxwrapperConfig[0], envVars);
@@ -1069,7 +1093,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (ddrawWrapper.equals(DXWrappers.CNC_DDRAW)) envVars.put("CNC_DDRAW_CONFIG_FILE", "C:\\ProgramData\\cnc-ddraw\\ddraw.ini");
 
         if (!changed) return false;
-        container.putExtra("dxwrapper", cacheId);
+        container.putExtra("dxwrapper", null);
+        container.saveData();
 
         File rootDir = rootFS.getRootDir();
         File windowsDir = new File(rootDir, RootFS.WINEPREFIX+"/drive_c/windows");
@@ -1086,7 +1111,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             final boolean[] hasD3D8DllFile = {false};
             final boolean[] hasD3D10DllFile = {false};
 
-            GeneralComponents.extractFile(GeneralComponents.Type.DXVK, this, dxwrapperConfig[0].get("version"), DefaultVersion.DXVK(graphicsDriver[0]), (destination, size) -> {
+            boolean installed = GeneralComponents.extractFile(GeneralComponents.Type.DXVK, this, dxwrapperConfig[0].get("version"), defaultDxvk, (destination, size) -> {
                 String name = destination.getName();
                 if (name.equals("d3d10.dll")) {
                     hasD3D10DllFile[0] = true;
@@ -1096,6 +1121,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }
                 return destination;
             });
+
+            if (!installed) throw new IllegalStateException("Could not install the selected DXVK libraries.");
 
             if (!hasD3D8DllFile[0]) {
                 TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "dxwrapper/d8vk-"+DefaultVersion.D8VK+".tzst", windowsDir);
@@ -1127,6 +1154,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 restoreBuiltinDllFiles("ddraw.dll");
                 break;
         }
+        container.putExtra("dxwrapper", cacheId);
         return true;
     }
 

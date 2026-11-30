@@ -510,24 +510,29 @@ public class LibraryLaunchTest {
         Files.write(log.toPath(), "\nLogSlateOpenGL: starting".getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
         assertTrue(glAttempt.startupFailure(137).contains("reached its OpenGL renderer"));
         String restart = "\n[2026.11.30-19.33.20:354]Application: Restarting elevated C:/EpicGamesLauncher.exe";
-        assertEquals("", glAttempt.latestRestart());
+        assertEquals(0, glAttempt.restartRequests());
         Files.write(log.toPath(), restart.getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
-        assertEquals("2026.11.30-19.33.20:354", glAttempt.latestRestart());
+        assertEquals(1, glAttempt.restartRequests());
+        String shutdown = "\n[2026.11.30-19.33.20:674]LogInit: Bootstrap shutdown: Set bShouldPrimeEms=true for restart";
+        Files.write(log.toPath(), shutdown.getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertEquals(1, glAttempt.restartRequests());
         EpicLaunch later = new EpicLaunch(gl, container);
-        assertEquals("", later.latestRestart());
+        assertEquals(0, later.restartRequests());
         Files.move(log.toPath(), new File(log.getParentFile(), "EpicGamesLauncher-backup-2026.11.30-19.33.20.log").toPath());
         Files.write(log.toPath(), "AppSettings: ForcedRestart: true\r\n".getBytes("UTF-8"));
-        assertEquals("2026.11.30-19.33.20:354", glAttempt.latestRestart());
-        assertEquals("", later.latestRestart());
+        assertEquals(1, glAttempt.restartRequests());
+        assertEquals(0, later.restartRequests());
         assertTrue(glAttempt.replacementStarted());
         assertFalse(new EpicLaunch(gl, container).replacementStarted());
         Files.write(log.toPath(), new byte[66000], java.nio.file.StandardOpenOption.APPEND);
         assertTrue(glAttempt.replacementStarted());
+        Files.write(log.toPath(), restart.replace("19.33.20", "19.34.20").getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertEquals(2, glAttempt.restartRequests());
         String captured = System.getenv("NTH_EPIC_RESTART_LOG");
         if (captured != null) {
             EpicLaunch capturedAttempt = new EpicLaunch(gl, container);
             Files.copy(new File(captured).toPath(), log.toPath(), java.nio.file.StandardCopyOption.REPLACE_EXISTING);
-            assertFalse(capturedAttempt.latestRestart().isEmpty());
+            assertEquals(1, capturedAttempt.restartRequests());
         }
         LastRun.clearPending(activity, EpicClient.ID);
         LastRun.failAfterWindow(activity, EpicClient.ID, "Replacement did not open");
@@ -569,6 +574,37 @@ public class LibraryLaunchTest {
         assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
     }
 
+    @Test public void epicDxvkProbeReportsOnlyFeatureLevelAndCurrentFailures() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with Gladio + DXVK");
+        Intent launch = shadowOf(activity).getNextStartedActivity();
+        assertTrue(EpicLaunch.usesDxvk(launch));
+        assertFalse(EpicLaunch.usesDxvk(new Intent(launch).putExtra("nth_installer", true)));
+        EpicLaunch epic = new EpicLaunch(launch, container);
+        assertEquals("OpenGL (Gladio) + DXVK", epic.rendererName());
+        assertTrue(java.util.Arrays.asList(epic.wineArguments()).contains("-opengl"));
+        com.winlator.core.EnvVars env = new com.winlator.core.EnvVars();
+        epic.configureDxvkOutput(env, activity.getCacheDir());
+        assertEquals("info", env.get("DXVK_LOG_LEVEL"));
+        assertEquals("Z:\\tmp", env.get("DXVK_LOG_PATH"));
+        Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_d3d11.log").toPath(),
+                "private_user D3D11CoreCreateDevice: Using feature level D3D_FEATURE_LEVEL_11_0".getBytes("UTF-8"));
+        assertTrue(epic.startupDetails().contains("feature level 11.0"));
+        assertFalse(epic.startupDetails().contains("private_user"));
+        File log = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
+        Files.createDirectories(log.getParentFile().toPath());
+        Files.write(log.toPath(), "Failed to create device [0x80004005]".getBytes("UTF-8"));
+        assertTrue(epic.latestDeviceFailed());
+        Files.write(log.toPath(), "\nSelected D3D11 Description: adapter".getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertFalse(epic.latestDeviceFailed());
+    }
+
     @Test @Config(sdk=35) public void epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
@@ -592,10 +628,24 @@ public class LibraryLaunchTest {
             assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / gladio"));
             long gladioSize = driver.length();
             assertTrue(gladioSize > 0);
+            File windows = new File(root.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows");
+            File d3d = new File(windows, "system32/d3d11.dll");
+            File dxgi = new File(windows, "syswow64/dxgi.dll");
+            byte[] originalD3d = Files.readAllBytes(d3d.toPath()), originalDxgi = Files.readAllBytes(dxgi.toPath());
+            tap(activity, "Epic");
+            choose(latestDialog(), "Open Epic with Gladio + DXVK");
+            assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / gladio · dxvk"));
+            File bundled = new File(activity.getCacheDir(), "bundled-dxvk");
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "dxwrapper/dxvk-1.10.3.tzst", bundled));
+            assertArrayEquals(Files.readAllBytes(new File(bundled, "system32/d3d11.dll").toPath()), Files.readAllBytes(d3d.toPath()));
+            assertArrayEquals(Files.readAllBytes(new File(bundled, "syswow64/dxgi.dll").toPath()), Files.readAllBytes(dxgi.toPath()));
             tap(activity, "Epic");
             choose(latestDialog(), "Open Epic launcher");
             assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / virgl"));
             assertTrue(driver.length() > gladioSize);
+            assertArrayEquals(originalD3d, Files.readAllBytes(d3d.toPath()));
+            assertArrayEquals(originalDxgi, Files.readAllBytes(dxgi.toPath()));
         } finally {
             org.apache.commons.io.FileUtils.deleteDirectory(root.getRootDir());
         }

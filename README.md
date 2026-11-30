@@ -1,3 +1,89 @@
-# Nth Game Desk
+# Nth Game Desk 0.1.4
 
-An Android app for running Windows games with Wine and Box64, based on Winlator.
+An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
+
+## Play on Android
+
+1. Install the APK. When updating an earlier build, choose **Update** to keep the imported games. On a first installation, allow system file setup to finish.
+2. Tap **Import game** and select an EXE, MSI, or ZIP. Use a ZIP when a game needs sibling files. The original game files remain on your device.
+3. For **.kkrieger**, select the supplied ZIP and tap **Play**. The left stick moves, the right trackpad aims, **FIRE** shoots, **JUMP** jumps, and **1–5** select weapons.
+4. For **The Spirit Engine 2**, import the MSI and tap **Install**. Move the pointer with one finger and tap to click through the wizard. Use its default installation folder for automatic discovery. Return to PC games and tap **Play**. For a custom location, use **Options → Choose installed EXE**. Its adventure layout supports movement, both mouse buttons, and party hotkeys.
+5. Use **Options → Edit controller layout** to move, resize, or remap controls. **Choose controller** assigns a different profile. The navigation drawer also provides the Windows container settings and profile import/export.
+6. The game’s **Options → Last run** entry shows the last attempted program, device page size, runtime startup, first Windows window class when observed, and runtime exit status when available. **Copy** copies that report.
+
+The initial container is 1024 × 768 with WineD3D and VirGL. ZIP imports keep directory structure and companion files and offer a program picker when an archive contains multiple executables. The app retains imports and the Windows drive across launches.
+
+## Steam
+
+From **PC games**, choose **Steam → Install Steam**. Nth Game Desk downloads Valve’s Windows installer over HTTPS and opens it on the same Nth Games drive as your imports. Finish the Windows setup wizard. On later visits choose **Steam → Open Steam**, sign in with Valve, and use **Library** to install and launch games. The emulator’s side menu has a **Keyboard** option. The Steam dialog also has **Last run** after a launch.
+
+The default Windows drive uses a 64-bit Windows 10 Wine configuration with 32-bit application support. Steam selects the game files using your account and the title’s platform support. Game compatibility varies. Steam setup and client files are downloaded at runtime.
+
+## Build
+
+Open this directory in Android Studio. Use JDK 17, Android SDK Platform 35, Build Tools 34.0.0, NDK 24.0.8215888, and CMake 3.22.1. The Gradle wrapper selects Gradle 8.6. The runtime archives are present in the source tree.
+
+On Windows, run the following from the project directory.
+
+~~~powershell
+.\gradlew.bat :app:assembleDebug :app:testDebugUnitTest
+~~~
+
+On Linux or macOS, run the following.
+
+~~~sh
+./gradlew :app:assembleDebug :app:testDebugUnitTest
+~~~
+
+The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio signs it with the local development certificate by default. The delivered prototype uses a dedicated Nth Game Desk test key. Use the separately supplied private test-signing backup with Android Build Tools apksigner for compatible sideloaded updates. The application ID is com.nthwinpc. This prototype retains the runtime’s target SDK 28.
+
+## Verification
+
+Version 0.1.4 passed 36 app tests, including the real Valve installer download, the Windows launch command, failed-download recovery, and reopening an installed or relocated client. An offline x86-64 virtual machine running desktop Wine 10.10 ran a 32-bit Windows command and completed the official Steam setup with exit code 0. The installer created Program Files (x86)/Steam/Steam.exe. Steam sign-in, self-update and gameplay on the Pixel 10 still require an on-device test.
+
+Version 0.1.3 passed 29 Android app tests, including Wine drive preparation with the supplied .kkrieger archive and The Spirit Engine 2 installer. The signed APK's ARM64 renderer also passed a native startup check under QEMU with Android 8.0 (API 26) and Android 17 (API 37) system libraries. The check in tools/VortekStartupCheck.c loads the renderer, calls its JNI Vulkan initializer twice, and checks count-only, partial and full extension lists through Vortek. End-to-end gameplay and the installer window still need testing on a physical Pixel 10.
+
+The production importer passed 13 host checks, including both supplied game files, standalone EXE import, preservation of the original MSI, multi-program ZIP selection, duplicate import handling, and rollback of incomplete imports. The MSI tables identify The Spirit Engine 2 version 1.06. Extracting its payload confirmed a 32-bit Windows GUI executable named The Spirit Engine 2.exe. The .kkrieger ZIP contains the 97,280-byte 32-bit pno0001.exe.
+
+The Robolectric tests exercise the main screen and Windows launch command on API 28 and API 35. The Android tests cover the picker, FPS launch, both controller definitions, the installer-to-game flow with a simulated installed executable, a reused container ID, and recovery when the native display fails to initialize. A separate ARM user-mode test ran the packaged x86-64 Wine executable through Box64 0.4.4 and the optional 0.4.5. On both versions, Wine reported version 10.10. Actual gameplay, installation under Android Wine, rendering, input responsiveness, audio, and saves still require ARM64 device testing. Some bundled upstream native dependencies retain 4 KiB segment alignment, which warrants testing on devices configured for 16 KiB memory pages.
+
+To rerun the importer checks with the originals, compile app/src/main/java/com/winlator/games/GameImport.java and tools/GameImportCheck.java with JDK 17. Run com.winlator.games.GameImportCheck with an empty temporary shelf path, the .kkrieger ZIP path, and the Spirit Engine 2 MSI path as its three arguments. The tester supplies the game files separately.
+
+## Runtime changes
+
+Version 0.1.3 removes the custom graphics-driver loader that crashed on the Pixel 10 while Android was loading Vortek. Vortek opens the system Vulkan driver on its first client request. Existing game entries and containers work with this setting, including containers that previously selected an imported Vortek driver.
+
+Version 0.1.2 completes Windows drive preparation before creating the Android graphics surface. It edits Wine registry files in memory and commits each changed file with a single rename. The Vulkan bridge opens its driver on the first Vulkan context request. Startup reports distinguish installation of system patches, registry settings, Windows components, graphics files and audio configuration. On a matching native crash, the report can include the signal and frames of the faulting thread when Android retains its trace.
+
+The setup regression tests unpack the bundled Wine filesystem, launch through the game list and verify the drive reaches Android display initialization on simulated API 28 and 35. Set NTH_TEST_GAMES_DIR to the directory containing both original game files to repeat the test with those imports. Physical Pixel 10 rendering and gameplay require an on-device retest.
+
+Version 0.1.1 prepares an optional Box64 binary in a temporary file, updates its embedded loader and library paths, and atomically installs the prepared executable. Game launches use the child process handle. A startup failure opens a copyable report on the game screen or when the app reopens. The report includes the last completed startup stage and the available process error. A replacement container must map the imported games before the app reuses it.
+
+Nth Game Desk adds the game library, private file import, Windows Installer dispatch, per-game controller selection, two game presets, launch reports, and profile export with Android’s document picker. The runtime filesystem, native endpoints, and file-provider authority use Nth’s application ID. The checked-in runtime archives already contain this relocation. After replacing archives with the pinned upstream originals, run tools/relocate_runtime.py with Python 3 and zstd before building.
+
+The Winlator application license is included in LICENSE. Upstream component links and credits follow. The .kkrieger preset follows the controls documented by .theprodukkt. The Spirit Engine 2 preset follows the controls in the supplied game manual.
+
+## Upstream README
+
+<p align="center">
+	<img src="logo.png" width="376" height="128" alt="Winlator Logo" />
+</p>
+
+# Winlator
+
+Winlator is an Android application that lets you to run Windows (x86_64) applications with Wine and Box86/Box64.<br>
+This repository stores the latest updates for the Winlator app source.<br>
+For more information and releases, please visit the main repository: https://github.com/brunodev85/winlator
+
+# Credits and Third-party apps
+
+- GLIBC Patches by [Termux Pacman](https://github.com/termux-pacman/glibc-packages)
+- Wine ([winehq.org](https://www.winehq.org/))
+- Box86/Box64 by [ptitseb](https://github.com/ptitSeb)
+- Mesa (Turnip/Zink/VirGL) ([mesa3d.org](https://www.mesa3d.org))
+- DXVK ([github.com/doitsujin/dxvk](https://github.com/doitsujin/dxvk))
+- VKD3D ([gitlab.winehq.org/wine/vkd3d](https://gitlab.winehq.org/wine/vkd3d))
+- CNC DDraw ([github.com/FunkyFr3sh/cnc-ddraw](https://github.com/FunkyFr3sh/cnc-ddraw))
+
+Special thanks to all the developers involved in these projects.<br>
+Thank you to all the people who believe in this project.

@@ -1,0 +1,161 @@
+{
+  "id": 5,
+  "name": ".kkrieger · Touch FPS",
+  "cursorSpeed": 1,
+  "hideMouseCursor": true,
+  "elements": [
+    {
+      "type": "STICK",
+      "shape": "CIRCLE",
+      "x": 0.16,
+      "y": 0.69,
+      "scale": 1.45,
+      "opacity": 0.68,
+      "text": "",
+      "bindings": [
+        "KEY_W",
+        "KEY_D",
+        "KEY_S",
+        "KEY_A"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "TRACKPAD",
+      "shape": "SQUARE",
+      "x": 0.73,
+      "y": 0.62,
+      "scale": 1.8,
+      "opacity": 0.36,
+      "text": "",
+      "bindings": [
+        "MOUSE_MOVE_UP",
+        "MOUSE_MOVE_RIGHT",
+        "MOUSE_MOVE_DOWN",
+        "MOUSE_MOVE_LEFT"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "ROUND_RECT",
+      "x": 0.13,
+      "y": 0.24,
+      "scale": 1.18,
+      "opacity": 0.74,
+      "text": "FIRE",
+      "bindings": [
+        "MOUSE_LEFT_BUTTON",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.925,
+      "y": 0.8,
+      "scale": 1.2,
+      "opacity": 0.76,
+      "text": "JUMP",
+      "bindings": [
+        "KEY_SPACE",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.34,
+      "y": 0.13,
+      "scale": 0.89,
+      "opacity": 0.62,
+      "text": "1",
+      "bindings": [
+        "KEY_1",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.42,
+      "y": 0.13,
+      "scale": 0.89,
+      "opacity": 0.62,
+      "text": "2",
+      "bindings": [
+        "KEY_2",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.5,
+      "y": 0.13,
+      "scale": 0.89,
+      "opacity": 0.62,
+      "text": "3",
+      "bindings": [
+        "KEY_3",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.58,
+      "y": 0.13,
+      "scale": 0.89,
+      "opacity": 0.62,
+      "text": "4",
+      "bindings": [
+        "KEY_4",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    },
+    {
+      "type": "BUTTON",
+      "shape": "CIRCLE",
+      "x": 0.66,
+      "y": 0.13,
+      "scale": 0.89,
+      "opacity": 0.62,
+      "text": "5",
+      "bindings": [
+        "KEY_5",
+        "NONE",
+        "NONE",
+        "NONE"
+      ],
+      "iconId": 0,
+      "toggleSwitch": false
+    }
+  ]
+}

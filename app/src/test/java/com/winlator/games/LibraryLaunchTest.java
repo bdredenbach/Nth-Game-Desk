@@ -1,0 +1,323 @@
+package com.winlator.games;
+
+import android.app.Application;
+import android.content.Context;
+import android.content.Intent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.widget.Button;
+import com.winlator.MainActivity;
+import com.winlator.XServerDisplayActivity;
+import com.winlator.xenvironment.RootFS;
+import com.winlator.xenvironment.RootFSInstaller;
+import org.junit.Test;
+import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
+import org.robolectric.RobolectricTestRunner;
+import org.robolectric.RuntimeEnvironment;
+import org.robolectric.annotation.Config;
+import java.io.*;
+import java.nio.file.Files;
+import java.util.zip.*;
+import static org.junit.Assert.*;
+import static org.robolectric.Shadows.shadowOf;
+
+@RunWith(RobolectricTestRunner.class)
+@Config(sdk={28,35}, qualifiers="en")
+public class LibraryLaunchTest {
+    private static MainActivity home() {
+        Application app=RuntimeEnvironment.getApplication();
+        RootFS.find(app).createRFSVersionFile(RootFSInstaller.LATEST_VERSION);
+        MainActivity activity=Robolectric.buildActivity(MainActivity.class).setup().get();
+        activity.getSupportFragmentManager().executePendingTransactions();
+        return activity;
+    }
+
+    private static File seed(String fileName,byte[] bytes) throws IOException {
+        return seed(fileName, new ByteArrayInputStream(bytes));
+    }
+
+    private static File seed(String fileName, InputStream input) throws IOException {
+        Context app=RuntimeEnvironment.getApplication();
+        File shelf=new File(app.getFilesDir(),"game-library");
+        GameImport.fromStream(shelf,fileName,input);
+        File container=new File(RootFS.find(app).getRootDir(),"home/xuser-1");
+        Files.createDirectories(container.toPath());
+        Files.write(new File(container,".container").toPath(), ("{\"id\":1,\"name\":\"Nth Games\",\"drives\":\"G:"+shelf.getCanonicalPath()+"\"}").getBytes("UTF-8"));
+        app.getSharedPreferences("games",Context.MODE_PRIVATE).edit().putInt("container",1).commit();
+        return new File(container,".wine/drive_c");
+    }
+
+    private static Button button(View view,String label) {
+        if (view instanceof Button && label.contentEquals(((Button)view).getText())) return (Button)view;
+        if (view instanceof ViewGroup) {
+            ViewGroup group=(ViewGroup)view;
+            for (int i=0;i<group.getChildCount();i++) {
+                Button match=button(group.getChildAt(i),label);
+                if (match!=null) return match;
+            }
+        }
+        return null;
+    }
+    private static Intent tap(MainActivity act,String label) {
+        Button b=button(act.getWindow().getDecorView(),label);
+        assertNotNull(label,b);
+        b.performClick();
+        return shadowOf(act).getNextStartedActivity();
+    }
+
+    private static String windowsCommand(Intent intent) throws Exception {
+        XServerDisplayActivity display=Robolectric.buildActivity(XServerDisplayActivity.class,intent).get();
+        com.winlator.container.Container c=new com.winlator.container.ContainerManager(RuntimeEnvironment.getApplication()).getContainerById(1);
+        java.lang.reflect.Field container=XServerDisplayActivity.class.getDeclaredField("container");
+        container.setAccessible(true);
+        container.set(display,c);
+        java.lang.reflect.Method command=XServerDisplayActivity.class.getDeclaredMethod("getWineStartCommand");
+        command.setAccessible(true);
+        return (String)command.invoke(display);
+    }
+
+    @Test public void bundledProfilesLoadInControllerEditor() {
+        MainActivity act=home();
+        com.winlator.inputcontrols.InputControlsManager manager=new com.winlator.inputcontrols.InputControlsManager(act);
+        for (int id:new int[]{5,6}) {
+            com.winlator.inputcontrols.ControlsProfile profile=manager.getProfile(id);
+            assertNotNull(profile);
+            com.winlator.widget.InputControlsView view=new com.winlator.widget.InputControlsView(act);
+            view.setEditMode(true);
+            view.layout(0,0,1080,600);
+            profile.loadElements(view);
+            assertEquals(id==5 ? 9 : 8,profile.getElements().size());
+        }
+    }
+    @Test public void reportsAnInterruptedLaunchOnceAndKeepsACopy() {
+        Context app = RuntimeEnvironment.getApplication();
+        LastRun.begin(app, "demo", "example.exe");
+        assertNull(LastRun.takeFailure(app));
+        app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
+        assertTrue(LastRun.takeFailure(app).contains("example.exe"));
+        assertNull(LastRun.takeFailure(app));
+        LastRun.begin(app, "demo", "example.exe");
+        LastRun.fail(app, "demo", "Wine stopped with status 127");
+        assertTrue(LastRun.takeFailure(app).contains("status 127"));
+        assertTrue(LastRun.read(app, "demo").contains("status 127"));
+        LastRun.begin(app, "demo", "example.exe");
+        LastRun.clearPending(app, "demo");
+        assertNull(LastRun.takeFailure(app));
+    }
+
+    @Test public void installerPreparesWineBeforeTheNativeDisplayStarts() throws Exception {
+        prepareToDisplay("TheSpiritEngine2v106.msi", msiHeader(), "Install");
+    }
+
+    @Test public void portableGamePreparesWineBeforeTheNativeDisplayStarts() throws Exception {
+        prepareToDisplay("kkrieger-Chapter-1_Win_EN.zip", kkriegerFixture(), "Play");
+    }
+
+    private void prepareToDisplay(String filename, byte[] fixture, String button) throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        String originals = System.getenv("NTH_TEST_GAMES_DIR");
+        File drive;
+        try (InputStream source = originals == null ? new ByteArrayInputStream(fixture) :
+                Files.newInputStream(new File(originals, filename).toPath())) {
+            drive = seed(filename, source);
+        }
+        File container = drive.getParentFile().getParentFile();
+        File root = RootFS.find(app).getRootDir();
+        assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                app, "rootfs.tzst", root));
+        assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                app, "container_pattern.tzst", container));
+        File shelf = new File(app.getFilesDir(), "game-library");
+        org.json.JSONObject config = new org.json.JSONObject().put("id", 1).put("name", "Nth Games")
+                .put("drives", "G:" + shelf.getCanonicalPath()).put("graphicsDriver", "vortek,virgl").put("dxwrapper", "wined3d");
+        Files.write(new File(container, ".container").toPath(), config.toString().getBytes("UTF-8"));
+        Intent intent = tap(home(), button);
+        String key = intent.getStringExtra("nth_game_id");
+        XServerDisplayActivity display = Robolectric.buildActivity(XServerDisplayActivity.class, intent).create().get();
+        display.onWindowFocusChanged(true);
+        long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(40);
+        while (!LastRun.hasFailure(app) && System.nanoTime() < until) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            Thread.sleep(20);
+        }
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        String report = LastRun.takeFailure(app);
+        assertNotNull(LastRun.read(app, key), report);
+        assertTrue(report, report.contains("Configuring Wine audio"));
+        assertTrue(report, report.contains("Initializing display and graphics"));
+        // Robolectric has no Android ARM64 JNI display libraries. Capture that failure at the real launch boundary.
+        assertTrue(report, report.contains("UnsatisfiedLinkError"));
+        assertTrue(display.isFinishing());
+    }
+
+    private static byte[] msiHeader() {
+        byte[] msi = new byte[1024];
+        byte[] sig = {(byte)0xd0,(byte)0xcf,0x11,(byte)0xe0,(byte)0xa1,(byte)0xb1,0x1a,(byte)0xe1};
+        System.arraycopy(sig, 0, msi, 0, sig.length);
+        msi[30]=9; msi[592]=(byte)0x84; msi[593]=0x10; msi[594]=0x0c; msi[600]=(byte)0xc0; msi[607]=0x46;
+        return msi;
+    }
+
+    @Test public void replacedContainerIdIsNotReusedForImportedGames() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        seed("TheSpiritEngine2v106.msi", msiHeader());
+        File config = new File(RootFS.find(app).getRootDir(),"home/xuser-1/.container");
+        Files.write(config.toPath(), "{\"id\":1,\"name\":\"My separate container\",\"drives\":\"D:/sdcard/Download\"}".getBytes("UTF-8"));
+        MainActivity activity = home();
+        GameLibraryFragment library = (GameLibraryFragment) activity.getSupportFragmentManager().getFragments().get(0);
+        java.lang.reflect.Method lookup = GameLibraryFragment.class.getDeclaredMethod("gameContainer");
+        lookup.setAccessible(true);
+        assertNull(lookup.invoke(library));
+    }
+
+    @Test public void importButtonOpensDocumentPicker() {
+        Intent i=tap(home(),"Import game");
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,i.getAction());
+        assertTrue(i.hasCategory(Intent.CATEGORY_OPENABLE));
+    }
+
+    private static byte[] kkriegerFixture() throws IOException {
+        byte[] pe=new byte[100];
+        pe[0]='M'; pe[1]='Z'; pe[60]=64; pe[64]='P'; pe[65]='E'; pe[68]=0x4c; pe[69]=1; pe[86]=2; pe[88]=0x0b; pe[89]=1;
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        try (ZipOutputStream zip=new ZipOutputStream(bytes)) {
+            zip.putNextEntry(new ZipEntry("kkrieger/pno0001.exe"));
+            zip.write(pe);
+        }
+        return bytes.toByteArray();
+    }
+
+    @Test public void fpsPlaySelectsExecutableAndTouchLayout() throws Exception {
+        seed("game.zip",kkriegerFixture());
+        Intent i=tap(home(),"Play");
+        assertEquals(XServerDisplayActivity.class.getName(),i.getComponent().getClassName());
+        assertEquals(5,i.getIntExtra("nth_profile",-1));
+        assertFalse(i.getBooleanExtra("nth_installer",true));
+        assertTrue(i.getStringExtra("exec_path").endsWith("/data/kkrieger/pno0001.exe"));
+        assertTrue(windowsCommand(i).contains("/dir G:"));
+        assertTrue(windowsCommand(i).endsWith("\"pno0001.exe\""));
+    }
+
+    @Test public void installerUsesTouchpadAndInstalledGameUsesAdventureLayout() throws Exception {
+        File drive=seed("TheSpiritEngine2v106.msi",msiHeader());
+        MainActivity act=home();
+        Intent i=tap(act,"Install");
+        assertTrue(i.getBooleanExtra("nth_installer",false));
+        assertEquals(0,i.getIntExtra("nth_profile",-1));
+        assertTrue(i.getStringExtra("exec_path").endsWith(".msi"));
+        assertTrue(windowsCommand(i).contains("\"msiexec.exe\" /i \"G:\\"));
+        assertTrue(windowsCommand(i).endsWith("TheSpiritEngine2v106.msi\""));
+        File installed=new File(drive,"Program Files (x86)/The Spirit Engine 2/The Spirit Engine 2.exe");
+        Files.createDirectories(installed.getParentFile().toPath());
+        Files.createFile(installed.toPath());
+        Intent play=tap(home(),"Play");
+        assertEquals(installed.getCanonicalPath(),play.getStringExtra("exec_path"));
+        assertEquals(6,play.getIntExtra("nth_profile",-1));
+        assertFalse(play.getBooleanExtra("nth_installer",true));
+        assertTrue(windowsCommand(play).endsWith("\"The Spirit Engine 2.exe\""));
+    }
+
+    private static byte[] steamProgram(boolean x64) throws IOException {
+        String originals = System.getenv("NTH_STEAM_FIXTURES");
+        if (!x64 && originals != null)
+            return Files.readAllBytes(new File(originals, "client/Steam.exe").toPath());
+        byte[] pe = new byte[512];
+        pe[0]='M'; pe[1]='Z'; pe[60]=(byte)128;
+        pe[128]='P'; pe[129]='E'; pe[132]=(byte)(x64 ? 0x64 : 0x4c);
+        pe[133]=(byte)(x64 ? 0x86 : 1); pe[150]=2; pe[152]=0x0b; pe[153]=(byte)(x64 ? 2 : 1);
+        return pe;
+    }
+
+    private static androidx.appcompat.app.AlertDialog steamDialog(MainActivity activity) throws Exception {
+        assertNull(tap(activity, "Steam"));
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            android.app.Dialog shown = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            if (shown instanceof androidx.appcompat.app.AlertDialog && shown.isShowing()) return (androidx.appcompat.app.AlertDialog)shown;
+            Thread.sleep(15);
+        } while (System.nanoTime() < deadline);
+        throw new AssertionError("The Steam menu did not open");
+    }
+
+    @Test public void steamMenuOffersInstallThenOpensInstalledClientInSameDrive() throws Exception {
+        File drive = seed("other.exe", steamProgram(false));
+        MainActivity activity = home();
+        androidx.appcompat.app.AlertDialog first = steamDialog(activity);
+        assertEquals("Install Steam", first.getButton(-1).getText().toString());
+        first.dismiss();
+        File client = new File(drive, "Program Files (x86)/steam/Steam.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(false));
+        androidx.appcompat.app.AlertDialog next = steamDialog(activity);
+        assertEquals("Open Steam", next.getButton(-1).getText().toString());
+        next.getButton(-1).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        Intent launch = shadowOf(activity).getNextStartedActivity();
+        assertEquals(client.getAbsolutePath(), launch.getStringExtra("exec_path"));
+        assertEquals(1, launch.getIntExtra("container_id", -1));
+        assertEquals(0, launch.getIntExtra("nth_profile", -1));
+        assertEquals(SteamClient.REPORT_ID, launch.getStringExtra("nth_game_id"));
+        assertTrue(windowsCommand(launch).endsWith("\"Steam.exe\""));
+        assertTrue(windowsCommand(launch).contains(com.winlator.core.StringUtils.escapeDOSPath("Program Files (x86)")));
+    }
+
+    @Test public void steamRecognizesMoved64BitClientAndSkipsInvalidRegistryPath() throws Exception {
+        File drive = seed("other.exe", steamProgram(false));
+        File prefix = drive.getParentFile();
+        com.winlator.container.Container container = new com.winlator.container.Container(1);
+        container.setRootDir(prefix.getParentFile());
+        File client = new File(drive, "Games/My Steam/STEAM.EXE");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File registry = new File(prefix,"user.reg");
+        try (com.winlator.core.WineRegistryEditor user = new com.winlator.core.WineRegistryEditor(registry)) {
+            user.setCreateKeyIfNotExist(true);
+            user.setStringValue("Software\\Valve\\Steam", "SteamExe", "C:/games/my steam/steam.exe");
+        }
+        assertEquals(client, SteamClient.installed(container));
+        try (com.winlator.core.WineRegistryEditor user = new com.winlator.core.WineRegistryEditor(registry)) {
+            user.setStringValue("Software\\Valve\\Steam", "SteamExe", "C:/../steam.exe");
+        }
+        assertNull(SteamClient.installed(container));
+        try (com.winlator.core.WineRegistryEditor system = new com.winlator.core.WineRegistryEditor(new File(prefix, "system.reg"))) {
+            system.setCreateKeyIfNotExist(true);
+            system.setStringValue("Software\\Wow6432Node\\Valve\\Steam", "InstallPath", "C:\\games\\my steam");
+        }
+        assertEquals(client, SteamClient.installed(container));
+    }
+
+    @Test public void unsuccessfulSteamDownloadLeavesPreviousInstallerIntact() throws Exception {
+        File shelf = new File(RuntimeEnvironment.getApplication().getFilesDir(), "game-library");
+        String originals = System.getenv("NTH_STEAM_FIXTURES");
+        byte[] expected = originals == null ? steamProgram(false) : Files.readAllBytes(new File(originals, "SteamSetup.exe").toPath());
+        File setup = SteamClient.saveInstaller(shelf, new ByteArrayInputStream(expected), expected.length);
+        assertThrows(IOException.class, () -> SteamClient.saveInstaller(shelf, new ByteArrayInputStream(expected), expected.length + 1));
+        assertThrows(IOException.class, () -> SteamClient.saveInstaller(shelf, new ByteArrayInputStream(new byte[80]), -1));
+        assertArrayEquals(expected, Files.readAllBytes(setup.toPath()));
+        assertArrayEquals(new String[]{"SteamSetup.exe"}, setup.getParentFile().list());
+        assertTrue(GameImport.list(shelf).isEmpty());
+    }
+
+    @Test @Config(sdk=35) public void officialSteamDownloadStartsThroughWindowsLauncher() throws Exception {
+        org.junit.Assume.assumeTrue("Enable the live Valve download with NTH_STEAM_LIVE=1", "1".equals(System.getenv("NTH_STEAM_LIVE")));
+        seed("other.exe", steamProgram(false));
+        MainActivity activity = home();
+        steamDialog(activity).getButton(-1).performClick();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(65);
+        Intent launch = null;
+        while (launch == null && System.nanoTime() < deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            Thread.sleep(25);
+        }
+        assertNotNull("Valve download did not reach the Windows launcher", launch);
+        assertEquals(SteamClient.REPORT_ID, launch.getStringExtra("nth_game_id"));
+        assertEquals(1, launch.getIntExtra("container_id", -1));
+        assertFalse(launch.getBooleanExtra("nth_installer", true));
+        assertTrue(GameImport.recognized(new File(launch.getStringExtra("exec_path")), "steamsetup.exe"));
+        String command = windowsCommand(launch);
+        assertTrue(command, command.contains("G:") && command.contains(com.winlator.core.StringUtils.escapeDOSPath("Steam Setup")) && command.endsWith("\"SteamSetup.exe\""));
+    }
+}

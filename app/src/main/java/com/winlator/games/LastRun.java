@@ -1,0 +1,117 @@
+package com.winlator.games;
+
+import android.app.ActivityManager;
+import android.app.ApplicationExitInfo;
+import android.content.Context;
+import android.content.SharedPreferences;
+import android.os.Build;
+import android.os.Process;
+import android.system.Os;
+import android.system.OsConstants;
+import java.text.DateFormat;
+import java.io.InputStream;
+import java.io.IOException;
+import java.util.Date;
+
+public final class LastRun {
+    private static Thread.UncaughtExceptionHandler reporter;
+
+    private static SharedPreferences prefs(Context context) {
+        return context.getSharedPreferences("last-runs", Context.MODE_PRIVATE);
+    }
+
+    public static synchronized void begin(Context context, String key, String file) {
+        Context app = context.getApplicationContext();
+        String report = DateFormat.getDateTimeInstance().format(new Date()) + "\n" + Build.MODEL +
+                " · Android " + Build.VERSION.RELEASE + " · " + Os.sysconf(OsConstants._SC_PAGESIZE) +
+                "-byte pages\nRequested " + file;
+        prefs(app).edit().putString(key, report).putString("pending", key)
+                .putLong("started", System.currentTimeMillis()).putInt("pid", Process.myPid()).remove("failed").commit();
+        if (reporter == null) {
+            Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
+            reporter = (thread, error) -> {
+                try {
+                    SharedPreferences state = prefs(app);
+                    String active = state.getString("pending", null);
+                    if (active != null && state.getInt("pid", -1) == Process.myPid()) {
+                        fail(app, active, describe(error));
+                    }
+                } finally {
+                    if (previous != null) previous.uncaughtException(thread, error);
+                }
+            };
+            Thread.setDefaultUncaughtExceptionHandler(reporter);
+        }
+    }
+
+    public static String describe(Throwable error) {
+        Throwable cause = error;
+        while (cause.getCause() != null && cause.getCause() != cause) cause = cause.getCause();
+        StackTraceElement[] stack = cause.getStackTrace();
+        return cause.toString() + (stack.length > 0 ? "\n" + stack[0] : "");
+    }
+
+    public static synchronized void record(Context context, String key, String event) {
+        if (key == null) return;
+        SharedPreferences saved = prefs(context);
+        String report = saved.getString(key, "");
+        String line = event.length() > 1500 ? event.substring(0, 1500) : event;
+        if (report.length() > 5000) report = report.substring(0, 900) + "\n…\n" + report.substring(report.length() - 2400);
+        saved.edit().putString(key, report + "\n" + line).commit();
+    }
+
+    public static boolean isPending(Context context, String key) {
+        return key != null && key.equals(prefs(context).getString("pending", null));
+    }
+
+    public static synchronized void clearPending(Context context, String key) {
+        SharedPreferences saved = prefs(context);
+        if (key != null && key.equals(saved.getString("pending", null)))
+            saved.edit().remove("pending").remove("failed").commit();
+    }
+
+    public static synchronized void fail(Context context, String key, String detail) {
+        if (key == null) return;
+        record(context, key, detail);
+        SharedPreferences saved = prefs(context);
+        if (key.equals(saved.getString("pending", null))) saved.edit().putBoolean("failed", true).commit();
+    }
+
+    public static boolean hasFailure(Context context) {
+        SharedPreferences saved = prefs(context);
+        return saved.contains("pending") && (saved.getInt("pid", -1) != Process.myPid() || saved.getBoolean("failed", false));
+    }
+
+    public static synchronized String takeFailure(Context context) {
+        SharedPreferences state = prefs(context);
+        String key = state.getString("pending", null);
+        if (key == null) return null;
+        int pid = state.getInt("pid", -1);
+        if (pid == Process.myPid() && !state.getBoolean("failed", false)) return null;
+        if (pid != Process.myPid() && Build.VERSION.SDK_INT >= 30) {
+            try {
+                ActivityManager manager = context.getSystemService(ActivityManager.class);
+                for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(context.getPackageName(), pid, 4)) {
+                    if (info.getTimestamp() < state.getLong("started", 0) || !context.getPackageName().equals(info.getProcessName())) continue;
+                    record(context, key, "Android process exit · reason " + info.getReason() + " · " +
+                            info.getDescription() + " · status " + info.getStatus());
+                    if (Build.VERSION.SDK_INT >= 31 && info.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) {
+                        try (InputStream trace = info.getTraceInputStream()) {
+                            if (trace != null) {
+                                String detail = NativeExitTrace.summarize(trace);
+                                if (!detail.isEmpty()) record(context, key, detail);
+                            }
+                        } catch (IOException | RuntimeException unavailable) {
+                            // The system may already have rotated the trace. Keep the stage and exit reason.
+                        }
+                    }
+                    break;
+                }
+            } catch (RuntimeException ignored) {}
+        }
+        clearPending(context, key);
+        return read(context, key);
+    }
+
+    public static String read(Context context, String key) { return prefs(context).getString(key, ""); }
+}

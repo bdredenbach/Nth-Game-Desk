@@ -98,6 +98,8 @@ import org.json.JSONException;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.lang.ref.WeakReference;
+import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
@@ -106,10 +108,31 @@ import com.winlator.games.LastRun;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     // The display uses singleTask and stays alive while the user browses the shelf in PiP.
-    private static String displayedGameId;
+    private static WeakReference<XServerDisplayActivity> activeDisplay = new WeakReference<>(null);
+
+    private static Intent activeLaunch() {
+        XServerDisplayActivity display = activeDisplay.get();
+        return display == null || display.isFinishing() || display.isDestroyed() ? null : display.getIntent();
+    }
 
     public static boolean isDisplayingGame(String gameId) {
-        return gameId != null && gameId.equals(displayedGameId);
+        Intent activeLaunch = activeLaunch();
+        return activeLaunch != null && gameId != null && gameId.equals(activeLaunch.getStringExtra("nth_game_id"));
+    }
+
+    public static void startOrResume(Activity caller, Intent launch) {
+        Intent activeLaunch = activeLaunch();
+        if (activeLaunch != null) {
+            if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
+                    || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
+                    || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
+                android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
+                return;
+            }
+        } else if (launch.hasExtra("nth_game_id")) {
+            LastRun.begin(caller, launch.getStringExtra("nth_game_id"), new File(launch.getStringExtra("exec_path")).getName());
+        }
+        caller.startActivity(launch);
     }
 
     private XServerView xServerView;
@@ -152,7 +175,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.setActivityTheme(this);
         super.onCreate(savedInstanceState);
         String gameId = getIntent().getStringExtra("nth_game_id");
-        displayedGameId = gameId;
+        activeDisplay = new WeakReference<>(this);
         com.winlator.games.LastRun.record(this, gameId, "Opening the Windows display");
         try {
             openDisplay();
@@ -402,7 +425,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
-        displayedGameId = null;
+        if (activeDisplay.get() == this) activeDisplay.clear();
         super.onDestroy();
     }
 

@@ -30,6 +30,10 @@ public abstract class RootFSInstaller {
     public static final byte UPDATE_WINEPREFIX_VERSION = 16; // set it if main wine version change
     public static final String FILENAME = "rootfs.tzst";
 
+    // Setup can be requested by the shelf and a home icon while the same image is unpacking.
+    // Only the main thread touches the waiting callbacks.
+    private static ArrayList<Runnable> installWaiters;
+
     private static void resetContainerRFSVersions(Context context) {
         ContainerManager manager = new ContainerManager(context);
         for (Container container : manager.getContainers()) {
@@ -45,6 +49,16 @@ public abstract class RootFSInstaller {
     }
 
     public static void install(final MainActivity activity) {
+        install(activity, null);
+    }
+
+    private static void install(final MainActivity activity, Runnable ready) {
+        if (installWaiters != null) {
+            if (ready != null) installWaiters.add(ready);
+            return;
+        }
+        installWaiters = new ArrayList<>();
+        if (ready != null) installWaiters.add(ready);
         AppUtils.keepScreenOn(activity);
         RootFS rootFS = RootFS.find(activity);
         final File rootDir = rootFS.getRootDir();
@@ -54,32 +68,49 @@ public abstract class RootFSInstaller {
         final DownloadProgressDialog dialog = new DownloadProgressDialog(activity);
         dialog.show(R.string.installing_system_files);
         Executors.newSingleThreadExecutor().execute(() -> {
-            clearRootDir(rootDir);
-            final long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
-            AtomicLong totalSizeRef = new AtomicLong();
-
-            boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
-                if (size > 0) {
-                    long totalSize = totalSizeRef.addAndGet(size);
-                    final int progress = (int)(((float)totalSize / contentLength) * 100);
-                    activity.runOnUiThread(() -> dialog.setProgress(progress));
-                }
-                return file;
-            });
-
-            if (success) {
-                rootFS.createRFSVersionFile(LATEST_VERSION);
-                resetContainerRFSVersions(activity);
+            boolean installed = false;
+            try {
+                installed = unpackSystemFiles(activity, rootFS, rootDir, dialog);
+            } finally {
+                boolean success = installed;
+                activity.runOnUiThread(() -> {
+                    ArrayList<Runnable> waiting = installWaiters;
+                    installWaiters = null;
+                    dialog.close();
+                    if (success) {
+                        for (Runnable callback : waiting) callback.run();
+                    } else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
+                });
             }
-            else AppUtils.showToast(activity, R.string.unable_to_install_system_files);
-
-            dialog.closeOnUiThread();
         });
     }
 
+    private static boolean unpackSystemFiles(MainActivity activity, RootFS rootFS, File rootDir, DownloadProgressDialog dialog) {
+        clearRootDir(rootDir);
+        long contentLength = TarCompressorUtils.getContentLength(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir);
+        AtomicLong totalSize = new AtomicLong();
+        boolean success = TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, activity, FILENAME, rootDir, (file, size) -> {
+            if (size > 0 && contentLength > 0) {
+                int percent = (int)(100f * totalSize.addAndGet(size) / contentLength);
+                activity.runOnUiThread(() -> dialog.setProgress(percent));
+            }
+            return file;
+        });
+        if (success) {
+            rootFS.createRFSVersionFile(LATEST_VERSION);
+            resetContainerRFSVersions(activity);
+        }
+        return success;
+    }
+
     public static void installIfNeeded(final MainActivity activity) {
+        installIfNeeded(activity, null);
+    }
+
+    public static void installIfNeeded(final MainActivity activity, Runnable ready) {
         RootFS rootFS = RootFS.find(activity);
-        if (!rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity);
+        if (installWaiters != null || !rootFS.isValid() || rootFS.getVersion() < LATEST_VERSION) install(activity, ready);
+        else if (ready != null) ready.run();
     }
 
     private static void clearOptDir(File optDir) {

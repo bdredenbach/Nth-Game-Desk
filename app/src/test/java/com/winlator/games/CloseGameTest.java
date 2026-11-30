@@ -73,6 +73,27 @@ public class CloseGameTest {
         controller.destroy();
         assertTrue(stopped.get());
     }
+    @Test public void aShortcutResumesItsSessionAndCanStartAnotherAfterClose() {
+        android.app.Activity caller = Robolectric.buildActivity(android.app.Activity.class).setup().get();
+        android.content.Intent current = new android.content.Intent(caller, Display.class)
+                .putExtra("generate_wineprefix", true).putExtra("container_id", 1)
+                .putExtra("shortcut_path", "First.desktop");
+        org.robolectric.android.controller.ActivityController<Display> controller =
+                Robolectric.buildActivity(Display.class, current).create();
+        android.content.Intent second = new android.content.Intent(current).putExtra("shortcut_path", "Second.desktop");
+        try {
+            XServerDisplayActivity.startOrResume(caller, second);
+            assertNull(shadowOf(caller).getNextStartedActivity());
+            XServerDisplayActivity.startOrResume(caller, current);
+            assertEquals("First.desktop", shadowOf(caller).getNextStartedActivity().getStringExtra("shortcut_path"));
+            controller.get().finish();
+            XServerDisplayActivity.startOrResume(caller, second);
+            assertEquals("Second.desktop", shadowOf(caller).getNextStartedActivity().getStringExtra("shortcut_path"));
+        } finally {
+            controller.destroy();
+        }
+    }
+
     @Test public void deniedPipLetsPlayerCancelAndKeepPlaying() throws Exception {
         Display activity = display();
         activity.allowPip = false;

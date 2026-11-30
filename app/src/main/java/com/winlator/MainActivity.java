@@ -82,7 +82,7 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 menuItemId = selected.getItemId();
             }
             navigationView.setCheckedItem(menuItemId);
-            RootFSInstaller.installIfNeeded(this);
+            RootFSInstaller.installIfNeeded(this, this::onSystemFilesReady);
 
             int containerId = intent.getIntExtra("container_id", 0);
             String startPath = intent.getStringExtra("start_path");
@@ -90,6 +90,9 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
                 showFragment(new ContainerFileManagerFragment(containerId, startPath));
             }
         }
+    }
+
+    protected void onSystemFilesReady() {
     }
 
     @Override

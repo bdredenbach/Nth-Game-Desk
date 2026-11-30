@@ -118,6 +118,12 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
         return getString(R.string.shortcuts);
     }
 
+    public static Intent desktopIntent(Context context, int containerId, File desktopFile) {
+        return new Intent(context, XServerDisplayActivity.class)
+                .putExtra("container_id", containerId)
+                .putExtra("shortcut_path", desktopFile.getPath());
+    }
+
     private class ShortcutsAdapter extends RecyclerView.Adapter<ShortcutsAdapter.ViewHolder> {
         private final List<Shortcut> data;
 
@@ -189,9 +195,15 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
             menu.findItem(R.id.menu_item_add_favorite).setVisible(false);
             menu.findItem(R.id.menu_item_info).setVisible(false);
 
+            if (shortcut.file.isFile()) {
+                menu.add(Menu.NONE, R.id.menu_item_pin_game, Menu.NONE, R.string.add_to_home_screen);
+            }
             listItemMenu.setOnMenuItemClickListener((menuItem) -> {
                 int itemId = menuItem.getItemId();
                 switch (itemId) {
+                    case R.id.menu_item_pin_game:
+                        com.winlator.games.HomeShortcutActivity.pinDesktop(context, shortcut);
+                        break;
                     case R.id.menu_item_settings:
                         clearClipboard();
                         (new ShortcutSettingsDialog(ShortcutsFragment.this, shortcut)).show();
@@ -225,10 +237,7 @@ public class ShortcutsFragment extends BaseFileManagerFragment<Shortcut> {
                 actionBar.setTitle(shortcut.name);
             }
             else {
-                Intent intent = new Intent(activity, XServerDisplayActivity.class);
-                intent.putExtra("container_id", shortcut.container.id);
-                intent.putExtra("shortcut_path", shortcut.file.getPath());
-                activity.startActivity(intent);
+                XServerDisplayActivity.startOrResume(activity, desktopIntent(activity, shortcut.container.id, shortcut.file));
             }
         }
     }

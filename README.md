@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.6
+# Nth Game Desk 0.1.7
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -10,6 +10,8 @@ An ARM64 Android prototype for importing and starting Windows x86 and x64 progra
 4. For **The Spirit Engine 2**, import the MSI and tap **Install**. Move the pointer with one finger and tap to click through the wizard. Use its default installation folder for automatic discovery. Return to PC games and tap **Play**. For a custom location, use **Options → Choose installed EXE**. Its adventure layout supports movement, both mouse buttons, and party hotkeys.
 5. Use **Options → Edit controller layout** to move, resize, or remap controls. **Choose controller** assigns a different profile. The navigation drawer also provides the Windows container settings and profile import/export.
 6. The game’s **Options → Last run** entry shows the last attempted program, device page size, runtime startup, first Windows window class when observed, and runtime exit status when available. **Copy** copies that report.
+
+To launch directly from Android, open **Shortcuts → ⋮ → Add to home screen** on a Windows shortcut, or **PC games → Options → Add to home screen** on an import. Confirm the Android launcher prompt. The icon opens that Windows shortcut or uses the imported game’s current program and controller. Close any other active Windows session before switching games.
 
 Choose **Options → Controller skin** for a game with a controller assigned, or choose a profile in **Input Controls → Controller skin**. Preview Classic, Neon mint, Magenta pulse, Arcade amber, or enter a custom hex color such as `#40E0FF`. Tap **Apply** to use it in the editor and in every game assigned to that profile. Skin settings travel with exported controller profiles.
 

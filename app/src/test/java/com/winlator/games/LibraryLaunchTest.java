@@ -3,6 +3,8 @@ package com.winlator.games;
 import android.app.Application;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -247,6 +249,95 @@ public class LibraryLaunchTest {
             }
         }
         fail("Missing choice " + name);
+    }
+
+    @Test public void pinnedImportUsesCurrentInstalledProgramAndController() throws Exception {
+        File drive = seed("TheSpiritEngine2v106.msi", msiHeader());
+        MainActivity activity = home();
+        ShortcutManager manager = activity.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        tap(activity, "Options");
+        choose(latestDialog(), "Add to home screen");
+        ShortcutInfo pin = manager.getPinnedShortcuts().get(0);
+        assertEquals("The Spirit Engine 2", pin.getShortLabel());
+
+        File exe = new File(drive, "Program Files/The Spirit Engine 2/The Spirit Engine 2.exe");
+        Files.createDirectories(exe.getParentFile().toPath());
+        Files.write(exe.toPath(), steamProgram(false));
+        String id = pin.getIntent().getData().getLastPathSegment();
+        activity.getSharedPreferences("games", 0).edit().putInt(id + ".controller", 5).apply();
+
+        HomeShortcutActivity opened = Robolectric.buildActivity(HomeShortcutActivity.class, pin.getIntent()).setup().get();
+        Intent launch = shadowOf(opened).getNextStartedActivity();
+        assertEquals(XServerDisplayActivity.class.getName(), launch.getComponent().getClassName());
+        assertEquals(exe.getCanonicalPath(), launch.getStringExtra("exec_path"));
+        assertFalse(launch.getBooleanExtra("nth_installer", true));
+        assertEquals(5, launch.getIntExtra("nth_profile", -1));
+    }
+
+    @Test @Config(sdk=35) public void pinnedGameContinuesAfterSharedSystemSetup() throws Exception {
+        seed("game.zip", kkriegerFixture());
+        MainActivity activity = home();
+        ShortcutManager manager = activity.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        tap(activity, "Options");
+        choose(latestDialog(), "Add to home screen");
+        RootFS.find(activity).createRFSVersionFile(RootFSInstaller.LATEST_VERSION - 1);
+        Intent pin = manager.getPinnedShortcuts().get(0).getIntent();
+        java.util.concurrent.atomic.AtomicInteger updates = new java.util.concurrent.atomic.AtomicInteger();
+        RootFSInstaller.installIfNeeded(activity, updates::incrementAndGet);
+        HomeShortcutActivity opened = Robolectric.buildActivity(HomeShortcutActivity.class, pin).setup().get();
+        Intent launch;
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(40);
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(opened).getNextStartedActivity();
+            if (launch == null) Thread.sleep(20);
+        } while (launch == null && System.nanoTime() < deadline);
+        assertNotNull("The pinned game did not resume after system setup", launch);
+        assertEquals(1, updates.get());
+        assertEquals(RootFSInstaller.LATEST_VERSION, RootFS.find(activity).getVersion());
+        assertTrue(launch.getStringExtra("exec_path").endsWith("/data/kkrieger/pno0001.exe"));
+        assertEquals(5, launch.getIntExtra("nth_profile", -1));
+        assertNull(shadowOf(opened).getNextStartedActivity());
+    }
+
+    @Test public void pinFromWindowsShortcutMenuLaunchesNamedEntryAndHandlesRemoval() throws Exception {
+        seed("other.exe", steamProgram(false));
+        MainActivity activity = home();
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        File directory = new File(container.getUserDir(), "Desktop/Adventure");
+        Files.createDirectories(directory.toPath());
+        File entry = new File(directory, "Runaway A Road Adventure.desktop");
+        Files.write(entry.toPath(), "[Desktop Entry]\nExec=wine Runaway.exe\n".getBytes("UTF-8"));
+
+        ShortcutManager manager = activity.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        activity.showFragment(new com.winlator.ShortcutsFragment());
+        activity.getSupportFragmentManager().executePendingTransactions();
+        View screen = activity.getWindow().getDecorView();
+        int width = View.MeasureSpec.makeMeasureSpec(393, View.MeasureSpec.EXACTLY);
+        int height = View.MeasureSpec.makeMeasureSpec(825, View.MeasureSpec.EXACTLY);
+        screen.measure(width, height);
+        screen.layout(0, 0, 393, 825);
+        androidx.recyclerview.widget.RecyclerView entries = screen.findViewById(com.winlator.R.id.RecyclerView);
+        entries.getChildAt(0).findViewById(com.winlator.R.id.BTRun).performClick();
+        screen.measure(width, height);
+        screen.layout(0, 0, 393, 825);
+        entries.getChildAt(0).findViewById(com.winlator.R.id.BTMenu).performClick();
+        android.widget.PopupMenu menu = org.robolectric.shadows.ShadowPopupMenu.getLatestPopupMenu();
+        assertTrue(menu.getMenu().performIdentifierAction(com.winlator.R.id.menu_item_pin_game, 0));
+        ShortcutInfo pin = manager.getPinnedShortcuts().get(0);
+        assertEquals("Runaway A Road Adventure", pin.getShortLabel());
+
+        HomeShortcutActivity opened = Robolectric.buildActivity(HomeShortcutActivity.class, pin.getIntent()).setup().get();
+        Intent launch = shadowOf(opened).getNextStartedActivity();
+        assertEquals(entry.getCanonicalPath(), launch.getStringExtra("shortcut_path"));
+        assertEquals(1, launch.getIntExtra("container_id", -1));
+        Files.delete(entry.toPath());
+        HomeShortcutActivity stale = Robolectric.buildActivity(HomeShortcutActivity.class, pin.getIntent()).setup().get();
+        assertNull(shadowOf(stale).getNextStartedActivity());
+        assertTrue(stale.isFinishing());
     }
 
     @Test public void shelfOptionsAndControllerChoicesUseWhiteTextInDarkMode() throws Exception {

@@ -131,7 +131,9 @@ public final class GameLibraryFragment extends Fragment {
         FrameLayout frame = new FrameLayout(requireContext());
         float fontScale = getResources().getConfiguration().fontScale;
         int heroHeight = dp(Math.max(164, Math.round(58 * fontScale + 64)));
-        frame.addView(new DeskSkyline(requireContext(), null), new FrameLayout.LayoutParams(-1, -1));
+        ImageView skyline = artwork(R.drawable.desk_sunset_city);
+        skyline.setForeground(requireContext().getDrawable(R.drawable.desk_header_shade));
+        frame.addView(skyline, new FrameLayout.LayoutParams(-1, -1));
         LinearLayout words = new LinearLayout(requireContext());
         words.setOrientation(LinearLayout.VERTICAL);
         words.setPadding(dp(18), dp(22), dp(12), dp(22));
@@ -145,6 +147,14 @@ public final class GameLibraryFragment extends Fragment {
         LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(-1, heroHeight);
         lp.bottomMargin = dp(14);
         page.addView(frame, lp);
+    }
+
+    private ImageView artwork(int drawable) {
+        ImageView image = new ImageView(requireContext());
+        image.setImageResource(drawable);
+        image.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        image.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        return image;
     }
 
     private void render() {
@@ -167,6 +177,14 @@ public final class GameLibraryFragment extends Fragment {
             label(page,progress,15,false);
         }
         for (GameImport game:games) card(game);
+
+        // Fill unused space on a short shelf and scroll naturally with a longer library.
+        page.addView(new android.widget.Space(requireContext()), new LinearLayout.LayoutParams(1, 0, 1f));
+        ImageView street = artwork(R.drawable.desk_palm_street);
+        street.setAdjustViewBounds(true);
+        LinearLayout.LayoutParams footer = new LinearLayout.LayoutParams(-1, -2);
+        footer.topMargin = dp(16);
+        page.addView(street, footer);
     }
 
     private void card(GameImport game) {
@@ -190,13 +208,18 @@ public final class GameLibraryFragment extends Fragment {
         filename.setTypeface(Typeface.MONOSPACE);
         filename.setPadding(0, 0, 0, dp(14));
         LinearLayout buttons=actions(card);
-        action(buttons,installed!=null?"Play":installer?"Install":target==null?"Choose program":"Play",true,() -> {
-            if (installed!=null) launch(game,container,installed,false);
-            else if (target==null) chooseTarget(game);
-            else openTarget(game,target);
-        });
+        action(buttons,installed!=null?"Play":installer?"Install":target==null?"Choose program":"Play",true,() -> play(game));
         Button more=action(buttons,"Options",false,() -> options(game));
         more.setContentDescription("Options for "+game.title);
+    }
+
+    void play(GameImport game) {
+        Container container = gameContainer();
+        File installed = installedProgram(game, container);
+        String target = chosen(game);
+        if (installed != null) launch(game, container, installed, false);
+        else if (target == null) chooseTarget(game);
+        else openTarget(game, target);
     }
 
     private void showSteam(Container container) {
@@ -369,12 +392,11 @@ public final class GameLibraryFragment extends Fragment {
         Intent i=new Intent(requireContext(),XServerDisplayActivity.class);
         i.putExtra("container_id",c.id);
         i.putExtra("exec_path",program.getAbsolutePath());
-        LastRun.begin(requireContext(),gameId,program.getName());
         i.putExtra("nth_game_id",gameId);
         i.putExtra("nth_game",true);
         i.putExtra("nth_installer",installer);
         i.putExtra("nth_profile",controller);
-        startActivity(i);
+        XServerDisplayActivity.startOrResume(requireActivity(), i);
     }
     private int profile(GameImport g) {
         int preset=".kkrieger".equals(g.title)?5:"The Spirit Engine 2".equals(g.title)?6:0;
@@ -382,6 +404,8 @@ public final class GameLibraryFragment extends Fragment {
     }
     private void options(GameImport game) {
         List<String> choices=new ArrayList<>();
+        String pinLabel = getString(R.string.add_to_home_screen);
+        choices.add(pinLabel);
         choices.add("Choose controller");
         if (profile(game)>0) {
             choices.add("Controller skin");
@@ -396,6 +420,10 @@ public final class GameLibraryFragment extends Fragment {
         if (!lastRun.isEmpty()) choices.add("Last run");
         choices.add("Remove game");
         new AlertDialog.Builder(requireContext()).setTitle(game.title).setItems(choices.toArray(new String[0]),(d,i)->{
+            if (pinLabel.equals(choices.get(i))) {
+                HomeShortcutActivity.pinGame(requireContext(), game);
+                return;
+            }
             switch (choices.get(i)) {
                 case "Last run":
                     showReport("Last run", lastRun);

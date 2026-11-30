@@ -361,4 +361,9 @@
     <string name="present_mode">Present Mode</string>
     <string name="controller_skin">Controller skin</string>
     <string name="controller_skin_value">Controller skin · %1$s</string>
+    <string name="add_to_home_screen">Add to home screen</string>
+    <string name="pin_unavailable">Your Android launcher could not add this shortcut.</string>
+    <string name="missing_pinned_game">This game is no longer in PC games. Import it again to use this shortcut.</string>
+    <string name="missing_windows_shortcut">This Windows shortcut was moved or removed. Add its current entry from Shortcuts.</string>
+    <string name="close_current_session">Close the current Windows session before opening a different game.</string>
 </resources>

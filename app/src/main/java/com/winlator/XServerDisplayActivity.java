@@ -105,6 +105,7 @@ import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
 import com.winlator.games.EpicLaunch;
+import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
 import com.winlator.xserver.XClient;
 import com.winlator.games.LastRun;
@@ -129,6 +130,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
+                    || EpicLaunch.usesGladio(activeLaunch) != EpicLaunch.usesGladio(launch)
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
@@ -148,6 +150,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private DrawerLayout drawerLayout;
     private Container container;
     private XServer xServer;
+    private EpicStartupDialog epicStartup;
     private final EpicUpdateSession<XClient> epicUpdate = new EpicUpdateSession<>();
     private InputControlsManager inputControlsManager;
     private RootFS rootFS;
@@ -279,11 +282,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
+            if (EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
         }
 
-        preloaderDialog.show(R.string.starting_up);
+        if (EpicLaunch.isStorefront(getIntent())) epicStartup = new EpicStartupDialog(this, preloaderDialog);
+        preloaderDialog.show(epicStartup != null ? R.string.preparing_epic : R.string.starting_up);
 
         final String gameId = getIntent().getStringExtra("nth_game_id");
         if (gameId != null) com.winlator.games.LastRun.record(this, gameId,
@@ -311,6 +316,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
         final boolean storefront = EpicLaunch.isStorefront(getIntent());
+        final int modernTitle = storefront ? Atom.internAtom("_NET_WM_NAME") : -1;
         final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
@@ -323,11 +329,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             private void observeWindow(Window window) {
                 if ((!storefront && reportedWindow) || !window.isRenderable()) return;
                 String windowClass = window.getClassName();
-                boolean ready = storefront ? EpicLaunch.isClientWindow(windowClass, window.getName(),
-                        window.getWidth(), window.getHeight()) : !windowClass.isEmpty();
-                if (!flags[0] && (ready || !windowClass.isEmpty())) {
+                boolean ready = !windowClass.isEmpty();
+                if (storefront) {
+                    Property property = window.getProperty(modernTitle);
+                    String title = property == null ? "" : property.toString();
+                    ready = EpicLaunch.isClientWindow(windowClass, title.isEmpty() ? window.getName() : title,
+                            window.getWidth(), window.getHeight());
+                }
+                if (!flags[0] && ready) {
                     updateCursorVisibility();
-                    preloaderDialog.closeOnUiThread();
+                    if (storefront) runOnUiThread(epicStartup::dismiss);
+                    else preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                 }
                 if (!ready) return;
@@ -336,10 +348,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 }
                 if (reportedWindow) return;
                 String key = getIntent().getStringExtra("nth_game_id");
-                LastRun.record(XServerDisplayActivity.this, key, storefront ? "Epic launcher window opened"
-                        : "First Windows window · " + windowClass);
-                if (storefront) EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
-                LastRun.clearPending(XServerDisplayActivity.this, key);
+                if (storefront) runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    LastRun.record(XServerDisplayActivity.this, key, "Epic launcher window opened");
+                    EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
+                    LastRun.clearPending(XServerDisplayActivity.this, key);
+                });
+                else {
+                    LastRun.record(XServerDisplayActivity.this, key, "First Windows window · " + windowClass);
+                    LastRun.clearPending(XServerDisplayActivity.this, key);
+                }
                 reportedWindow = true;
             }
 
@@ -350,7 +368,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onModifyWindowProperty(Window window, Property property) {
-                if (storefront && (property.name == Atom.WM_NAME || property.name == Atom.WM_CLASS)) observeWindow(window);
+                if (storefront && (property.name == Atom.WM_NAME || property.name == modernTitle || property.name == Atom.WM_CLASS)) observeWindow(window);
             }
 
             @Override
@@ -453,6 +471,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (epicStartup != null) epicStartup.dismiss();
         epicUpdate.cancel();
         startup.shutdown();
         ForegroundService.setPipMode(false);
@@ -657,7 +676,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (epicStorefront != null) {
                 stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
-                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh");
+                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl");
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
             } else {
@@ -772,6 +791,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         audioDriver = null;
         audioDriverConfig = null;
         wincomponents = null;
+        if (epicStorefront != null) runOnUiThread(() -> {
+            if (isFinishing() || isDestroyed()) return;
+            epicStartup.watch(epicStorefront.rendererName(), epicStorefront::startupDetails, details -> {
+                LastRun.fail(this, key, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
+                finish();
+            });
+        });
     }
 
     private void setupUI() {
@@ -937,6 +963,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         File libDir = rootFS.getLibDir();
 
         if (changed) {
+            // A partial switch must be retried, even if the next launch wants the old driver.
+            preferences.edit().remove("current_graphics_driver").commit();
             FileUtils.delete(new File(libDir, "libvulkan_freedreno.so"));
             FileUtils.delete(new File(libDir, "libvulkan_vortek.so"));
             FileUtils.delete(new File(libDir, "libGL.so.1.7.0"));
@@ -944,8 +972,6 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             File vulkanICDDir = new File(rootDir, "/usr/share/vulkan/icd.d");
             FileUtils.delete(vulkanICDDir);
             vulkanICDDir.mkdirs();
-
-            preferences.edit().putString("current_graphics_driver", cacheId).apply();
         }
 
         if (graphicsDriver[0].equals(GraphicsDrivers.TURNIP)) {
@@ -953,11 +979,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             if (changed) {
                 String version = graphicsDriverConfig[0].get("version", DefaultVersion.TURNIP);
-                GeneralComponents.extractFile(GeneralComponents.Type.TURNIP, this, version, DefaultVersion.TURNIP);
+                if (!GeneralComponents.extractFile(GeneralComponents.Type.TURNIP, this, version, DefaultVersion.TURNIP, null))
+                    throw new IllegalStateException("Could not install the Turnip graphics driver.");
             }
         }
         else if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK) && (changed || MainActivity.DEBUG_MODE)) {
-            TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/vortek-" + DefaultVersion.VORTEK + ".tzst", rootDir);
+            installGraphicsDriver(GraphicsDrivers.VORTEK, rootDir);
         }
 
         switch (graphicsDriver[1]) {
@@ -966,7 +993,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 envVars.put("ZINK_CONTEXT_THREADED", "1");
                 if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) envVars.put("MESA_GL_VERSION_OVERRIDE", "3.3");
 
-                if (changed) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/zink-"+DefaultVersion.ZINK+".tzst", rootDir);
+                if (changed) installGraphicsDriver(GraphicsDrivers.ZINK, rootDir);
                 break;
             case GraphicsDrivers.VIRGL:
                 envVars.put("GALLIUM_DRIVER", "virpipe");
@@ -974,14 +1001,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 envVars.put("VIRGL_SERVER_PATH", rootDir+UnixSocketConfig.VIRGL_SERVER_PATH);
                 VirGLConfigDialog.setEnvVars(graphicsDriverConfig[1], envVars);
 
-                if (changed) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/virgl-"+DefaultVersion.VIRGL+".tzst", rootDir);
+                if (changed) installGraphicsDriver(GraphicsDrivers.VIRGL, rootDir);
                 break;
             case GraphicsDrivers.GLADIO:
                 envVars.put("GLADIO_NO_ERROR", "1");
 
-                if (changed || MainActivity.DEBUG_MODE) TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, "graphics_driver/gladio-"+DefaultVersion.GLADIO+".tzst", rootDir);
+                if (changed || MainActivity.DEBUG_MODE) installGraphicsDriver(GraphicsDrivers.GLADIO, rootDir);
                 break;
         }
+        if (changed) preferences.edit().putString("current_graphics_driver", cacheId).apply();
+    }
+
+    private void installGraphicsDriver(String driver, File rootDir) {
+        String archive = "graphics_driver/" + driver + "-" + DefaultVersion.valueOf(driver) + ".tzst";
+        if (!TarCompressorUtils.extract(TarCompressorUtils.Type.ZSTD, this, archive, rootDir))
+            throw new IllegalStateException("Could not install the " + driver + " graphics driver.");
     }
 
     private void showTouchpadHelpDialog() {

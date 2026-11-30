@@ -23,6 +23,7 @@ import com.winlator.MainActivity;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
+import com.winlator.container.GraphicsDrivers;
 import com.winlator.container.ContainerManager;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ControllerSkinDialog;
@@ -278,6 +279,9 @@ public final class GameLibraryFragment extends Fragment {
         choices.add(client==null?"Install Epic launcher":"Open Epic launcher");
         if (client!=null) {
             choices.add(openGl ? "Open Epic with Direct3D" : "Open Epic with OpenGL");
+            if (!GraphicsDrivers.GLADIO.equals(
+                    GraphicsDrivers.parseIdentifiers(c.getGraphicsDriver())[1]))
+                choices.add("Open Epic with Gladio");
             choices.add("Add installed game to shelf");
         }
         String last=LastRun.read(requireContext(),EpicClient.ID);
@@ -286,18 +290,20 @@ public final class GameLibraryFragment extends Fragment {
                 .setItems(choices.toArray(new String[0]),(d,i)->{
                     switch(choices.get(i)) {
                         case "Install Epic launcher": installEpic(c); break;
-                        case "Open Epic launcher": openEpic(c, client, openGl); break;
-                        case "Open Epic with Direct3D": openEpic(c, client, false); break;
-                        case "Open Epic with OpenGL": openEpic(c, client, true); break;
+                        case "Open Epic launcher": openEpic(c, client, openGl, false); break;
+                        case "Open Epic with Direct3D": openEpic(c, client, false, false); break;
+                        case "Open Epic with OpenGL": openEpic(c, client, true, false); break;
+                        case "Open Epic with Gladio": openEpic(c, client, true, true); break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
                         default: showReport("Epic last run",last);
                     }
                 }).setNegativeButton("Close",null).show();
     }
 
-    private void openEpic(Container container, File client, boolean openGl) {
+    private void openEpic(Container container, File client, boolean openGl, boolean gladio) {
         Intent intent = launchIntent(EpicClient.ID, container, client, false, 0);
         intent.putExtra(EpicLaunch.OPENGL, openGl);
+        intent.putExtra(EpicLaunch.GLADIO, gladio);
         XServerDisplayActivity.startOrResume(requireActivity(), intent);
     }
 

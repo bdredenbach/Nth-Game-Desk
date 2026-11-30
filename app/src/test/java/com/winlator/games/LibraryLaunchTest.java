@@ -141,7 +141,10 @@ public class LibraryLaunchTest {
         org.json.JSONObject config = new org.json.JSONObject().put("id", 1).put("name", "Nth Games")
                 .put("drives", "G:" + shelf.getCanonicalPath()).put("graphicsDriver", "vortek,virgl").put("dxwrapper", "wined3d");
         Files.write(new File(container, ".container").toPath(), config.toString().getBytes("UTF-8"));
-        Intent intent = tap(home(), button);
+        runToNativeDisplay(app, tap(home(), button));
+    }
+
+    private String runToNativeDisplay(Context app, Intent intent) throws Exception {
         String key = intent.getStringExtra("nth_game_id");
         XServerDisplayActivity display = Robolectric.buildActivity(XServerDisplayActivity.class, intent).create().get();
         display.onWindowFocusChanged(true);
@@ -158,6 +161,7 @@ public class LibraryLaunchTest {
         // Robolectric has no Android ARM64 JNI display libraries. Capture that failure at the real launch boundary.
         assertTrue(report, report.contains("UnsatisfiedLinkError"));
         assertTrue(display.isFinishing());
+        return report;
     }
 
     private static byte[] msiHeader() {
@@ -501,6 +505,108 @@ public class LibraryLaunchTest {
         LastRun.failAfterWindow(activity, EpicClient.ID, "Replacement did not open");
         assertTrue(LastRun.takeFailure(activity).contains("Replacement did not open"));
         assertNull(LastRun.takeFailure(activity));
+    }
+
+    @Test public void gladioOpensOnlyTheStorefrontAndPreservesTheUsualRenderer() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        container.setGraphicsDriver("vortek,virgl");
+        container.saveData();
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with Direct3D");
+        EpicLaunch.rememberOpenedRenderer(activity, shadowOf(activity).getNextStartedActivity());
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with Gladio");
+        Intent launch = shadowOf(activity).getNextStartedActivity();
+        assertTrue(EpicLaunch.usesGladio(launch));
+        EpicLaunch gladio = new EpicLaunch(launch, container);
+        assertEquals("OpenGL (Gladio)", gladio.rendererName());
+        assertTrue(java.util.Arrays.asList(gladio.wineArguments()).contains("-opengl"));
+        gladio.observeWineOutput("00fc:err:wgl:private_example cannot create context");
+        assertTrue(gladio.startupDetails().contains("OpenGL context"));
+        assertFalse(gladio.startupDetails().contains("private_example"));
+        EpicLaunch.rememberOpenedRenderer(activity, launch);
+        assertFalse(EpicLaunch.prefersOpenGl(activity, 1, true));
+        assertFalse(EpicLaunch.usesGladio(new Intent(launch).putExtra("nth_installer", true)));
+        assertFalse(EpicLaunch.usesGladio(new Intent(launch).putExtra("nth_game_id", "shelf-title")));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
+    }
+
+    @Test @Config(sdk=35) public void epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        container.setGraphicsDriver("vortek,virgl");
+        container.setDXWrapper("wined3d");
+        container.saveData();
+        RootFS root = RootFS.find(activity);
+        try {
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "rootfs.tzst", root.getRootDir()));
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "container_pattern.tzst", container.getRootDir()));
+            File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+            Files.createDirectories(client.getParentFile().toPath());
+            Files.write(client.toPath(), steamProgram(true));
+
+            File driver = new File(root.getLibDir(), "libGL.so.1.7.0");
+            tap(activity, "Epic");
+            choose(latestDialog(), "Open Epic with Gladio");
+            assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / gladio"));
+            long gladioSize = driver.length();
+            assertTrue(gladioSize > 0);
+            tap(activity, "Epic");
+            choose(latestDialog(), "Open Epic launcher");
+            assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / virgl"));
+            assertTrue(driver.length() > gladioSize);
+        } finally {
+            org.apache.commons.io.FileUtils.deleteDirectory(root.getRootDir());
+        }
+    }
+
+    @Test public void pendingEpicWindowCanWaitCloseOrArriveAfterThePrompt() {
+        MainActivity activity = home();
+        com.winlator.core.PreloaderDialog preparing = new com.winlator.core.PreloaderDialog(activity);
+        java.util.concurrent.atomic.AtomicReference<String> result = new java.util.concurrent.atomic.AtomicReference<>();
+        EpicStartupDialog monitor = new EpicStartupDialog(activity, preparing);
+        monitor.watch("OpenGL", () -> "Epic reached its OpenGL renderer.", result::set);
+        androidx.appcompat.app.AlertDialog dialog = latestDialog();
+        Button keep = dialog.getButton(-1);
+        assertEquals(View.GONE, keep.getVisibility());
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(View.VISIBLE, keep.getVisibility());
+        keep.performClick();
+        assertTrue(dialog.isShowing());
+        assertEquals(View.GONE, keep.getVisibility());
+        assertNull(result.get());
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        assertEquals(View.VISIBLE, keep.getVisibility());
+        dialog.getButton(-2).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(result.get(), result.get().contains("180 seconds"));
+        assertTrue(result.get().contains("Epic reached its OpenGL renderer."));
+        assertFalse(dialog.isShowing());
+
+        EpicStartupDialog lateWindow = new EpicStartupDialog(activity, preparing);
+        lateWindow.watch("Direct3D", () -> "Waiting for Epic", detail -> fail(detail));
+        androidx.appcompat.app.AlertDialog lateDialog = latestDialog();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        lateWindow.dismiss();
+        lateWindow.watch("Direct3D", () -> "Already closed", detail -> fail(detail));
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        assertFalse(lateDialog.isShowing());
+
+        EpicStartupDialog manual = new EpicStartupDialog(activity, preparing);
+        manual.watch("OpenGL", () -> "Waiting for Epic", detail -> fail(detail));
+        latestDialog().getButton(-3).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertTrue(LastRun.read(activity, EpicClient.ID).contains("Opened the Windows display manually."));
     }
 
     @Test public void epicManifestCreatesShelfCardAndPinnedProtocolLaunch() throws Exception {

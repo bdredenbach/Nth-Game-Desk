@@ -628,6 +628,27 @@ static void extractShaderDataTypes(ShaderCode* shaderCode, char* line) {
     }
 }
 
+// Desktop GLSL promotes 1/2.2 inside a constructor. GLES requires a floating
+// operand on each side. Only promote a literal that is the whole numerator.
+static bool dividesFloatingLiteral(char* line, Subword* numerator) {
+    if (!is_int(numerator->word) || *line == '#') return false;
+    int start = numerator->start;
+    while (start > 0 && isspace((unsigned char)line[start - 1])) start--;
+    if (start > 0 && !strchr("(,=?:", line[start - 1])) return false;
+
+    char* slash = ltrim(line + numerator->end);
+    if (*slash != '/') return false;
+    char* divisor = ltrim(slash + 1);
+    if (divisor[0] == '+' || divisor[0] == '-') divisor++;
+    if (!isdigit((unsigned char)*divisor) && *divisor != '.') return false;
+    if (divisor[0] == '0' && (divisor[1] == 'x' || divisor[1] == 'X')) return false;
+    char* end;
+    strtod(divisor, &end);
+    if (end == divisor || strcspn(divisor, ".eE") >= (size_t)(end - divisor)) return false;
+    if (*end == 'f' || *end == 'F') end++;
+    return !isalnum((unsigned char)*end) && *end != '_';
+}
+
 static char* implicitConvertIntToFloat(ShaderCode* shaderCode, char* line) {
     int i;
     int wordStart = -1;
@@ -791,14 +812,14 @@ static char* implicitConvertIntToFloat(ShaderCode* shaderCode, char* line) {
     for (i = subwords.size-1; i >= 0; i--) {
         Subword* subword = subwords.elements[i];
 
-        if (convert) {
+        if (convert || dividesFloatingLiteral(line, subword)) {
             char* macroValue = ArrayMap_get(&shaderCode->definedMacros, subword->word);
             char* value = macroValue ? macroValue : subword->word;
 
             if (is_int(value)) {
-                char replace[8];
-                sprintf(replace, "%s.0", value);
+                char* replace = convert ? strjoin(0, 2, value, ".0") : strjoin(0, 3, "float(", value, ")");
                 line = substr_replace(replace, subword->start, subword->end, oldLine = line);
+                free(replace);
                 free(oldLine);
             }
             else {

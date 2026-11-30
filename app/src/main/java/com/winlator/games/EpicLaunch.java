@@ -20,9 +20,16 @@ import java.util.regex.Pattern;
 /** A storefront session owns the Epic client process. Game shortcuts use the controller bridge. */
 public final class EpicLaunch {
     public static final String OPENGL = "nth_epic_opengl";
+    public static final String GLADIO = "nth_epic_gladio";
+
+    public static boolean usesGladio(Intent launch) {
+        return launch.getBooleanExtra(GLADIO, false) && isStorefront(launch);
+    }
+
     private static final String RENDERER_PREFERENCES = "epic-renderer";
     public final File workingDirectory;
     private final boolean openGl;
+    private final boolean gladio;
     private final String executable;
     private final File logFile;
     private final long startedAt = System.currentTimeMillis();
@@ -48,7 +55,7 @@ public final class EpicLaunch {
 
     public static void rememberOpenedRenderer(Context context, Intent launch) {
         int container = launch.getIntExtra("container_id", -1);
-        if (container >= 0 && isStorefront(launch)) {
+        if (container >= 0 && isStorefront(launch) && !usesGladio(launch)) {
             context.getSharedPreferences(RENDERER_PREFERENCES, Context.MODE_PRIVATE).edit()
                     .putBoolean(Integer.toString(container), launch.getBooleanExtra(OPENGL, true)).apply();
         }
@@ -56,7 +63,8 @@ public final class EpicLaunch {
 
     public EpicLaunch(Intent intent, Container container) {
         String path = intent.getStringExtra("exec_path");
-        openGl = intent.getBooleanExtra(OPENGL, true);
+        gladio = usesGladio(intent);
+        openGl = gladio || intent.getBooleanExtra(OPENGL, true);
         executable = WineUtils.unixToDOSPath(path, container);
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
@@ -71,6 +79,7 @@ public final class EpicLaunch {
     }
 
     public String rendererName() {
+        if (gladio) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
     }
 
@@ -101,6 +110,9 @@ public final class EpicLaunch {
         Matcher dll = MISSING_DLL.matcher(line);
         if (dll.find()) {
             wineError = "Wine could not load " + dll.group(1) + ".";
+        } else if ((line.contains("err:wgl:") || line.contains("err:opengl:"))
+                && wineError == null) {
+            wineError = "Wine reported an OpenGL context or rendering error.";
         } else if (wineError == null) {
             Matcher exception = EXCEPTION.matcher(line);
             if (exception.find()) wineError = "Wine reported an unhandled exception (" + exception.group(1) + ").";
@@ -108,16 +120,19 @@ public final class EpicLaunch {
     }
 
     public String startupFailure(int status) {
-        String result = "Epic closed before showing its launcher window (exit status " + status + ").";
-        if (wineError != null) result += "\n" + wineError;
+        return "Epic closed before showing its launcher window (exit status " + status + ").\n" + startupDetails();
+    }
+
+    public String startupDetails() {
+        String result = wineError == null ? "" : wineError + "\n";
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)
-            return result + "\nEpic wrote no launcher log for this attempt.";
+            return result + "Epic wrote no launcher log for this attempt.";
         try {
             String tail = newLogTail(logFile);
-            return result + "\n" + (tail.isEmpty() ? "Epic wrote no new launcher log entries." : summarize(tail));
+            return result + (tail.isEmpty() ? "Epic wrote no new launcher log entries." : summarize(tail));
         } catch (IOException unavailable) {
-            return result + "\nEpic’s launcher log could not be read.";
+            return result + "Epic’s launcher log could not be read.";
         }
     }
 
@@ -190,7 +205,8 @@ public final class EpicLaunch {
             return "Epic logged a fatal error.";
         if (value.contains("failed to compile shader") || value.contains("failed to link glsl"))
             return "Epic reported an OpenGL shader error.";
-        if (value.contains("failed to create d3d") || value.contains("unsupported graphics")
+        if (value.contains("failed to create test device") || value.contains("failed to create device [")
+                || value.contains("failed to create d3d") || value.contains("unsupported graphics")
                 || value.contains("dxgi_error_device_removed"))
             return "Epic reported a graphics initialization or device error.";
         if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))

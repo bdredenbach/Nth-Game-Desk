@@ -2,7 +2,7 @@ package com.winlator.games;
 
 import android.app.Activity;
 import android.content.*;
-import android.database.Cursor;
+import android.text.format.Formatter;
 import android.content.res.ColorStateList;
 import android.graphics.Typeface;
 import android.graphics.drawable.RippleDrawable;
@@ -10,7 +10,7 @@ import com.winlator.core.AppUtils;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
-import android.provider.OpenableColumns;
+
 import android.view.*;
 import android.widget.*;
 
@@ -39,19 +39,34 @@ import java.util.concurrent.Executors;
 public final class GameLibraryFragment extends Fragment {
     private static final int PICK_GAME = 91;
     private static final int PICK_GOG = 92;
+    private static final int SAVE_EXPORT=93, SAVE_RESTORE=94;
     private static final ExecutorService IO = Executors.newSingleThreadExecutor();
     private LinearLayout page;
     private String progress;
+    private TextView progressText;
+    private ProgressBar progressBar;
+    private final Map<String,List<String>> gogMatches = new HashMap<>();
+    private final android.os.Handler main = new android.os.Handler(android.os.Looper.getMainLooper());
+    private int discoveryGeneration;
+    private String saveGameId, saveFolder;
+    private boolean savesInImport;
 
     @Override public View onCreateView(LayoutInflater inflater, ViewGroup parent, Bundle state) {
+        if (state!=null) { saveGameId=state.getString("saveGameId"); saveFolder=state.getString("saveFolder"); savesInImport=state.getBoolean("savesInImport"); }
         View root = inflater.inflate(R.layout.game_library, parent, false);
         page = root.findViewById(R.id.library_entries);
         return root;
     }
 
+    @Override public void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("saveGameId",saveGameId); state.putString("saveFolder",saveFolder); state.putBoolean("savesInImport",savesInImport);
+    }
+
     @Override public void onResume() {
         super.onResume();
         render();
+        refreshGogLinks();
         Context app = requireContext().getApplicationContext();
         if (LastRun.hasFailure(app)) IO.execute(() -> {
             String failure = LastRun.takeFailure(app);
@@ -61,7 +76,7 @@ public final class GameLibraryFragment extends Fragment {
             });
         });
     }
-    @Override public void onDestroyView() { super.onDestroyView(); page = null; }
+    @Override public void onDestroyView() { super.onDestroyView(); page = null; progressBar=null; progressText=null; discoveryGeneration++; }
 
     private SharedPreferences prefs() { return requireContext().getSharedPreferences("games", Context.MODE_PRIVATE); }
     private static File shelf(Context c) { return new File(c.getFilesDir(),"game-library"); }
@@ -125,11 +140,12 @@ public final class GameLibraryFragment extends Fragment {
         return button;
     }
 
-    private void sceneMessage(String message) {
+    private TextView sceneMessage(String message) {
         TextView text = label(page, message, 15, false);
         text.setTextColor(android.graphics.Color.WHITE);
         text.setBackgroundColor(0xd5182131);
         text.setPadding(dp(12), dp(8), dp(12), dp(8));
+        return text;
     }
 
     private void render() {
@@ -141,8 +157,14 @@ public final class GameLibraryFragment extends Fragment {
         count.setText(getResources().getQuantityString(R.plurals.imported_game_count, games.size(), games.size()));
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
-        action(shortcuts,"Steam",false,() -> withContainer(this::showSteam));
-        action(shortcuts,"GOG",false,this::showGog);
+        LinearLayout stores = actions(page);
+        action(stores,"Steam",false,() -> withContainer(this::showSteam));
+        action(stores,"GOG",false,this::showGog);
+        action(stores,"Epic",false,() -> withContainer(this::showEpic));
+        LinearLayout.LayoutParams storeLayout=(LinearLayout.LayoutParams)stores.getLayoutParams();
+        storeLayout.topMargin=dp(8);
+        stores.setLayoutParams(storeLayout);
+        progressBar=null; progressText=null;
         if (games.isEmpty()) {
             sceneMessage("Choose a Windows EXE or MSI. For games with several files, import the ZIP.");
         }
@@ -150,7 +172,7 @@ public final class GameLibraryFragment extends Fragment {
             ProgressBar bar = new ProgressBar(requireContext(),null,android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(true);
             page.addView(bar);
-            sceneMessage(progress);
+            progressBar=bar; progressText=sceneMessage(progress);
         }
         for (GameImport game:games) card(game);
     }
@@ -175,13 +197,15 @@ public final class GameLibraryFragment extends Fragment {
         Container container=gameContainer();
         File installed=installedProgram(game,container);
         boolean chooseInstalled = installed==null && needsGogTarget(game);
-        String detail = installed!=null ? installed.getName() : chooseInstalled ? "Select the installed game on drive C:."
+        String detail = game.epicUri!=null ? "Epic Games Store" : installed!=null ? installed.getName() : chooseInstalled ? "Select the installed game on drive C:."
                 : target==null ? game.programs.size()+" Windows programs" : new File(target).getName();
         TextView filename = label(card,detail,14,false);
         filename.setTypeface(Typeface.MONOSPACE);
         filename.setPadding(0, 0, 0, dp(8));
         LinearLayout buttons=actions(card);
-        String primary = installed!=null ? "Play" : chooseInstalled ? "Choose game EXE"
+        List<String> matches=gogMatches.get(game.folder.getName());
+        String pickLabel=matches!=null && !matches.isEmpty()?"Choose shortcut":"Choose game EXE";
+        String primary = installed!=null ? "Play" : chooseInstalled ? pickLabel
                 : installer ? "Install" : target==null ? "Choose program" : "Play";
         action(buttons,primary,true,() -> play(game));
         Button more=action(buttons,"Options",false,() -> options(game));
@@ -190,12 +214,119 @@ public final class GameLibraryFragment extends Fragment {
 
     void play(GameImport game) {
         Container container = gameContainer();
+        try {
+            if (container!=null) SaveFiles.recoverInterrupted(driveC(container));
+            SaveFiles.recoverInterrupted(new File(game.folder,"data"));
+        }
+        catch (IOException e) { tell(e.getMessage()); return; }
         File installed = installedProgram(game, container);
         String target = chosen(game);
+        if (game.epicUri!=null) { withContainer(c -> playEpic(game,c)); return; }
         if (installed != null) launch(game, container, installed, false);
-        else if (needsGogTarget(game)) withContainer(c -> chooseInstalled(game, c));
+        else if (needsGogTarget(game)) withContainer(c -> chooseGogLaunch(game,c));
         else if (target == null) chooseTarget(game);
         else openTarget(game, target);
+    }
+
+    private void refreshGogLinks() {
+        int generation = ++discoveryGeneration;
+        gogMatches.clear();
+        Container c=gameContainer();
+        if (c==null) return;
+        try { SaveFiles.recoverInterrupted(driveC(c)); } catch (IOException e) { tell(e.getMessage()); return; }
+        List<GameImport> games=GameImport.list(shelf(requireContext()));
+        games.removeIf(g -> !needsGogTarget(g) || installedProgram(g,c)!=null);
+        if (games.isEmpty()) return;
+        IO.execute(() -> {
+            Map<String,List<String>> found=new HashMap<>();
+            for (GameImport game:games) found.put(game.folder.getName(),GogLinks.candidates(driveC(c),RootFS.USER,game.title));
+            main.post(() -> {
+                if (!visible() || generation!=discoveryGeneration) return;
+                gogMatches.putAll(found);
+                for (GameImport game:games) {
+                    List<String> paths=found.get(game.folder.getName());
+                    if (paths.size()==1 && GogLinks.clearMatch(paths.get(0),game.title) && game.folder.isDirectory() && installedProgram(game,c)==null)
+                        prefs().edit().putString(key(game,"installed"),paths.get(0)).apply();
+                }
+                render();
+            });
+        });
+    }
+
+    private void chooseGogLaunch(GameImport game,Container c) {
+        List<String> cached=gogMatches.get(game.folder.getName());
+        List<String> matches=cached!=null ? cached : GogLinks.candidates(driveC(c),RootFS.USER,game.title);
+        if (matches.isEmpty()) { chooseInstalled(game,c); return; }
+        if (matches.size()==1 && GogLinks.clearMatch(matches.get(0),game.title)) { selectLink(game,c,matches.get(0)); return; }
+        String[] names=new String[matches.size()];
+        for (int i=0;i<names.length;i++) names[i]=matches.get(i).replaceFirst("(?i)\\.lnk$","");
+        new AlertDialog.Builder(requireContext()).setTitle("Choose the game shortcut").setItems(names,(d,i)->selectLink(game,c,matches.get(i)))
+                .setNeutralButton("Browse for EXE",(d,i)->chooseInstalled(game,c)).setNegativeButton("Cancel",null).show();
+    }
+
+    private void selectLink(GameImport game,Container c,String path) {
+        prefs().edit().putString(key(game,"installed"),path).apply();
+        File target=installedProgram(game,c);
+        render();
+        if (target!=null) launch(game,c,target,false); else chooseInstalled(game,c);
+    }
+
+    private void showEpic(Container c) {
+        File client=EpicClient.installed(driveC(c));
+        List<String> choices=new ArrayList<>();
+        choices.add(client==null?"Install Epic launcher":"Open Epic launcher");
+        if (client!=null) choices.add("Add installed game to shelf");
+        String last=LastRun.read(requireContext(),EpicClient.ID);
+        if (!last.isEmpty()) choices.add("Last run");
+        new AlertDialog.Builder(requireContext()).setTitle("Epic Games Store · experimental")
+                .setItems(choices.toArray(new String[0]),(d,i)->{
+                    switch(choices.get(i)) {
+                        case "Install Epic launcher": installEpic(c); break;
+                        case "Open Epic launcher": launch(EpicClient.ID,c,client,false,0); break;
+                        case "Add installed game to shelf": pickEpicTitle(c); break;
+                        default: showReport("Epic last run",last);
+                    }
+                }).setNegativeButton("Close",null).show();
+    }
+
+    private void installEpic(Container c) {
+        File library=shelf(requireContext());
+        runFileTask("Downloading the Windows installer from Epic…",()->EpicClient.download(library),
+                f->launch(EpicClient.ID,c,f,true,0));
+    }
+
+    private void pickEpicTitle(Container c) {
+        File library=shelf(requireContext());
+        runFileTask("Looking for installed Epic games…",()->EpicClient.games(driveC(c)),games->{
+            if (games.isEmpty()) { tell("Open the Epic launcher, sign in, and finish installing a Windows game on drive C:."); return; }
+            String[] names=new String[games.size()];
+            for (int i=0;i<names.length;i++) names[i]=games.get(i).name;
+            new AlertDialog.Builder(requireContext()).setTitle("Add installed Epic game").setItems(names,(d,i)->{
+                EpicClient.Title game=games.get(i);
+                runFileTask("Adding "+game.name+"…",()->GameImport.addEpic(library,game.name,game.uri),added->render());
+            }).show();
+        });
+    }
+
+    private void playEpic(GameImport game,Container c) {
+        File client=EpicClient.installed(driveC(c));
+        if (client==null) { tell("Install the Windows launcher using Epic on the shelf."); return; }
+        Intent intent=launchIntent(game.folder.getName(),c,client,false,profile(game));
+        intent.putExtra("nth_epic_uri",game.epicUri);
+        XServerDisplayActivity.startOrResume(requireActivity(), intent);
+    }
+
+    private interface FileJob<T> { T run() throws IOException; }
+    private <T> void runFileTask(String label,FileJob<T> job,java.util.function.Consumer<T> done) {
+        progress=label; render();
+        IO.execute(()->{
+            try {
+                T result=job.run();
+                main.post(()->{ progress=null; if (visible()) { render(); done.accept(result); } });
+            } catch (IOException | RuntimeException e) {
+                main.post(()->{ progress=null; if (visible()) { render(); tell(label+"\n\n"+e.getMessage()); } });
+            }
+        });
     }
 
     private void showSteam(Container container) {
@@ -270,6 +401,10 @@ public final class GameLibraryFragment extends Fragment {
 
     @Override public void onActivityResult(int request,int result,Intent data) {
         super.onActivityResult(request,result,data);
+        if (request==SAVE_EXPORT || request==SAVE_RESTORE) {
+            if (result==Activity.RESULT_OK && data!=null && data.getData()!=null) finishSaveAction(request,data.getData());
+            return;
+        }
         if ((request!=PICK_GAME && request!=PICK_GOG) || result!=Activity.RESULT_OK || data==null) return;
         Set<Uri> uris = new LinkedHashSet<>();
         if (data.getData()!=null) uris.add(data.getData());
@@ -285,19 +420,22 @@ public final class GameLibraryFragment extends Fragment {
             String message;
             try {
                 ContentResolver resolver = app.getContentResolver();
+                ImportProgress files=new ImportProgress(resolver,uris,app.getFilesDir(),(name,part,count,bytes,total)->main.post(()->{
+                    if (!visible() || progressBar==null || progressText==null) return;
+                    String amount=Formatter.formatFileSize(app,bytes);
+                    if (total>0) amount+=" of "+Formatter.formatFileSize(app,total);
+                    progressText.setText(name+" · Part "+part+" of "+count+" · "+amount+" copied");
+                    progressBar.setIndeterminate(total<=0);
+                    if (total>0) progressBar.setProgress((int)(100.0*bytes/total));
+                }));
                 GameImport game;
                 if (request==PICK_GOG) {
                     Map<String,GameImport.OpenPart> parts = new LinkedHashMap<>();
-                    for (Uri uri : uris) {
-                        String name = displayName(resolver, uri);
-                        if (parts.put(name, () -> resolver.openInputStream(uri))!=null)
-                            throw new IOException("Two selected files have the same name.");
-                    }
+                    for (String name:files.names()) parts.put(name,()->files.open(name));
                     game = GameImport.fromGog(shelf(app), parts);
                 } else {
-                    Uri uri = uris.iterator().next();
-                    String name = displayName(resolver, uri);
-                    try (InputStream in=resolver.openInputStream(uri)) {
+                    String name=files.names().iterator().next();
+                    try (InputStream in=files.open(name)) {
                         if (in==null) throw new IOException("Cannot open the selected file.");
                         game = GameImport.fromStream(shelf(app),name,in);
                     }
@@ -314,15 +452,8 @@ public final class GameLibraryFragment extends Fragment {
         });
     }
 
-    private static String displayName(ContentResolver resolver, Uri uri) throws IOException {
-        try (Cursor c=resolver.query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
-            if (c!=null && c.moveToFirst() && !c.isNull(0)) return c.getString(0);
-        }
-        throw new IOException("The selected file has no name.");
-    }
-
     private boolean needsGogTarget(GameImport game) {
-        return game.gogOffline && prefs().getBoolean(key(game, "setupStarted"), false);
+        return game.gogOffline && (prefs().getBoolean(key(game, "setupStarted"), false) || !game.hasInstaller());
     }
 
     private String key(GameImport g,String name) { return g.folder.getName()+"."+name; }
@@ -406,6 +537,9 @@ public final class GameLibraryFragment extends Fragment {
         return launch(g.folder.getName(), c, program, installer && isMsi(program.getName()), installer ? 0 : profile(g));
     }
     private boolean launch(String gameId, Container c, File program, boolean msi, int controller) {
+        return XServerDisplayActivity.startOrResume(requireActivity(),launchIntent(gameId,c,program,msi,controller));
+    }
+    private Intent launchIntent(String gameId, Container c, File program, boolean msi, int controller) {
         Intent i=new Intent(requireContext(),XServerDisplayActivity.class);
         i.putExtra("container_id",c.id);
         i.putExtra("exec_path",program.getAbsolutePath());
@@ -413,7 +547,7 @@ public final class GameLibraryFragment extends Fragment {
         i.putExtra("nth_game",true);
         i.putExtra("nth_installer",msi);
         i.putExtra("nth_profile",controller);
-        return XServerDisplayActivity.startOrResume(requireActivity(), i);
+        return i;
     }
     private int profile(GameImport g) {
         int preset=".kkrieger".equals(g.title)?5:"The Spirit Engine 2".equals(g.title)?6:0;
@@ -431,7 +565,15 @@ public final class GameLibraryFragment extends Fragment {
         if (game.programs.size()>1) choices.add("Choose Windows program");
         if (game.gogOffline || isMsi(chosen(game))) {
             choices.add("Choose installed EXE");
-            if (needsGogTarget(game) || installedProgram(game,gameContainer())!=null) choices.add("Open installer");
+            File installed=installedProgram(game,gameContainer());
+            if ((!game.gogOffline || game.hasInstaller()) && (needsGogTarget(game) || installed!=null)) choices.add("Open installer");
+            if (game.gogOffline && installed!=null) try {
+                if (game.cacheSize()>0) choices.add("Free up installer space");
+            } catch (IOException ignored) { }
+        }
+        if (gameContainer()!=null) {
+            choices.add("Back up saves");
+            choices.add("Restore saves");
         }
         String lastRun=LastRun.read(requireContext(),game.folder.getName());
         if (!lastRun.isEmpty()) choices.add("Last run");
@@ -442,6 +584,9 @@ public final class GameLibraryFragment extends Fragment {
                 return;
             }
             switch (choices.get(i)) {
+                case "Free up installer space": confirmRelease(game); break;
+                case "Back up saves": selectSaveFolder(game,false); break;
+                case "Restore saves": selectSaveFolder(game,true); break;
                 case "Last run":
                     showReport("Last run", lastRun);
                     break;
@@ -461,6 +606,117 @@ public final class GameLibraryFragment extends Fragment {
             }
         }).show();
     }
+    private void selectSaveFolder(GameImport game,boolean restore) {
+        Container c=gameContainer();
+        if (c==null) return;
+        if (XServerDisplayActivity.isDisplayingGame(game.folder.getName())) { tell("Close the Windows session before copying saves."); return; }
+        if (!game.gogOffline && game.epicUri==null && !isMsi(chosen(game))) {
+            new AlertDialog.Builder(requireContext()).setTitle("Where does the game save?")
+                    .setItems(new String[]{"Imported game folder (G:)","Windows drive (C:)"},(d,i)->{
+                        savesInImport=i==0;
+                        openSaveFolder(game,c,restore);
+                    }).show();
+        } else { savesInImport=false; openSaveFolder(game,c,restore); }
+    }
+
+    private void openSaveFolder(GameImport game,Container c,boolean restore) {
+        File root=savesInImport?new File(game.folder,"data"):driveC(c);
+        File chosen=null;
+        String saved=prefs().getString(key(game,savesInImport?"importSaveFolder":"saveFolder"),null);
+        if (saved!=null) try {
+            File f=GameImport.inside(root,saved);
+            if (f.isDirectory()) chosen=f;
+        } catch (IOException ignored) { }
+        if (chosen==null && !savesInImport) chosen=SaveFiles.suggested(root,game.title,installedProgram(game,c));
+        browseSaveFolder(game,root,chosen!=null?chosen:root,restore);
+    }
+
+    private void browseSaveFolder(GameImport game,File root,File folder,boolean restore) {
+        File[] dirs=folder.listFiles(f->f.isDirectory() && !java.nio.file.Files.isSymbolicLink(f.toPath()));
+        if (dirs==null) { tell("Cannot open this folder."); return; }
+        Arrays.sort(dirs,Comparator.comparing(File::getName,String.CASE_INSENSITIVE_ORDER));
+        String[] names=new String[dirs.length+(restore?1:0)];
+        for (int i=0;i<dirs.length;i++) names[i]=dirs[i].getName()+"/";
+        if (restore) names[dirs.length]="New save folder…";
+        String relative=root.toPath().relativize(folder.toPath()).toString();
+        AlertDialog.Builder d=new AlertDialog.Builder(requireContext()).setTitle((restore?"Restore saves to":"Back up saves from")+(savesInImport?" G:/…/data/":" C:/")+relative)
+                .setItems(names,(dialog,i)->{
+                    if (i<dirs.length) browseSaveFolder(game,root,dirs[i],restore);
+                    else {
+                        EditText name=new EditText(requireContext()); name.setSingleLine(); name.setHint("SAVEGAME");
+                        new AlertDialog.Builder(requireContext()).setTitle("New save folder").setView(name).setNegativeButton("Cancel",null)
+                                .setPositiveButton("Create",(prompt,which)->{
+                                    try {
+                                        String part=name.getText().toString().trim();
+                                        if (part.contains("/") || part.contains("\\")) throw new IOException("Enter one folder name.");
+                                        File child=GameImport.inside(folder,part);
+                                        java.nio.file.Files.createDirectory(child.toPath());
+                                        browseSaveFolder(game,root,child,true);
+                                    } catch (IOException e) { tell(e.getMessage()); }
+                                }).show();
+                    }
+                }).setNegativeButton("Cancel",null);
+        if (!relative.isEmpty()) d.setNeutralButton("Up",(dialog,i)->browseSaveFolder(game,root,folder.getParentFile(),restore))
+                .setPositiveButton("Use this folder",(dialog,i)->{
+                    saveGameId=game.folder.getName(); saveFolder=relative;
+                    Intent document=new Intent(restore?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+                    document.addCategory(Intent.CATEGORY_OPENABLE);
+                    document.setType(restore?"*/*":"application/zip");
+                    if (!restore) document.putExtra(Intent.EXTRA_TITLE,game.title+" - saves.zip");
+                    startActivityForResult(document,restore?SAVE_RESTORE:SAVE_EXPORT);
+                });
+        d.show();
+    }
+
+    private void finishSaveAction(int request,Uri document) {
+        Container c=gameContainer();
+        if (c==null || saveGameId==null || saveFolder==null) return;
+        boolean imported=savesInImport;
+        String id=saveGameId, relative=saveFolder;
+        File root=imported?new File(new File(shelf(requireContext()),id),"data"):driveC(c);
+        String shown=(imported?"G:/…/data/":"C:/")+relative;
+        if (XServerDisplayActivity.isDisplayingGame(id)) { tell("Close the Windows session first."); return; }
+        Context app=requireContext().getApplicationContext();
+        ContentResolver resolver=app.getContentResolver();
+        SharedPreferences saved=prefs();
+        Runnable perform=()->runFileTask(request==SAVE_EXPORT?"Backing up saves…":"Restoring saves…",()->{
+            File dir=GameImport.inside(root,relative);
+            if (request==SAVE_EXPORT) {
+                File tmp=File.createTempFile("saves-", ".zip", app.getCacheDir());
+                try {
+                    try (OutputStream archive=new FileOutputStream(tmp)) { SaveFiles.backup(dir,id,archive); }
+                    try (OutputStream out=resolver.openOutputStream(document,"wt")) {
+                        if (out==null) throw new IOException("Cannot open the destination.");
+                        java.nio.file.Files.copy(tmp.toPath(),out);
+                    }
+                } finally { java.nio.file.Files.deleteIfExists(tmp.toPath()); }
+            } else try (InputStream in=resolver.openInputStream(document)) {
+                if (in==null) throw new IOException("Cannot read the backup.");
+                SaveFiles.restore(root,relative,id,in);
+            }
+            saved.edit().putString(id+(imported?".importSaveFolder":".saveFolder"),relative).apply();
+            return request==SAVE_EXPORT?"Save backup complete.":"Saves restored to "+shown;
+        },this::tell);
+        if (request==SAVE_EXPORT) perform.run();
+        else new AlertDialog.Builder(requireContext()).setTitle("Restore saves?").setMessage("Replace matching saves in "+shown+" with the copies in this backup? Other files in that folder are kept.")
+                .setNegativeButton("Cancel",null).setPositiveButton("Restore",(d,i)->perform.run()).show();
+    }
+
+    private void confirmRelease(GameImport game) {
+        if (XServerDisplayActivity.isDisplayingGame(game.folder.getName())) { tell("Close the Windows game or installer first."); return; }
+        try {
+            String amount=Formatter.formatFileSize(requireContext(),game.cacheSize());
+            new AlertDialog.Builder(requireContext()).setTitle("Free up "+amount+"?")
+                    .setMessage("Remove the cached setup files for "+game.title+"? Your installed game, saves and home-screen shortcut stay available. Reimport the same downloads to run setup again.")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Free up space",(d,i)->{
+                        if (installedProgram(game,gameContainer())==null || XServerDisplayActivity.isDisplayingGame(game.folder.getName())) {
+                            tell("Close the session and verify the installed game first."); return;
+                        }
+                        runFileTask("Clearing installer files…",()->{GameImport.releaseInstaller(game);return game;},g->render());
+                    }).show();
+        } catch (IOException e) { tell(e.getMessage()); }
+    }
+
     private void confirmRemoval(GameImport game) {
         new AlertDialog.Builder(requireContext()).setTitle("Remove " + game.title + "?")
                 .setMessage("This deletes the imported copy, including any saves inside its folder. "
@@ -487,7 +743,7 @@ public final class GameLibraryFragment extends Fragment {
             }
             if (!java.nio.file.Files.exists(game.folder.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
                 app.getSharedPreferences("games", Context.MODE_PRIVATE).edit()
-                        .remove(key(game, "program")).remove(key(game, "installed")).remove(key(game, "controller")).remove(key(game, "setupStarted")).apply();
+                        .remove(key(game, "program")).remove(key(game, "installed")).remove(key(game, "controller")).remove(key(game, "setupStarted")).remove(key(game,"saveFolder")).remove(key(game,"importSaveFolder")).apply();
                 LastRun.forget(app, game.folder.getName());
             }
             String message = notice;

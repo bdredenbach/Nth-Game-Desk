@@ -45,6 +45,25 @@ public class GogImportTest {
         assertArrayEquals(new byte[]{1}, Files.readAllBytes(multi.program("setup_game-1.bin").toPath()));
     }
 
+    @Test public void releasingAndReimportingPreservesTheGameAndUnrelatedData() throws Exception {
+        File shelf=tmp.newFolder();
+        Map<String, GameImport.OpenPart> parts=new LinkedHashMap<>();
+        parts.put(SETUP,setup()); parts.put("extras.bin",data((byte)3));
+        GameImport game=GameImport.fromGog(shelf,parts);
+        Files.write(game.program("player.sav").toPath(),new byte[]{7});
+        assertEquals(101,game.cacheSize());
+        GameImport.releaseInstaller(game);
+        assertFalse(game.hasInstaller());
+        assertEquals(0,game.cacheSize());
+        assertFalse(game.program("extras.bin").exists());
+        assertEquals(game.title,GameImport.read(game.folder).title);
+        GameImport restored=GameImport.fromGog(shelf,parts);
+        assertEquals(game.folder,restored.folder);
+        assertTrue(restored.hasInstaller());
+        assertArrayEquals(new byte[]{7},Files.readAllBytes(restored.program("player.sav").toPath()));
+        assertArrayEquals(new byte[]{3},Files.readAllBytes(restored.program("extras.bin").toPath()));
+    }
+
     @Test public void rejectsInvalidSetsAndRecoversFromInterruptedCopies() throws Exception {
         File shelf = tmp.newFolder();
         Map<String, GameImport.OpenPart> parts = new LinkedHashMap<>();

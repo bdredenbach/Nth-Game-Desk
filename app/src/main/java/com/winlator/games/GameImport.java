@@ -22,12 +22,16 @@ public final class GameImport {
     public final File folder;
     public final String title;
     public final boolean gogOffline;
+    final String epicUri;
+    private final List<String> cacheParts = new ArrayList<>();
     public final List<String> programs;
 
     private GameImport(File folder, Properties meta) throws IOException {
         this.folder = folder;
         title = meta.getProperty("title", folder.getName());
         gogOffline = "gog-offline".equals(meta.getProperty("source"));
+        epicUri = meta.getProperty("epicUri");
+        for (int i=0; meta.containsKey("part."+i); i++) cacheParts.add(meta.getProperty("part."+i));
         programs = new ArrayList<>();
         for (int i = 0; meta.containsKey("program."+i); i++) {
             String path = meta.getProperty("program."+i);
@@ -114,14 +118,83 @@ public final class GameImport {
                 bundle.update(part.digest());
             }
             File dest = destination(shelf, bundle);
-            if (dest.isDirectory()) return read(dest);
+            if (dest.isDirectory()) {
+                GameImport existing = read(dest);
+                // Restore the setup last so an interrupted reimport cannot expose an incomplete installer.
+                List<String> restore = new ArrayList<>(names);
+                restore.add(setup);
+                for (String name : restore) {
+                    File target = existing.program(name);
+                    if (!target.exists()) Files.move(new File(data,name).toPath(),target.toPath(),StandardCopyOption.ATOMIC_MOVE);
+                }
+                clear(new File(dest, ".releasing"));
+                return existing;
+            }
             Properties meta = new Properties();
             String title = stem.replaceFirst("(?i)^setup[_ -]+", "")
                     .replaceFirst("(?i)_(?:v?[0-9]+[.][0-9]+.*|\\([0-9]+\\))$", "").replace('_', ' ').trim();
             meta.setProperty("title", title.isEmpty() ? stem : title);
             meta.setProperty("source", "gog-offline");
             meta.setProperty("program.0", setup);
+            for (int i=0;i<ordered.size();i++) meta.setProperty("part."+i, ordered.get(i));
             return publish(stage, dest, meta);
+        } finally { clear(stage); }
+    }
+
+    boolean hasInstaller() {
+        try { return gogOffline && !new File(folder,".releasing").exists() && program(programs.get(0)).isFile(); }
+        catch (IOException e) { return false; }
+    }
+
+    private List<File> cachedFiles() throws IOException {
+        List<File> files = new ArrayList<>();
+        if (!gogOffline) return files;
+        String setup = programs.get(0);
+        Pattern legacy = Pattern.compile(Pattern.quote(setup.substring(0,setup.length()-4))+"-[0-9]+\\.bin",Pattern.CASE_INSENSITIVE);
+        File[] entries = new File(folder,"data").listFiles();
+        if (entries!=null) for (File f : entries) {
+            String n = f.getName();
+            boolean original = cacheParts.isEmpty() ? setup.equals(n) || legacy.matcher(n).matches() : cacheParts.contains(n);
+            if (original && Files.isRegularFile(f.toPath(),LinkOption.NOFOLLOW_LINKS)) files.add(f);
+        }
+        return files;
+    }
+
+    long cacheSize() throws IOException {
+        long size=0;
+        for (File f:cachedFiles()) size+=f.length();
+        File[] released=new File(folder,".releasing").listFiles();
+        if (released!=null) for (File f:released) size+=f.length();
+        return size;
+    }
+
+    static synchronized void releaseInstaller(GameImport game) throws IOException {
+        if (!game.gogOffline) throw new IOException("This game has no offline installer.");
+        File trash = new File(game.folder,".releasing");
+        Files.createDirectories(trash.toPath());
+        for (File f:game.cachedFiles()) Files.move(f.toPath(),new File(trash,f.getName()).toPath(),StandardCopyOption.ATOMIC_MOVE);
+        clear(trash);
+    }
+
+    public static boolean validEpicUri(String value) {
+        String prefix="com.epicgames.launcher://apps/", suffix="?action=launch&silent=true";
+        if (value==null || !value.startsWith(prefix) || !value.endsWith(suffix) || value.length()>1024) return false;
+        return value.substring(prefix.length(),value.length()-suffix.length()).matches("[A-Za-z0-9._~-]+%3A[A-Za-z0-9._~-]+%3A[A-Za-z0-9._~-]+");
+    }
+
+    static synchronized GameImport addEpic(File shelf, String title, String uri) throws IOException {
+        if (!validEpicUri(uri)) throw new IOException("Invalid Epic game identifier.");
+        MessageDigest hash = sha256();
+        hash.update(uri.getBytes(StandardCharsets.UTF_8));
+        File dest = destination(shelf,hash);
+        if (dest.isDirectory()) return read(dest);
+        File stage = prepareStage(shelf);
+        try {
+            Properties meta = new Properties();
+            meta.setProperty("title",title);
+            meta.setProperty("epicUri",uri);
+            meta.setProperty("program.0","Epic Games Launcher");
+            return publish(stage,dest,meta);
         } finally { clear(stage); }
     }
 
@@ -295,7 +368,7 @@ public final class GameImport {
         return total;
     }
 
-    private static void clear(File f) throws IOException {
+    static void clear(File f) throws IOException {
         if (Files.isDirectory(f.toPath(),LinkOption.NOFOLLOW_LINKS)) {
             File[] files=f.listFiles();
             if (files==null) throw new IOException("Cannot read temporary game directory.");

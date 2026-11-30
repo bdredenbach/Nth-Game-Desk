@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.10
+# Nth Game Desk 0.1.11
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -25,8 +25,20 @@ In the in-game drawer, **Close game** opens Android’s picture-in-picture windo
 
 1. Open **PC games → GOG → My GOG library**. In your account, choose a game, expand **Download offline backup game installers**, and download the Windows setup EXE and every matching BIN. Keep their original filenames.
 2. Open **GOG → Select files**. In the Android file picker, press and hold a file to select multiple parts. Select the EXE by itself for a single-file installer. The app copies the set to private storage, so allow space for the installer files and the installed game.
-3. Tap **Install**, finish the Windows wizard on drive C:, and close the Windows session. Tap **Choose game EXE**, open the installed game's folder, and select its main executable once. The card changes to **Play**. For a custom folder, use **Up** to navigate drive C:. To retry a cancelled installation, select **Options → Open installer**.
-4. Use **Options → Add to home screen** to pin the game. The shelf and the Android shortcut both remember the selected executable and controller. This flow uses the offline installer and requires no GOG Galaxy client.
+3. Tap **Install**, finish the Windows wizard on drive C:, and close the Windows session. Game Desk looks for a matching Windows desktop or Start menu shortcut. One clear match enables **Play**. When several match, choose the one you want. Use **Options → Choose installed EXE** for games without a matching shortcut.
+4. Use **Options → Add to home screen** to pin the game. The shelf and pin share the launch target and controller. Use **Options → Free up installer space** after the installed target is available. It shows the space reclaimable from cached installer parts and asks before removing them. Reimport the identical set to run the installer again.
+
+Imports show the current filename, part number, and cumulative bytes copied. Android file providers that report sizes also enable a total and percentage bar. Game Desk checks space for the known input sizes before copying. ZIP extraction and the Windows installation can need additional space.
+
+## Save backups
+
+Close the Windows game session, then select **Options → Back up saves**. Choose the dedicated save folder and a destination for the ZIP. For *Runaway: A Road Adventure*, Game Desk suggests a matching installed `SAVEGAME` directory when it finds one. Portable imports can also use a save subfolder in the imported game folder on G:.
+
+Use **Options → Restore saves** for the same shelf game. Select the save folder and ZIP, then confirm. Game Desk validates the archive before replacing matching files and preserves other slots. On a fresh install, **New save folder…** can create a missing destination. To test on a Pixel, save in a new slot, exit the full Windows session, back it up, relaunch from the pinned icon, and load that slot. To check restore, use a spare test slot and verify the restored in-game location.
+
+## Epic Games Store (experimental)
+
+Open **Epic → Install Epic launcher** to download Epic’s official Windows MSI. Finish setup using the default launcher location and close the session. Under **Epic → Open Epic launcher**, sign in with Epic and install an owned Windows title on C:. Exit the Windows session, then use **Epic → Add installed game to shelf**. **Play** and Android pins reopen the selected title through the Epic launcher. **Epic → Last run** shows the launch report after an attempt. The first device check should use one single-player title and verify sign-in, download, gameplay and relaunch.
 
 ## Steam
 
@@ -55,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+The 0.1.11 regression run used 30 published retail *Runaway* save slots and their index file. All 31 files matched the originals after backup and restore. The Android UI tests exercised folder selection, restore confirmation, single and ambiguous GOG shortcut discovery, installer cleanup, and pinned launches. The live storefront tests retrieved the official Windows installers. Epic's MSI registry entry confirms that the Windows launcher accepts the game protocol URI as its command-line argument. Epic sign-in and gameplay, and loading a restored Runaway slot on a Pixel, still require an on-device test. [Runaway save set](https://www.pcsavegames.com/en/index.php?id=runawayaroadadventure)
 
 Version 0.1.4 passed 36 app tests, including the real Valve installer download, the Windows launch command, failed-download recovery, and reopening an installed or relocated client. An offline x86-64 virtual machine running desktop Wine 10.10 ran a 32-bit Windows command and completed the official Steam setup with exit code 0. The installer created Program Files (x86)/Steam/Steam.exe. Steam sign-in, self-update and gameplay on the Pixel 10 still require an on-device test.
 

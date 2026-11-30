@@ -240,6 +240,7 @@ public class LibraryLaunchTest {
         String authority = activity.getPackageName() + ".FileProvider";
         Uri setupUri = FileProvider.getUriForFile(activity, authority, setup);
         Uri binUri = FileProvider.getUriForFile(activity, authority, bin);
+        checkCopyProgress(activity,setupUri,binUri,installer,pe.length,bin.getName(),bin.length());
 
         tap(activity, "GOG");
         latestDialog().getButton(-3).performClick();
@@ -295,6 +296,169 @@ public class LibraryLaunchTest {
         assertEquals(play.getStringExtra("exec_path"), fromHome.getStringExtra("exec_path"));
         assertTrue(windowsCommand(fromHome).endsWith("\"Adventure.exe\""));
         assertEquals(5, fromHome.getIntExtra("nth_profile", -1));
+    }
+
+    private static void checkCopyProgress(MainActivity a,Uri setup, Uri bin,String installer,long setupSize,String binName,long binSize) throws Exception {
+        java.util.Set<Uri> docs=new java.util.LinkedHashSet<>(java.util.Arrays.asList(setup,bin));
+        java.util.List<String> updates=new java.util.ArrayList<>();
+        ImportProgress progress=new ImportProgress(a.getContentResolver(),docs,a.getFilesDir(),
+                (n,i,count,copied,total)->updates.add(n+" "+i+"/"+count+" "+copied+"/"+total));
+        for (String n:progress.names()) try (InputStream in=progress.open(n)) {
+            byte[] buf=new byte[2]; while(in.read(buf)!=-1) { }
+        }
+        long total=setupSize+binSize;
+        assertTrue(updates.contains(installer+" 1/2 0/"+total));
+        assertTrue(updates.contains(installer+" 1/2 "+setupSize+"/"+total));
+        assertTrue(updates.contains(binName+" 2/2 "+setupSize+"/"+total));
+        assertTrue(updates.contains(binName+" 2/2 "+total+"/"+total));
+    }
+
+    private static File shellLink(File drive,String path) throws IOException {
+        File file=new File(drive,path);
+        Files.createDirectories(file.getParentFile().toPath());
+        java.nio.ByteBuffer link=java.nio.ByteBuffer.allocate(98).order(java.nio.ByteOrder.LITTLE_ENDIAN);
+        link.put(new byte[]{0x4c,0,0,0,1,0x14,2,0,0,0,0,0,(byte)0xc0,0,0,0,0,0,0,0x46});
+        link.putInt(0x88); // HasRelativePath | IsUnicode
+        link.position(76); link.putShort((short)8);
+        link.put("game.exe".getBytes(java.nio.charset.StandardCharsets.UTF_16LE));
+        link.putInt(0);
+        Files.write(file.toPath(),link.array());
+        return file;
+    }
+
+    @Test public void gogDiscoversShortcutAndKeepsPinnedLaunchAfterInstallerCleanup() throws Exception {
+        MainActivity activity=home();
+        File shelf=new File(activity.getFilesDir(),"game-library"), drive=createContainer(activity,shelf);
+        byte[] pe=steamProgram(false);
+        GameImport game=GameImport.fromGog(shelf,java.util.Collections.singletonMap("setup_Test_Game.exe",()->new ByteArrayInputStream(pe)));
+        activity.getSharedPreferences("games",0).edit().putBoolean(game.folder.getName()+".setupStarted",true).apply();
+        File link=shellLink(drive,"users/xuser/Desktop/Test Game.lnk");
+        shellLink(drive,"ProgramData/Microsoft/Windows/Start Menu/Programs/Test Game/Uninstall.lnk");
+        MainActivity returned=home();
+        awaitButton(returned,"Play");
+        assertTrue(windowsCommand(tap(returned,"Play")).endsWith("Test Game.lnk\""));
+        tap(returned,"Options"); choose(latestDialog(),"Free up installer space");
+        latestDialog().getButton(-1).performClick();
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (game.hasInstaller() && System.nanoTime()<deadline) { shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10); }
+        assertFalse(game.hasInstaller());
+        assertTrue(link.isFile());
+        MainActivity reopened=home();
+        ShortcutManager manager=reopened.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        tap(reopened,"Options"); choose(latestDialog(),"Add to home screen");
+        HomeShortcutActivity pinned=Robolectric.buildActivity(HomeShortcutActivity.class,manager.getPinnedShortcuts().get(0).getIntent()).setup().get();
+        assertEquals(link.getCanonicalPath(),shadowOf(pinned).getNextStartedActivity().getStringExtra("exec_path"));
+        shellLink(drive,"ProgramData/Microsoft/Windows/Start Menu/Programs/Test Game/Test Game Remastered.lnk");
+        assertEquals(2,GogLinks.candidates(drive,"xuser","Test Game").size());
+    }
+
+    @Test @Config(sdk=35) public void backupAndRestoreFromGameOptionsRequireTheChosenFolderAndConfirmation() throws Exception {
+        MainActivity a=home();
+        File shelf=new File(a.getFilesDir(),"game-library"), drive=createContainer(a,shelf);
+        byte[] pe=steamProgram(false);
+        GameImport.fromGog(shelf,java.util.Collections.singletonMap("setup_Runaway_A_Road_Adventure.exe",()->new ByteArrayInputStream(pe)));
+        File saves=new File(drive,"GOG Games/Runaway A Road Adventure/SAVEGAME");
+        Files.createDirectories(saves.toPath());
+        File slot=new File(saves,"SAVEGAME.001"); Files.write(slot.toPath(),new byte[]{15});
+        MainActivity activity=home();
+        tap(activity,"Options"); choose(latestDialog(),"Back up saves");
+        latestDialog().getButton(-1).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        Intent create=shadowOf(activity).getNextStartedActivity();
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT,create.getAction());
+        File archive=new File(activity.getCacheDir(),"test-saves.zip");
+        Intent result=new Intent().setData(Uri.fromFile(archive));
+        shadowOf(activity).receiveResult(create,android.app.Activity.RESULT_OK,result);
+        awaitButton(activity,"Options");
+        assertTrue(archive.length()>0);
+        latestDialog().getButton(-1).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle();
+        Files.write(slot.toPath(),new byte[]{22});
+        tap(activity,"Options"); choose(latestDialog(),"Restore saves");
+        latestDialog().getButton(-1).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle();
+        Intent pick=shadowOf(activity).getNextStartedActivity();
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT,pick.getAction());
+        shadowOf(activity).receiveResult(pick,android.app.Activity.RESULT_OK,result);
+        assertArrayEquals(new byte[]{22},Files.readAllBytes(slot.toPath()));
+        latestDialog().getButton(-1).performClick(); shadowOf(android.os.Looper.getMainLooper()).idle();
+        awaitButton(activity,"Options");
+        assertArrayEquals(new byte[]{15},Files.readAllBytes(slot.toPath()));
+    }
+
+    private static void awaitButton(MainActivity activity,String name) throws InterruptedException {
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        while (System.nanoTime()<deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            Button b=button(activity.getWindow().getDecorView(),name);
+            if (b!=null && b.isEnabled()) return;
+            Thread.sleep(10);
+        }
+        fail("Missing enabled button "+name);
+    }
+
+    @Test public void epicManifestCreatesShelfCardAndPinnedProtocolLaunch() throws Exception {
+        MainActivity activity=home();
+        File shelf=new File(activity.getFilesDir(),"game-library"), drive=createContainer(activity,shelf);
+        File client=new File(drive,"Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        String real=System.getenv("NTH_EPIC_CLIENT");
+        if (real==null) Files.write(client.toPath(),steamProgram(true));
+        else Files.copy(new File(real).toPath(),client.toPath());
+        File binary=new File(drive,"Epic Games/Riddle/Riddle.exe");
+        Files.createDirectories(binary.getParentFile().toPath()); Files.write(binary.toPath(),steamProgram(false));
+        File manifest=new File(drive,"ProgramData/Epic/EpicGamesLauncher/Data/Manifests/riddle.item");
+        Files.createDirectories(manifest.getParentFile().toPath());
+        org.json.JSONObject m=new org.json.JSONObject().put("InstallLocation","C:/Epic Games/Riddle").put("LaunchExecutable","Riddle.exe")
+                .put("AppName","Riddle").put("CatalogNamespace","sample").put("CatalogItemId","item01").put("DisplayName","Riddle");
+        Files.write(manifest.toPath(),m.toString().getBytes("UTF-8"));
+        Files.write(new File(manifest.getParentFile(),"partial.item").toPath(),m.put("bIsIncompleteInstall",true).toString().getBytes("UTF-8"));
+        tap(activity,"Epic"); choose(latestDialog(),"Add installed game to shelf");
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
+        androidx.appcompat.app.AlertDialog dialog;
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(10);
+            dialog=(androidx.appcompat.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        } while ((!dialog.isShowing() || !"Riddle".equals(dialog.getListView().getAdapter().getItem(0))) && System.nanoTime()<deadline);
+        assertEquals(1,dialog.getListView().getAdapter().getCount()); choose(dialog,"Riddle");
+        awaitButton(activity,"Play");
+        String uri="com.epicgames.launcher://apps/sample%3Aitem01%3ARiddle?action=launch&silent=true";
+        Intent play=tap(activity,"Play");
+        assertEquals(client.getCanonicalPath(),play.getStringExtra("exec_path"));
+        assertTrue(windowsCommand(play).endsWith("\"EpicGamesLauncher.exe\" \""+uri+"\""));
+        ShortcutManager manager=activity.getSystemService(ShortcutManager.class);
+        shadowOf(manager).setIsRequestPinShortcutSupported(true);
+        tap(activity,"Options"); choose(latestDialog(),"Add to home screen");
+        HomeShortcutActivity pinned=Robolectric.buildActivity(HomeShortcutActivity.class,manager.getPinnedShortcuts().get(0).getIntent()).setup().get();
+        assertEquals(uri,shadowOf(pinned).getNextStartedActivity().getStringExtra("nth_epic_uri"));
+    }
+
+    @Test @Config(sdk=35) public void epicButtonDownloadsOfficialMsiAndStartsWine() throws Exception {
+        org.junit.Assume.assumeTrue("Enable Epic's live installer with NTH_EPIC_LIVE=1","1".equals(System.getenv("NTH_EPIC_LIVE")));
+        MainActivity activity=home();
+        createContainer(activity,new File(activity.getFilesDir(),"game-library"));
+        tap(activity,"Epic"); choose(latestDialog(),"Install Epic launcher");
+        Intent launch=null;
+        long deadline=System.nanoTime()+java.util.concurrent.TimeUnit.SECONDS.toNanos(180);
+        while (launch==null && System.nanoTime()<deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle(); Thread.sleep(30);
+            launch=shadowOf(activity).getNextStartedActivity();
+        }
+        assertNotNull("Epic installer did not reach the Windows launcher",launch);
+        assertEquals(EpicClient.ID,launch.getStringExtra("nth_game_id"));
+        assertTrue(windowsCommand(launch).contains("\"msiexec.exe\" /i"));
+        assertTrue(windowsCommand(launch).endsWith("EpicInstaller.msi\""));
+        assertTrue(GameImport.recognized(new File(launch.getStringExtra("exec_path")),"epic.msi"));
+    }
+
+    @Test @Config(sdk=35) public void epicInstallerRemainsUsableAfterAnInterruptedDownload() throws Exception {
+        File dir=RuntimeEnvironment.getApplication().getCacheDir();
+        String fixture=System.getenv("NTH_EPIC_MSI");
+        File msi;
+        if (fixture!=null) try (InputStream in=new FileInputStream(fixture)) { msi=EpicClient.save(dir,in,new File(fixture).length()); }
+        else msi=EpicClient.save(dir,new ByteArrayInputStream(msiHeader()),msiHeader().length);
+        long size=msi.length();
+        assertThrows(IOException.class,()->EpicClient.save(dir,new ByteArrayInputStream(new byte[]{1}),50));
+        assertEquals(size,msi.length()); assertTrue(GameImport.recognized(msi,"epic.msi"));
     }
 
     private static byte[] steamProgram(boolean x64) throws IOException {
@@ -656,7 +820,7 @@ public class LibraryLaunchTest {
         assertEquals(393, scene.getWidth());
         assertEquals(scroll.getHeight(), scene.getHeight());
         writeShelfPreview(root, "NTH_SHELF_PREVIEW");
-        for (String name : new String[]{"Import game", "Steam", "GOG", "Play", "Install"}) {
+        for (String name : new String[]{"Import game", "Steam", "GOG", "Epic", "Play", "Install"}) {
             Button action = button(root, name);
             assertTrue(name + (action == null ? " missing" : " shown=" + action.isShown() + " size=" + action.getWidth() + "x" + action.getHeight()), action != null && action.isShown() && action.getHeight() >= 48 && action.getWidth() >= 48);
         }

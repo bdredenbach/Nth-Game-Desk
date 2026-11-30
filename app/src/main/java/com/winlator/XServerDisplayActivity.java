@@ -125,6 +125,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (activeLaunch != null) {
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
+                    || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
                 return false;
@@ -1101,7 +1102,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     execArgs = " /i \"" + execPath + "\"";
                     execPath = "C:\\windows\\system32\\msiexec.exe";
                 }
-                else if (execPath.endsWith(".lnk")) {
+                else if (com.winlator.games.GameImport.validEpicUri(intent.getStringExtra("nth_epic_uri"))) {
+                    execArgs = " \"" + intent.getStringExtra("nth_epic_uri") + "\"";
+                }
+                else if (execPath.toLowerCase(java.util.Locale.ROOT).endsWith(".lnk")) {
                     cmdArgs = "\""+execPath+"\"";
                     execPath = null;
                 }

@@ -158,7 +158,8 @@ public class InputControlsManager {
         try (JsonReader reader = new JsonReader(new InputStreamReader(inStream, StandardCharsets.UTF_8))) {
             int profileId = 0;
             String profileName = null;
-            float cursorSpeed = Float.NaN;
+            float cursorSpeed = 1f;
+            ControllerSkin skin = ControllerSkin.CLASSIC;
             boolean disableMouseInput = false;
             boolean hideMouseCursor = false;
 
@@ -171,6 +172,9 @@ public class InputControlsManager {
                 }
                 else if (name.equals("name")) {
                     profileName = reader.nextString();
+                }
+                else if (name.equals("skin") && reader.peek() == android.util.JsonToken.STRING) {
+                    skin = ControllerSkin.fromId(reader.nextString());
                 }
                 else if (name.equals("cursorSpeed")) {
                     cursorSpeed = (float)reader.nextDouble();
@@ -188,6 +192,7 @@ public class InputControlsManager {
 
             ControlsProfile profile = new ControlsProfile(context, profileId);
             profile.setName(profileName);
+            profile.setSkin(skin);
             profile.setCursorSpeed(cursorSpeed);
             profile.setDisableMouseInput(disableMouseInput);
             profile.setHideMouseCursor(hideMouseCursor);

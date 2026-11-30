@@ -54,6 +54,17 @@ public final class GameImport {
         return result;
     }
 
+    public static synchronized void remove(File shelf, GameImport game) throws IOException {
+        if (!game.folder.getName().matches("[0-9a-f]{64}") ||
+                !shelf.getCanonicalFile().equals(game.folder.getAbsoluteFile().getParentFile().getCanonicalFile()))
+            throw new IOException("Invalid game directory.");
+        File trash = new File(shelf, ".removing");
+        clear(trash);
+        if (!Files.exists(game.folder.toPath(), LinkOption.NOFOLLOW_LINKS)) return;
+        Files.move(game.folder.toPath(), trash.toPath(), StandardCopyOption.ATOMIC_MOVE);
+        clear(trash);
+    }
+
     public static synchronized GameImport fromStream(File shelf, String name, InputStream in) throws IOException {
         if (!shelf.isDirectory() && !shelf.mkdirs()) throw new IOException("Cannot open game storage.");
         String lower = name.toLowerCase(Locale.ROOT);
@@ -64,6 +75,7 @@ public final class GameImport {
 
         // A single importer owns this private directory. Discard an interrupted previous import.
         File stage = new File(shelf, ".importing");
+        clear(new File(shelf, ".removing"));
         clear(stage);
         Files.createDirectory(stage.toPath());
         try {

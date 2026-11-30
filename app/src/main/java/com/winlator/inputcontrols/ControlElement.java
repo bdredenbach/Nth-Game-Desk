@@ -430,7 +430,7 @@ public class ControlElement {
 
         paint.setColor(propertyFlags.isSet(FLAG_SELECTED) ? getHighlightColor() : lightColor);
         paint.setStyle(Paint.Style.STROKE);
-        float strokeWidth = snappingSize * 0.25f;
+        float strokeWidth = snappingSize * 0.25f * inputControlsView.getSkin().strokeScale;
         paint.setStrokeWidth(strokeWidth);
         Rect boundingBox = getBoundingBox();
 
@@ -469,7 +469,7 @@ public class ControlElement {
                     paint.setTextSize(Math.min(getTextSizeForWidth(paint, text, boundingBox.width() - strokeWidth * 2), snappingSize * 2 * scale));
                     paint.setTextAlign(Paint.Align.CENTER);
                     paint.setStyle(Paint.Style.FILL);
-                    paint.setColor(propertyFlags.isSet(FLAG_PRESSED) ? getDarkColor() : lightColor);
+                    paint.setColor(propertyFlags.isSet(FLAG_PRESSED) ? getDarkColor() : getLabelColor());
                     canvas.drawText(text, x, (y - ((paint.descent() + paint.ascent()) * 0.5f)), paint);
                 }
                 break;
@@ -565,7 +565,7 @@ public class ControlElement {
                                 canvas.drawRect(startX, lineTop, startX + elementSize, lineBottom, paint);
                             }
 
-                            paint.setColor(pressed ? darkColor : lightColor);
+                            paint.setColor(pressed ? darkColor : getLabelColor());
                             paint.setTextSize(Math.min(getTextSizeForWidth(paint, text, elementSize - strokeWidth * 2), minTextSize));
                             paint.setTextAlign(Paint.Align.CENTER);
                             canvas.drawText(text, startX + elementSize * 0.5f, (y - ((paint.descent() + paint.ascent()) * 0.5f)), paint);
@@ -614,7 +614,7 @@ public class ControlElement {
                                 canvas.drawRect(lineLeft, startY, lineRight, startY + elementSize, paint);
                             }
 
-                            paint.setColor(pressed ? darkColor : lightColor);
+                            paint.setColor(pressed ? darkColor : getLabelColor());
                             paint.setTextSize(Math.min(getTextSizeForWidth(paint, text, boundingBox.width() - strokeWidth * 2), minTextSize));
                             paint.setTextAlign(Paint.Align.CENTER);
                             canvas.drawText(text, x, startY + elementSize * 0.5f - ((paint.descent() + paint.ascent()) * 0.5f), paint);
@@ -641,7 +641,7 @@ public class ControlElement {
 
                 short thumbRadius = (short) (snappingSize * 3.5f * scale);
                 paint.setStyle(Paint.Style.FILL);
-                paint.setColor(ColorUtils.setAlphaComponent(lightColor, 50));
+                paint.setColor(ColorUtils.setAlphaComponent(lightColor, Math.round(Color.alpha(lightColor) * .20f)));
                 canvas.drawCircle(thumbstickX, thumbstickY, thumbRadius, paint);
 
                 paint.setStyle(Paint.Style.STROKE);
@@ -730,7 +730,7 @@ public class ControlElement {
                             canvas.rotate(textAngle);
                             String text = getBindingTextAt(j++);
                             paint.setTextSize(Math.min(getTextSizeForWidth(paint, text, touchAreaRadius * 2), minTextSize));
-                            paint.setColor(propertyFlags.isSet(FLAG_PRESSED) ? darkColor : lightColor);
+                            paint.setColor(propertyFlags.isSet(FLAG_PRESSED) ? darkColor : getLabelColor());
                             canvas.drawText(text, 0, -((paint.descent() + paint.ascent()) * 0.5f), paint);
                             canvas.restore();
                         }
@@ -757,7 +757,7 @@ public class ControlElement {
     private void drawIcon(Canvas canvas, float cx, float cy, float width, float height, int iconId, boolean automargin) {
         Paint paint = inputControlsView.getPaint();
         Bitmap icon = inputControlsView.getIcon((byte)iconId);
-        paint.setColorFilter(propertyFlags.isSet(FLAG_PRESSED) ? inputControlsView.getDarkColorFilter() : inputControlsView.getLightColorFilter());
+        paint.setColorFilter(inputControlsView.getSkin().iconTint(propertyFlags.isSet(FLAG_PRESSED)));
         float snappingSize = inputControlsView.getSnappingSize();
         int margin = automargin ? (int)(snappingSize * (shape == Shape.CIRCLE || shape == Shape.SQUARE ? 2.0f : 1.0f) * scale) : 0;
         int halfSize = (int)((Math.min(width, height) - margin) * 0.5f);
@@ -1077,17 +1077,24 @@ public class ControlElement {
         }
     }
 
+    private int overlayColor(int color) {
+        float opacity = inputControlsView.isEditMode() ? Math.max(.15f, this.opacity) : this.opacity;
+        return ColorUtils.setAlphaComponent(color, (int)(opacity * inputControlsView.getOverlayOpacity() * 255));
+    }
+
     public int getLightColor() {
-        float opacity = inputControlsView.isEditMode() ? Math.max(0.15f, this.opacity) : this.opacity;
-        return Color.argb((int)(opacity * inputControlsView.getOverlayOpacity() * 255), 255, 255, 255);
+        return overlayColor(inputControlsView.getSkin().outline);
+    }
+
+    private int getLabelColor() {
+        return overlayColor(inputControlsView.getSkin().label);
     }
 
     public int getDarkColor() {
-        float opacity = inputControlsView.isEditMode() ? Math.max(0.15f, this.opacity) : this.opacity;
-        return Color.argb((int)(opacity * inputControlsView.getOverlayOpacity() * 255), 0, 0, 0);
+        return overlayColor(inputControlsView.getSkin().pressedLabel);
     }
 
     public int getHighlightColor() {
-        return Color.argb((int)(inputControlsView.getOverlayOpacity() * 255), 2, 119, 189);
+        return ColorUtils.setAlphaComponent(inputControlsView.getSkin().highlight, (int)(inputControlsView.getOverlayOpacity() * 255));
     }
 }

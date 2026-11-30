@@ -70,6 +70,11 @@ public final class LastRun {
             saved.edit().remove("pending").remove("failed").commit();
     }
 
+    public static synchronized void forget(Context context, String key) {
+        clearPending(context, key);
+        prefs(context).edit().remove(key).apply();
+    }
+
     public static synchronized void fail(Context context, String key, String detail) {
         if (key == null) return;
         record(context, key, detail);

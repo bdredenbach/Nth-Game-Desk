@@ -69,6 +69,7 @@
     </style>
     <style name="DeskAlertDark" parent="ThemeOverlay.AppCompat.Dialog.Alert">
         <item name="android:colorBackground">#19243A</item>
+        <item name="textColorAlertDialogListItem">#FFFFFF</item>
         <item name="android:textColorPrimary">#F2F6FF</item>
         <item name="android:textColorSecondary">#B4BFD1</item>
         <item name="colorAccent">#65F5D0</item>

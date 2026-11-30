@@ -34,6 +34,7 @@ import com.winlator.core.Callback;
 import com.winlator.core.FileUtils;
 import com.winlator.core.HttpUtils;
 import com.winlator.inputcontrols.ControlsProfile;
+import com.winlator.inputcontrols.ControllerSkinDialog;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.widget.InputControlsView;
@@ -146,7 +147,14 @@ public class InputControlsFragment extends Fragment {
             }
         });
 
+        android.widget.Button skinButton = view.findViewById(R.id.BTControllerSkin);
+        skinButton.setOnClickListener(v -> {
+            if (currentProfile != null) ControllerSkinDialog.show(context, currentProfile, updateLayout);
+        });
         updateLayout = () -> {
+            skinButton.setEnabled(currentProfile != null);
+            skinButton.setText(currentProfile == null ? getString(R.string.controller_skin)
+                    : getString(R.string.controller_skin_value, currentProfile.getSkin().name));
             cbHideMouseCursor.setEnabled(currentProfile != null);
             cbHideMouseCursor.setChecked(currentProfile != null && currentProfile.isHideMouseCursor());
             if (currentProfile != null) {

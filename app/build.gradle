@@ -8,8 +8,8 @@ android {
         applicationId 'com.nthwinpc'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 6
-        versionName "0.1.5"
+        versionCode 7
+        versionName "0.1.6"
     }
 
     buildTypes {
@@ -29,6 +29,8 @@ android {
 
     testOptions {
         unitTests.includeAndroidResources = true
+        // Robolectric expands the bundled Wine image and renders Android graphics in the same worker.
+        unitTests.all { maxHeapSize = '1536m' }
     }
 
     lintOptions {

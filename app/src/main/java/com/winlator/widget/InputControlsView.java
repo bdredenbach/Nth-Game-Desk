@@ -5,12 +5,9 @@ import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
-import android.graphics.ColorFilter;
 import android.graphics.Paint;
 import android.graphics.Point;
 import android.graphics.PointF;
-import android.graphics.PorterDuff;
-import android.graphics.PorterDuffColorFilter;
 import android.media.AudioManager;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
@@ -20,6 +17,7 @@ import android.widget.FrameLayout;
 
 import com.winlator.inputcontrols.Binding;
 import com.winlator.inputcontrols.ControlElement;
+import com.winlator.inputcontrols.ControllerSkin;
 import com.winlator.inputcontrols.ControlsProfile;
 import com.winlator.inputcontrols.ExternalController;
 import com.winlator.inputcontrols.ExternalControllerBinding;
@@ -40,8 +38,6 @@ public class InputControlsView extends View {
     public static final float DEFAULT_OVERLAY_OPACITY = 0.4f;
     private boolean editMode = false;
     private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private ColorFilter lightColorFilter;
-    private ColorFilter darkColorFilter;
     private final Point cursor = new Point();
     private boolean readyToDraw = false;
     private boolean moveCursor = false;
@@ -236,14 +232,8 @@ public class InputControlsView extends View {
         return paint;
     }
 
-    public ColorFilter getLightColorFilter() {
-        if (lightColorFilter == null) lightColorFilter = new PorterDuffColorFilter(0xffffffff, PorterDuff.Mode.SRC_IN);
-        return lightColorFilter;
-    }
-
-    public ColorFilter getDarkColorFilter() {
-        if (darkColorFilter == null) darkColorFilter = new PorterDuffColorFilter(0xff000000, PorterDuff.Mode.SRC_IN);
-        return darkColorFilter;
+    public ControllerSkin getSkin() {
+        return profile == null ? ControllerSkin.CLASSIC : profile.getSkin();
     }
 
     public TouchpadView getTouchpadView() {

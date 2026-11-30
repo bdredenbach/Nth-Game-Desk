@@ -24,6 +24,7 @@ import com.winlator.XServerDisplayActivity;
 import com.winlator.container.Container;
 import com.winlator.container.ContainerManager;
 import com.winlator.inputcontrols.ControlsProfile;
+import com.winlator.inputcontrols.ControllerSkinDialog;
 import com.winlator.inputcontrols.InputControlsManager;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.xenvironment.RootFSInstaller;
@@ -106,11 +107,9 @@ public final class GameLibraryFragment extends Fragment {
         button.setStateListAnimator(null);
         int accent = color(androidx.appcompat.R.attr.colorAccent);
         int surface = color(R.attr.colorSecondarySurface);
-        int foreground = primary ? (androidx.core.graphics.ColorUtils.calculateLuminance(accent) > .4
-                ? 0xff081c23 : 0xffffffff) : color(R.attr.colorPrimaryText);
-        button.setTextColor(foreground);
+        button.setTextColor(primary ? android.graphics.Color.WHITE : color(R.attr.colorPrimaryText));
         GradientDrawable shape = new GradientDrawable();
-        shape.setColor(primary ? accent : surface);
+        shape.setColor(primary ? 0xff11655e : surface);
         shape.setStroke(dp(1), primary ? accent : color(R.attr.colorSecondaryVariant));
         float corner = dp(10);
         shape.setCornerRadii(new float[]{corner,corner,dp(2),dp(2),corner,corner,dp(2),dp(2)});
@@ -384,7 +383,10 @@ public final class GameLibraryFragment extends Fragment {
     private void options(GameImport game) {
         List<String> choices=new ArrayList<>();
         choices.add("Choose controller");
-        if (profile(game)>0) choices.add("Edit controller layout");
+        if (profile(game)>0) {
+            choices.add("Controller skin");
+            choices.add("Edit controller layout");
+        }
         if (game.programs.size()>1) choices.add("Choose Windows program");
         if (isMsi(chosen(game))) {
             choices.add("Choose installed EXE");
@@ -392,12 +394,19 @@ public final class GameLibraryFragment extends Fragment {
         }
         String lastRun=LastRun.read(requireContext(),game.folder.getName());
         if (!lastRun.isEmpty()) choices.add("Last run");
+        choices.add("Remove game");
         new AlertDialog.Builder(requireContext()).setTitle(game.title).setItems(choices.toArray(new String[0]),(d,i)->{
             switch (choices.get(i)) {
                 case "Last run":
                     showReport("Last run", lastRun);
                     break;
                 case "Choose controller": chooseProfile(game); break;
+                case "Remove game": confirmRemoval(game); break;
+                case "Controller skin":
+                    ControlsProfile selected = new InputControlsManager(requireContext()).getProfile(profile(game));
+                    if (selected == null) chooseProfile(game);
+                    else ControllerSkinDialog.show(requireContext(), selected, () -> {});
+                    break;
                 case "Edit controller layout":
                     if (new InputControlsManager(requireContext()).getProfile(profile(game))==null) { chooseProfile(game); break; }
                     startActivity(new Intent(requireContext(),ControlsEditorActivity.class).putExtra("profile_id",profile(game))); break;
@@ -407,6 +416,43 @@ public final class GameLibraryFragment extends Fragment {
             }
         }).show();
     }
+    private void confirmRemoval(GameImport game) {
+        new AlertDialog.Builder(requireContext()).setTitle("Remove " + game.title + "?")
+                .setMessage("This deletes the imported copy, including any saves inside its folder. "
+                        + "Your original file and files on the Windows C: drive are kept.")
+                .setNegativeButton(android.R.string.cancel, null)
+                .setPositiveButton("Remove game", (dialog, which) -> removeGame(game)).show();
+    }
+
+    private void removeGame(GameImport game) {
+        if (XServerDisplayActivity.isDisplayingGame(game.folder.getName())) {
+            tell("Close the running game before removing its files.");
+            return;
+        }
+        Context app = requireContext().getApplicationContext();
+        progress = "Removing game…";
+        render();
+        IO.execute(() -> {
+            String notice;
+            try {
+                GameImport.remove(shelf(app), game);
+                notice = game.title + " removed.";
+            } catch (IOException error) {
+                notice = "Could not finish removing " + game.title + ". " + error.getMessage();
+            }
+            if (!java.nio.file.Files.exists(game.folder.toPath(), java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+                app.getSharedPreferences("games", Context.MODE_PRIVATE).edit()
+                        .remove(key(game, "program")).remove(key(game, "installed")).remove(key(game, "controller")).apply();
+                LastRun.forget(app, game.folder.getName());
+            }
+            String message = notice;
+            new android.os.Handler(android.os.Looper.getMainLooper()).post(() -> {
+                progress = null;
+                if (visible()) { render(); Toast.makeText(app, message, Toast.LENGTH_LONG).show(); }
+            });
+        });
+    }
+
     private void showReport(String title, String report) {
         new AlertDialog.Builder(requireContext()).setTitle(title).setMessage(report)
             .setPositiveButton("Done", null).setNeutralButton("Copy", (dialog, button) -> {

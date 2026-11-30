@@ -105,6 +105,13 @@ import java.util.concurrent.ExecutorService;
 import com.winlator.games.LastRun;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
+    // The display uses singleTask and stays alive while the user browses the shelf in PiP.
+    private static String displayedGameId;
+
+    public static boolean isDisplayingGame(String gameId) {
+        return gameId != null && gameId.equals(displayedGameId);
+    }
+
     private XServerView xServerView;
     private InputControlsView inputControlsView;
     private TouchpadView touchpadView;
@@ -145,6 +152,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         AppUtils.setActivityTheme(this);
         super.onCreate(savedInstanceState);
         String gameId = getIntent().getStringExtra("nth_game_id");
+        displayedGameId = gameId;
         com.winlator.games.LastRun.record(this, gameId, "Opening the Windows display");
         try {
             openDisplay();
@@ -394,6 +402,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
         ForegroundService.stopSession(this);
+        displayedGameId = null;
         super.onDestroy();
     }
 

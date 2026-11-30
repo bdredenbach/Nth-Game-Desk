@@ -20,6 +20,7 @@ import java.util.Locale;
 public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot {
     public final int id;
     private String name;
+    private ControllerSkin skin = ControllerSkin.CLASSIC;
     private float cursorSpeed = 1.0f;
     private boolean disableMouseInput = false;
     private boolean hideMouseCursor;
@@ -55,6 +56,14 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
 
     public void setName(String name) {
         this.name = name;
+    }
+
+    public ControllerSkin getSkin() {
+        return skin;
+    }
+
+    public void setSkin(ControllerSkin skin) {
+        this.skin = skin;
     }
 
     public float getCursorSpeed() {
@@ -147,6 +156,7 @@ public class ControlsProfile implements Comparable<ControlsProfile>, GamepadSlot
             JSONObject data = new JSONObject();
             data.put("id", id);
             data.put("name", name);
+            data.put("skin", skin.id);
             data.put("cursorSpeed", Float.valueOf(cursorSpeed));
             if (disableMouseInput) data.put("disableMouseInput", disableMouseInput);
             if (hideMouseCursor) data.put("hideMouseCursor", true);

@@ -229,6 +229,158 @@ public class LibraryLaunchTest {
         return pe;
     }
 
+    private static androidx.appcompat.app.AlertDialog latestDialog() {
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        androidx.appcompat.app.AlertDialog dialog = (androidx.appcompat.app.AlertDialog)
+                org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(dialog.isShowing());
+        return dialog;
+    }
+
+    private static void choose(androidx.appcompat.app.AlertDialog dialog, String name) {
+        android.widget.ListView list = dialog.getListView();
+        android.widget.ListAdapter adapter = list.getAdapter();
+        for (int i = 0; i < adapter.getCount(); i++) {
+            if (name.equals(adapter.getItem(i))) {
+                list.performItemClick(adapter.getView(i, null, list), i, adapter.getItemId(i));
+                return;
+            }
+        }
+        fail("Missing choice " + name);
+    }
+
+    @Test public void shelfOptionsAndControllerChoicesUseWhiteTextInDarkMode() throws Exception {
+        seed("game.zip", kkriegerFixture());
+        MainActivity activity = home();
+        assertEquals(android.graphics.Color.WHITE, button(activity.getWindow().getDecorView(), "Play").getCurrentTextColor());
+        tap(activity, "Options");
+        androidx.appcompat.app.AlertDialog options = latestDialog();
+        assertWhiteRows(options);
+        choose(options, "Choose controller");
+        assertWhiteRows(latestDialog());
+    }
+
+    private static void assertWhiteRows(androidx.appcompat.app.AlertDialog dialog) {
+        android.widget.ListView list = dialog.getListView();
+        for (int i = 0; i < list.getAdapter().getCount(); i++) {
+            android.widget.TextView label = list.getAdapter().getView(i, null, list).findViewById(android.R.id.text1);
+            assertEquals(label.getText().toString(), android.graphics.Color.WHITE, label.getCurrentTextColor());
+        }
+    }
+
+    @Test public void removeRequiresConfirmationAndOnlyDeletesTheSelectedImport() throws Exception {
+        Application app = RuntimeEnvironment.getApplication();
+        byte[] archive = kkriegerFixture();
+        File drive = seed("game.zip", archive);
+        File shelf = new File(app.getFilesDir(), "game-library");
+        GameImport game = GameImport.list(shelf).get(0);
+        File save = new File(drive, "save.dat");
+        Files.createDirectories(drive.toPath());
+        Files.write(save.toPath(), new byte[]{42});
+        Files.createSymbolicLink(new File(game.folder, "drive-link").toPath(), drive.toPath());
+        seed("other.exe", steamProgram(false));
+        File original = new File(app.getCacheDir(), "original.zip");
+        Files.write(original.toPath(), archive);
+        String key = game.folder.getName() + ".controller";
+        app.getSharedPreferences("games", 0).edit().putInt(key, 6).commit();
+        MainActivity activity = home();
+        tap(activity, "Options");
+        choose(latestDialog(), "Remove game");
+        latestDialog().getButton(-2).performClick();
+        assertEquals(2, GameImport.list(shelf).size());
+        assertTrue(game.folder.isDirectory());
+        tap(activity, "Options");
+        choose(latestDialog(), "Remove game");
+        latestDialog().getButton(-1).performClick();
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        do {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            if (!app.getSharedPreferences("games", 0).contains(key)) break;
+            Thread.sleep(10);
+        } while (System.nanoTime() < deadline);
+        assertFalse(app.getSharedPreferences("games", 0).contains(key));
+        assertEquals(1, app.getSharedPreferences("games", 0).getInt("container", 0));
+        assertEquals("other", GameImport.list(shelf).get(0).title);
+        assertEquals(1, GameImport.list(shelf).size());
+        assertFalse(game.folder.exists());
+        assertArrayEquals(new byte[]{42}, Files.readAllBytes(save.toPath()));
+        try (InputStream in = Files.newInputStream(original.toPath())) {
+            // Reimport the original archive with identical bytes and verify its layout can be used again.
+            assertEquals(".kkrieger", GameImport.fromStream(shelf, "game.zip", in).title);
+        }
+        assertEquals(2, GameImport.list(shelf).size());
+    }
+
+    @Test public void gameOptionsSkinPickerPreviewsAndOnlySavesOnApply() throws Exception {
+        seed("game.zip", kkriegerFixture());
+        MainActivity activity = home();
+        tap(activity, "Options");
+        choose(latestDialog(), "Controller skin");
+        androidx.appcompat.app.AlertDialog picker = latestDialog();
+        View root = picker.getWindow().getDecorView();
+        button(root, "Magenta pulse").performClick();
+        picker.getButton(-2).performClick();
+        assertEquals("classic", new com.winlator.inputcontrols.InputControlsManager(activity).getProfile(5).getSkin().id);
+        tap(activity, "Options");
+        choose(latestDialog(), "Controller skin");
+        picker = latestDialog();
+        root = picker.getWindow().getDecorView();
+        button(root, "Custom color").performClick();
+        java.util.ArrayList<View> matches = new java.util.ArrayList<>();
+        root.findViewsWithText(matches, "Custom controller color in hexadecimal", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+        android.widget.EditText hex = (android.widget.EditText)matches.get(0);
+        hex.setText("#00ZZZZ");
+        assertFalse(picker.getButton(-1).isEnabled());
+        hex.setText("#ac40ef");
+        assertTrue(picker.getButton(-1).isEnabled());
+        picker.getButton(-1).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("#AC40EF", new com.winlator.inputcontrols.InputControlsManager(activity).getProfile(5).getSkin().id);
+    }
+
+    @Test @Config(sdk = 35, qualifiers = "en-w393dp-h825dp-port-mdpi")
+    @org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
+    public void inputControlsLetsYouPreviewAndApplyASkinToTheSelectedProfile() throws Exception {
+        MainActivity activity = home();
+        com.winlator.InputControlsFragment fragment = new com.winlator.InputControlsFragment(6);
+        activity.getSupportFragmentManager().beginTransaction()
+                .replace(com.winlator.R.id.FLFragmentContainer, fragment).commitNow();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        Button open = fragment.requireView().findViewById(com.winlator.R.id.BTControllerSkin);
+        assertTrue(open.isEnabled());
+        open.performClick();
+        androidx.appcompat.app.AlertDialog dialog = latestDialog();
+        View dialogView = dialog.getWindow().getDecorView();
+        button(dialogView, "Magenta pulse").performClick();
+        String preview = System.getenv("NTH_SKIN_PREVIEW");
+        if (preview != null) {
+            shadowOf(android.os.Looper.getMainLooper()).idleFor(300, java.util.concurrent.TimeUnit.MILLISECONDS);
+            button(dialogView, "Classic").jumpDrawablesToCurrentState();
+            button(dialogView, "Magenta pulse").jumpDrawablesToCurrentState();
+            View screen = activity.getWindow().getDecorView();
+            screen.measure(View.MeasureSpec.makeMeasureSpec(393, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(825, View.MeasureSpec.EXACTLY));
+            screen.layout(0, 0, 393, 825);
+            dialogView.measure(View.MeasureSpec.makeMeasureSpec(360, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(780, View.MeasureSpec.AT_MOST));
+            int h = dialogView.getMeasuredHeight();
+            dialogView.layout(0, 0, 360, h);
+            android.graphics.Bitmap image = android.graphics.Bitmap.createBitmap(393, 825, android.graphics.Bitmap.Config.ARGB_8888);
+            android.graphics.Canvas canvas = new android.graphics.Canvas(image);
+            screen.draw(canvas);
+            canvas.drawColor(0x99000000);
+            canvas.translate(16, (825 - h) / 2f);
+            dialogView.draw(canvas);
+            try (OutputStream out = Files.newOutputStream(new File(preview).toPath())) {
+                assertTrue(image.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out));
+            }
+        }
+        dialog.getButton(-1).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        assertEquals("Controller skin · Magenta pulse", open.getText().toString());
+        assertEquals("pulse", new com.winlator.inputcontrols.InputControlsManager(activity).getProfile(6).getSkin().id);
+    }
+
     private static androidx.appcompat.app.AlertDialog steamDialog(MainActivity activity) throws Exception {
         assertNull(tap(activity, "Steam"));
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);

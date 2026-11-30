@@ -1,0 +1,29 @@
+name: Import verified Nth Game Desk source
+on:
+  push:
+    branches: [main]
+    paths: ['.source-import/plan.json']
+permissions:
+  contents: write
+jobs:
+  import:
+    runs-on: ubuntu-latest
+    container: debian:trixie
+    steps:
+      - name: Install import tools
+        run: apt-get update -qq && apt-get install -y -qq ca-certificates git python3 zstd
+      - uses: actions/checkout@v4
+      - name: Import exact files and verify their Git hashes
+        shell: bash
+        run: |
+          set -eu
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git clone --quiet --depth 1 https://github.com/brunodev85/winlator-app.git "$RUNNER_TEMP/upstream"
+          git -C "$RUNNER_TEMP/upstream" fetch --quiet --depth 1 origin f8a211ce7fd776de9a2642b45d166016876eaa86
+          git -C "$RUNNER_TEMP/upstream" checkout --quiet --detach FETCH_HEAD
+          python3 .source-import/import.py "$RUNNER_TEMP/upstream"
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A
+          git commit -m 'Import verified Nth Game Desk 0.1.4 source and runtime'
+          git push origin HEAD:main

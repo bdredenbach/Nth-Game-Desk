@@ -5,6 +5,12 @@
 
 #define MSG_DEBUG_UNIMPLEMENTED_FUNC "%s not implemented yet\n"
 
+static void reportVulkanStartup(VkContext* context, jboolean device, VkResult result) {
+    if (!context->reportVulkanStartup) return;
+    JNIEnv* env = context->jmethods.env;
+    (*env)->CallVoidMethod(env, context->jmethods.obj, context->reportVulkanStartup, device, (jint)result);
+}
+
 void vt_handle_vkCreateInstance(VkContext* context) {
     VkInstanceCreateInfo createInfo = {0};
     vt_unserialize_vkCreateInstance(&createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
@@ -24,8 +30,9 @@ void vt_handle_vkCreateInstance(VkContext* context) {
                      extraExtensions, ARRAY_SIZE(extraExtensions),
                      skipExtensions, ARRAY_SIZE(skipExtensions));
 
-    VkInstance instance;
+    VkInstance instance = VK_NULL_HANDLE;
     VkResult result = vulkanWrapper.vkCreateInstance(&createInfo, NULL, &instance);
+    reportVulkanStartup(context, JNI_FALSE, result);
     if (result == VK_SUCCESS) initVulkanInstance(context, instance, createInfo.pApplicationInfo);
 
     VT_SERIALIZE_CMD(VkInstance, instance);
@@ -164,8 +171,9 @@ void vt_handle_vkCreateDevice(VkContext* context) {
                      extraExtensions, ARRAY_SIZE(extraExtensions),
                      globalImplementedDeviceExtensions, ARRAY_SIZE(globalImplementedDeviceExtensions));
 
-    VkDevice device;
+    VkDevice device = VK_NULL_HANDLE;
     VkResult result = vulkanWrapper.vkCreateDevice(physicalDevice, &createInfo, NULL, &device);
+    reportVulkanStartup(context, JNI_TRUE, result);
     if (result == VK_SUCCESS) initVulkanDevice(context, physicalDevice, device);
 
     VT_SERIALIZE_CMD(VkDevice, device);

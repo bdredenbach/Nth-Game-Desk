@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.18
+# Nth Game Desk 0.1.19
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -67,6 +67,10 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+In 0.1.18 on the Pixel 10, both Vulkan modes exited before Epic wrote new launcher log entries. DXVK wrote a graphics log before exiting. The bundled Vortek 2.1 guest expected two shared buffers, while the renderer sent ten and used a different buffer header. Version 0.1.19 packages a matching ARM64 guest driver and replaces the previous driver on the next Vortek launch. The Epic report records Vulkan instance and device creation results. A guest check through the bundled Vulkan loader and Game Desk’s native request handlers enumerated a Mesa software Vulkan adapter and its graphics queue family. Completing Epic’s update and signing in still need a Pixel test.
+
+The guest driver uses [Vortek revision a7746fb](https://github.com/brunodev85/vortek/tree/a7746fbd72882aaf1d1d87d96a36fa6650e454b9). Rebuild it with `tools/build_vortek_guest.sh /path/to/vortek`, an ARM64 glibc cross-compiler, Vulkan and X11 headers, and zstd. The script checks that the guest protocol headers match the renderer before packaging. `tools/VortekGuestCheck.c` exercises the installed Vulkan driver from a Linux guest.
 
 In 0.1.17 on the Pixel 10, Gladio opened the updater and one replacement window. A later restart timed out with graphics error `0x80004005`. The separate Gladio + DXVK attempt exited before Epic wrote new launcher log entries. With 0.1.18’s WineD3D Vulkan settings, the official Epic 20.3.3 client selected a Direct3D 11.1 adapter using Game Desk’s bundled Windows graphics DLLs in an offline x86-64 Wine guest with Mesa software Vulkan. After selecting **Update**, the replacement process selected the adapter again and opened a new updater window. Update completion and sign-in still require a Pixel test. Game Desk now waits briefly for a replacement even if the first process had no window. Session reports can show an updater error alongside a graphics or connection issue.
 

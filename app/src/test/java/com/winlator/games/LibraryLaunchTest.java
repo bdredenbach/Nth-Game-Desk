@@ -636,10 +636,20 @@ public class LibraryLaunchTest {
             Files.createDirectories(client.getParentFile().toPath());
             Files.write(client.toPath(), steamProgram(true));
 
+            File installedVortek = new File(root.getLibDir(), "libvulkan_vortek.so");
+            Files.createDirectories(root.getLibDir().toPath());
+            Files.write(installedVortek.toPath(), new byte[]{1, 2, 3});
+            androidx.preference.PreferenceManager.getDefaultSharedPreferences(activity).edit()
+                    .putString("current_graphics_driver", "vortek-2.1-gladio-1.1").commit();
             File driver = new File(root.getLibDir(), "libGL.so.1.7.0");
             tap(activity, "Epic");
             choose(latestDialog(), "Open Epic with Gladio");
             assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / gladio"));
+            File expectedVortek = new File(activity.getCacheDir(), "updated-vortek");
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "graphics_driver/vortek-" + com.winlator.core.DefaultVersion.VORTEK + ".tzst", expectedVortek));
+            assertArrayEquals(Files.readAllBytes(new File(expectedVortek, "usr/lib/libvulkan_vortek.so").toPath()),
+                    Files.readAllBytes(installedVortek.toPath()));
             long gladioSize = driver.length();
             assertTrue(gladioSize > 0);
             File windows = new File(root.getRootDir(), RootFS.WINEPREFIX + "/drive_c/windows");

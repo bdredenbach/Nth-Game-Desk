@@ -735,6 +735,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         if (graphicsDriver[0].equals(GraphicsDrivers.VORTEK)) {
             VortekRendererComponent.Options options = VortekRendererComponent.Options.fromKeyValueSet(graphicsDriverConfig[0]);
+            options.reportEpicStartup = epicStorefront != null;
             VortekRendererComponent vortekRendererComponent = new VortekRendererComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.VORTEK_SERVER_PATH), options);
             environment.addComponent(vortekRendererComponent);
         }

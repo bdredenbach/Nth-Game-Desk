@@ -134,6 +134,11 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
 
     (*env)->GetJavaVM(env, &context->jmethods.jvm);
     context->jmethods.obj = (*env)->NewGlobalRef(env, obj);
+    if (getJFieldByName(env, options, "reportEpicStartup", "Z").z) {
+        jclass cls = (*env)->GetObjectClass(env, obj);
+        context->reportVulkanStartup = (*env)->GetMethodID(env, cls, "reportVulkanStartup", "(ZI)V");
+        (*env)->DeleteLocalRef(env, cls);
+    }
 
     if (!setupRingBuffers(context)) {
         destroyVkContext(env, context);

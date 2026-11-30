@@ -19,6 +19,8 @@ import com.winlator.xserver.Window;
 import com.winlator.xserver.XServer;
 
 import java.io.IOException;
+import java.util.HashSet;
+import java.util.Set;
 
 public class VortekRendererComponent extends EnvironmentComponent implements ConnectionHandler, RequestHandler {
     private static final byte REQUEST_CODE_CREATE_CONTEXT = 1;
@@ -32,10 +34,12 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
     private XConnectorEpoll connector;
     private final Options options;
 
+    private final Set<String> reportedStartupEvents = new HashSet<>();
     private boolean vulkanReady;
     private boolean vulkanAttempted;
 
     public static class Options {
+        public boolean reportEpicStartup;
         public int vkMaxVersion = VK_MAX_VERSION;
         public short maxDeviceMemory = 0;
         public short imageCacheSize = IMAGE_CACHE_SIZE;
@@ -73,7 +77,15 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
         this.xServer = xServer;
         this.socketConfig = socketConfig;
         this.options = options;
+    }
 
+    @Keep
+    private synchronized void reportVulkanStartup(boolean device, int result) {
+        String object = device ? "graphics device" : "instance";
+        String event = result == 0 ? "Vortek created the Vulkan " + object + "."
+                : "Vortek could not create the Vulkan " + object + " (VkResult " + result + ").";
+        if (reportedStartupEvents.add(event))
+            LastRun.record(xServer.activity, xServer.activity.getIntent().getStringExtra("nth_game_id"), event);
     }
 
     private synchronized boolean prepareVulkan() {

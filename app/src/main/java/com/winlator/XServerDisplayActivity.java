@@ -104,6 +104,7 @@ import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ExecutorService;
+import com.winlator.games.EpicLaunch;
 import com.winlator.games.LastRun;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
@@ -305,6 +306,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Initializing display and graphics");
         xServer = new XServer(this, screenInfo);
         xServer.setWinHandler(winHandler);
+        final boolean storefront = EpicLaunch.isStorefront(getIntent());
         final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
@@ -312,16 +314,39 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (window.id == frameRatingWindowId) frameRating.update();
             }
 
-            @Override
-            public void onMapWindow(Window window) {
-                if (!flags[0] && window.isRenderable() && !window.getClassName().isEmpty()) {
-                    com.winlator.games.LastRun.record(XServerDisplayActivity.this,
-                        getIntent().getStringExtra("nth_game_id"), "First Windows window · " + window.getClassName());
-                    com.winlator.games.LastRun.clearPending(XServerDisplayActivity.this, getIntent().getStringExtra("nth_game_id"));
+            private boolean reportedWindow;
+
+            private void observeWindow(Window window) {
+                if (reportedWindow || !window.isRenderable()) return;
+                String windowClass = window.getClassName();
+                boolean ready = storefront ? EpicLaunch.isClientWindow(windowClass, window.getName(),
+                        window.getWidth(), window.getHeight()) : !windowClass.isEmpty();
+                if (!flags[0] && (ready || !windowClass.isEmpty())) {
                     updateCursorVisibility();
                     preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                 }
+                if (!ready) return;
+                String key = getIntent().getStringExtra("nth_game_id");
+                LastRun.record(XServerDisplayActivity.this, key, storefront ? "Epic launcher window opened"
+                        : "First Windows window · " + windowClass);
+                LastRun.clearPending(XServerDisplayActivity.this, key);
+                reportedWindow = true;
+            }
+
+            @Override
+            public void onUpdateWindowGeometry(Window window, boolean resized) {
+                if (storefront && resized) observeWindow(window);
+            }
+
+            @Override
+            public void onModifyWindowProperty(Window window, Property property) {
+                if (storefront && (property.name == Atom.WM_NAME || property.name == Atom.WM_CLASS)) observeWindow(window);
+            }
+
+            @Override
+            public void onMapWindow(Window window) {
+                observeWindow(window);
 
                 if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
                     window.attributes.setViewable(false);
@@ -613,12 +638,21 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         GuestProgramLauncherComponent guestProgramLauncherComponent = new GuestProgramLauncherComponent();
 
+        EpicLaunch epicStorefront = container != null && EpicLaunch.isStorefront(getIntent())
+                ? new EpicLaunch(getIntent(), container) : null;
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
 
-            String desktopName = shortcut != null || getIntent().hasExtra("exec_path") ? "nogui" : "shell";
-            String guestExecutable = "wine explorer /desktop="+desktopName+","+xServer.screenInfo+" "+getWineStartCommand();
-            guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
+            if (epicStorefront != null) {
+                stage("Starting the installed Epic launcher directly");
+                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh");
+                guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
+                        epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
+            } else {
+                String desktopName = shortcut != null || getIntent().hasExtra("exec_path") ? "nogui" : "shell";
+                String guestExecutable = "wine explorer /desktop="+desktopName+","+xServer.screenInfo+" "+getWineStartCommand();
+                guestProgramLauncherComponent.setGuestExecutable(guestExecutable);
+            }
 
             envVars.putAll(container.getEnvVars());
             if (shortcut != null) envVars.putAll(shortcut.getExtra("envVars"));
@@ -664,20 +698,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String key = getIntent().getStringExtra("nth_game_id");
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback(status -> runOnUiThread(() -> {
-            if (key != null) {
-                if (!isFinishing() && !isDestroyed()) {
-                    String result = "Windows runtime exited with status " + status;
-                    if (com.winlator.games.LastRun.isPending(this, key)) {
-                        com.winlator.games.LastRun.fail(this, key, result);
-                        finish();
-                    } else {
-                        com.winlator.games.LastRun.record(this, key, result);
-                        exit();
-                    }
+        guestProgramLauncherComponent.setTerminationCallback(status -> {
+            String result = epicStorefront != null && LastRun.isPending(this, key)
+                    ? epicStorefront.startupFailure(status) : "Windows runtime exited with status " + status;
+            runOnUiThread(() -> {
+                if (isFinishing() || isDestroyed()) return;
+                if (LastRun.isPending(this, key)) {
+                    LastRun.fail(this, key, result);
+                    finish();
+                } else {
+                    LastRun.record(this, key, "Windows runtime exited with status " + status);
+                    exit();
                 }
-            } else exit();
-        }));
+            });
+        });
         environment.addComponent(guestProgramLauncherComponent);
 
         if (isGenerateWineprefix()) {

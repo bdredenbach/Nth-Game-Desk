@@ -82,7 +82,11 @@ public abstract class ProcessHelper {
     }
 
     public static java.lang.Process start(String command, EnvVars vars, File workingDir, Callback<String> output) throws IOException {
-        ProcessBuilder builder = new ProcessBuilder(splitCommand(command)).directory(workingDir).redirectErrorStream(true);
+        return start(splitCommand(command), vars, workingDir, output);
+    }
+
+    public static java.lang.Process start(String[] arguments, EnvVars vars, File workingDir, Callback<String> output) throws IOException {
+        ProcessBuilder builder = new ProcessBuilder(arguments).directory(workingDir).redirectErrorStream(true);
         if (vars != null) for (String name : vars) builder.environment().put(name, vars.get(name));
         boolean capture;
         synchronized (debugCallbacks) { capture = output != null || !debugCallbacks.isEmpty(); }

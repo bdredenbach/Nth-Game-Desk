@@ -396,6 +396,53 @@ public class LibraryLaunchTest {
         fail("Missing enabled button "+name);
     }
 
+    @Test public void openingInstalledEpicStartsTheClientInItsDirectoryAndReportsEarlyExit() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        String relative = "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe";
+        File client = new File(drive, relative);
+        Files.createDirectories(client.getParentFile().toPath());
+        String official = System.getenv("NTH_EPIC_CLIENT");
+        if (official == null) Files.write(client.toPath(), steamProgram(true));
+        else Files.copy(new File(official).toPath(), client.toPath());
+
+        File log = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
+        Files.createDirectories(log.getParentFile().toPath());
+        Files.write(log.toPath(), "Fatal error from a previous session\n".getBytes("UTF-8"));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        Intent launch = shadowOf(activity).getNextStartedActivity();
+        assertNotNull(launch);
+        assertTrue(EpicLaunch.isStorefront(launch));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch attempt = new EpicLaunch(launch, container);
+        assertEquals(client.getParentFile().getCanonicalFile(), attempt.workingDirectory.getCanonicalFile());
+        assertArrayEquals(new String[]{"wine", "C:\\" + relative.replace('/', '\\'), "-debuglogging"}, attempt.wineArguments());
+        assertFalse(EpicLaunch.isClientWindow("explorer.exe", "Epic Games Launcher", 1024, 768));
+        assertFalse(EpicLaunch.isClientWindow("services.exe", "Services", 640, 480));
+        assertFalse(EpicLaunch.isClientWindow("epicgameslauncher.exe", "Default IME", 1, 1));
+        assertFalse(EpicLaunch.isClientWindow("epicgameslauncher.exe", "WineD3D fake window", 115, 1));
+        assertTrue(EpicLaunch.isClientWindow("epicgameslauncher.exe", "Epic Games Launcher", 614, 346));
+        assertTrue(EpicLaunch.isClientWindow("UnrealWindow", "Epic Games Launcher", 1024, 768));
+        assertTrue(attempt.startupFailure(0).contains("no new launcher log entries"));
+        Files.write(log.toPath(), "LogHttp: request failed for https://private.invalid/?token=private\n".getBytes("UTF-8"),
+                java.nio.file.StandardOpenOption.APPEND);
+        attempt.observeWineOutput("0024:err:module:import_dll Library example.dll (which is needed by a private path) not found");
+        String report = attempt.startupFailure(0);
+        assertTrue(report.contains("before showing its launcher window (exit status 0)"));
+        assertTrue(report.contains("failed network request"));
+        assertTrue(report.contains("example.dll"));
+        assertFalse(report.contains("private"));
+        assertFalse(report.contains("fatal error"));
+        LastRun.fail(activity, EpicClient.ID, report);
+        assertTrue(LastRun.takeFailure(activity).contains(report));
+        assertNull(LastRun.takeFailure(activity));
+        Files.move(log.toPath(), new File(log.getParentFile(), "previous.log").toPath());
+        Files.write(log.toPath(), "LogStandaloneRenderer: Failed to create D3D device".getBytes("UTF-8"));
+        assertTrue(attempt.startupFailure(1).contains("graphics initialization or device error"));
+        assertFalse(EpicLaunch.isStorefront(new Intent(launch).putExtra("nth_installer", true)));
+    }
+
     @Test public void epicManifestCreatesShelfCardAndPinnedProtocolLaunch() throws Exception {
         MainActivity activity=home();
         File shelf=new File(activity.getFilesDir(),"game-library"), drive=createContainer(activity,shelf);
@@ -424,6 +471,7 @@ public class LibraryLaunchTest {
         String uri="com.epicgames.launcher://apps/sample%3Aitem01%3ARiddle?action=launch&silent=true";
         Intent play=tap(activity,"Play");
         assertEquals(client.getCanonicalPath(),play.getStringExtra("exec_path"));
+        assertFalse(EpicLaunch.isStorefront(play));
         assertTrue(windowsCommand(play).endsWith("\"EpicGamesLauncher.exe\" \""+uri+"\""));
         ShortcutManager manager=activity.getSystemService(ShortcutManager.class);
         shadowOf(manager).setIsRequestPinShortcutSupported(true);

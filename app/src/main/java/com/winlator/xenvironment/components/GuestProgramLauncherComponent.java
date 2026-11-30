@@ -29,6 +29,15 @@ import java.util.List;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
+    private String[] guestArguments;
+    private File workingDirectory;
+    private Callback<String> guestOutput;
+
+    public void setGuestProgram(String[] arguments, File directory, Callback<String> output) {
+        guestArguments = arguments.clone();
+        workingDirectory = directory;
+        guestOutput = output;
+    }
     private java.lang.Process child;
     private Callback<String> report;
     private final ArrayDeque<String> outputTail = new ArrayDeque<>();
@@ -122,7 +131,14 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();
 
-        String command = rootDir+"/usr/local/bin/box64 "+guestExecutable;
+        File box64 = new File(rootDir, "usr/local/bin/box64");
+        if (guestArguments != null) {
+            String[] command = new String[guestArguments.length + 1];
+            command[0] = box64.getAbsolutePath();
+            System.arraycopy(guestArguments, 0, command, 1, guestArguments.length);
+            return ProcessHelper.start(command, envVars, workingDirectory, guestOutput);
+        }
+        String command = box64+" "+guestExecutable;
 
         return ProcessHelper.start(command, envVars, rootDir, report == null ? null : line -> {
             if (line.trim().isEmpty()) return;

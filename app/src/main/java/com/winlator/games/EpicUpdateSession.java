@@ -14,7 +14,6 @@ public final class EpicUpdateSession<T> {
 
     private final Map<T, Integer> connected = new HashMap<>();
     private final Set<Integer> replacementPids = new HashSet<>();
-    private boolean windowSeen;
     private T original;
     private int originalPid;
     private boolean originalExited;
@@ -24,7 +23,6 @@ public final class EpicUpdateSession<T> {
 
     public synchronized boolean windowOpened(T owner, int pid) {
         if (cancelled || owner == null || connected.containsKey(owner)) return false;
-        windowSeen = true;
         if (original == null && !originalExited) {
             original = owner;
             originalPid = pid;
@@ -38,7 +36,7 @@ public final class EpicUpdateSession<T> {
 
     /**
      * An updater can rotate its log after the bootstrap process has already exited.
-     * A visible launcher gets a short grace period for that evidence or a new window.
+     * The first visible window can belong to the replacement, after the bootstrap exits.
      */
     public synchronized boolean awaitRestart(long graceMillis, BooleanSupplier logRequestsRestart)
             throws InterruptedException {
@@ -47,7 +45,7 @@ public final class EpicUpdateSession<T> {
         while (!cancelled) {
             if (replacements > handled || logRequestsRestart.getAsBoolean()) return true;
             long remaining = deadline - System.nanoTime();
-            if (!windowSeen || remaining <= 0) return false;
+            if (remaining <= 0) return false;
             TimeUnit.NANOSECONDS.timedWait(this, Math.min(remaining, TimeUnit.MILLISECONDS.toNanos(250)));
         }
         return false;
@@ -72,14 +70,14 @@ public final class EpicUpdateSession<T> {
         long deadline = System.nanoTime() + timeout;
         while (replacements == handled && !cancelled) {
             long remaining = deadline - System.nanoTime();
-            if (remaining <= 0) {
-                long latest = logModified.getAsLong();
-                if (latest == modified) return Result.NO_WINDOW;
+            long latest = logModified.getAsLong();
+            if (latest != modified) {
                 modified = latest;
                 deadline = System.nanoTime() + timeout;
-                continue;
+                remaining = timeout;
             }
-            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+            if (remaining <= 0) return Result.NO_WINDOW;
+            TimeUnit.NANOSECONDS.timedWait(this, Math.min(remaining, TimeUnit.SECONDS.toNanos(1)));
         }
         if (!cancelled) onOpened.run();
         while (!cancelled && connected.entrySet().stream().anyMatch(entry ->

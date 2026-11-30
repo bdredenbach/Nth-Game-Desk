@@ -60,6 +60,24 @@ public class EpicUpdateSessionTest {
         assertTrue(handoff.get(2, TimeUnit.SECONDS));
     }
 
+    @Test public void firstVisibleWindowMayArriveAfterTheBootstrapExits() throws Exception {
+        EpicUpdateSession<Object> session = new EpicUpdateSession<>();
+        CountDownLatch checked = new CountDownLatch(1);
+        FutureTask<Boolean> handoff = new FutureTask<>(() -> session.awaitRestart(2_000, () -> {
+            checked.countDown();
+            return false;
+        }));
+        Thread thread = new Thread(handoff);
+        thread.setDaemon(true);
+        thread.start();
+        assertTrue(checked.await(1, TimeUnit.SECONDS));
+        Object replacement = new Object();
+        session.windowOpened(replacement, 291);
+        assertTrue(handoff.get(1, TimeUnit.SECONDS));
+        session.disconnected(replacement);
+        assertEquals(EpicUpdateSession.Result.CLOSED, session.awaitReplacement(0, () -> 0L, () -> {}));
+    }
+
     @Test public void aReplacementWindowCountsEvenWithNoRestartLog() throws Exception {
         EpicUpdateSession<Object> session = new EpicUpdateSession<>();
         assertFalse(session.awaitRestart(0, () -> false));

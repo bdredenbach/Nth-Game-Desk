@@ -130,7 +130,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
-                    || EpicLaunch.usesGladio(activeLaunch) != EpicLaunch.usesGladio(launch)
+                    || !Objects.equals(EpicLaunch.graphicsOption(activeLaunch), EpicLaunch.graphicsOption(launch))
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
@@ -286,6 +286,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
+            } else if (EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(getIntent()))) {
+                dxwrapper = DXWrappers.WINED3D;
+                dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=vulkan";
             }
             this.dxwrapper = DXWrappers.parseIdentifier(dxwrapper);
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
@@ -702,7 +705,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setBox64Preset(shortcut != null ? shortcut.getExtra("box64Preset", container.getBox64Preset()) : container.getBox64Preset());
         }
 
-        if (epicStorefront != null) epicStorefront.configureDxvkOutput(envVars, rootFS.getTmpDir());
+        if (epicStorefront != null)
+            epicStorefront.configureGraphicsEnvironment(envVars, rootFS.getTmpDir());
 
         environment = new XEnvironment(this, rootFS);
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));

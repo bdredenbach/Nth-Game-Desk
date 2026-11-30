@@ -590,9 +590,12 @@ public class LibraryLaunchTest {
         assertEquals("OpenGL (Gladio) + DXVK", epic.rendererName());
         assertTrue(java.util.Arrays.asList(epic.wineArguments()).contains("-opengl"));
         com.winlator.core.EnvVars env = new com.winlator.core.EnvVars();
-        epic.configureDxvkOutput(env, activity.getCacheDir());
+        epic.configureGraphicsEnvironment(env, activity.getCacheDir());
         assertEquals("info", env.get("DXVK_LOG_LEVEL"));
         assertEquals("Z:\\tmp", env.get("DXVK_LOG_PATH"));
+        assertTrue(epic.startupDetails().contains("No Epic DXVK graphics log"));
+        Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_dxgi.log").toPath(), new byte[]{1});
+        assertTrue(epic.startupDetails().contains("DXVK wrote a graphics log"));
         Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_d3d11.log").toPath(),
                 "private_user D3D11CoreCreateDevice: Using feature level D3D_FEATURE_LEVEL_11_0".getBytes("UTF-8"));
         assertTrue(epic.startupDetails().contains("feature level 11.0"));
@@ -603,6 +606,17 @@ public class LibraryLaunchTest {
         assertTrue(epic.latestDeviceFailed());
         Files.write(log.toPath(), "\nSelected D3D11 Description: adapter".getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
         assertFalse(epic.latestDeviceFailed());
+        Files.write(log.toPath(), ("\nLogSelfUpdateService: Error: No local manifest loaded in HandleLauncherManifestLoaded."
+                + "\nLogHttp: Could not resolve host: private.example/user"
+                + "\nLogSelfUpdateService: Error: queryinstallation - failed with exit code: 3").getBytes("UTF-8"),
+                java.nio.file.StandardOpenOption.APPEND);
+        String report = epic.startupDetails();
+        assertTrue(report, report.contains("selected a Direct3D 11 adapter"));
+        assertFalse(report, report.contains("0x80004005"));
+        assertTrue(report, report.contains("no local launcher manifest"));
+        assertTrue(report, report.contains("installation and returned exit code 3"));
+        assertTrue(report, report.contains("could not resolve a service hostname"));
+        assertFalse(report, report.contains("private.example"));
     }
 
     @Test @Config(sdk=35) public void epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl() throws Exception {
@@ -640,6 +654,22 @@ public class LibraryLaunchTest {
                     activity, "dxwrapper/dxvk-1.10.3.tzst", bundled));
             assertArrayEquals(Files.readAllBytes(new File(bundled, "system32/d3d11.dll").toPath()), Files.readAllBytes(d3d.toPath()));
             assertArrayEquals(Files.readAllBytes(new File(bundled, "syswow64/dxgi.dll").toPath()), Files.readAllBytes(dxgi.toPath()));
+            tap(activity, "Epic");
+            choose(latestDialog(), "Open Epic with WineD3D Vulkan");
+            Intent wineVulkan = shadowOf(activity).getNextStartedActivity();
+            assertEquals(EpicLaunch.WINE_VULKAN, EpicLaunch.graphicsOption(wineVulkan));
+            assertNull(EpicLaunch.graphicsOption(new Intent(wineVulkan).putExtra("nth_installer", true)));
+            EpicLaunch session = new EpicLaunch(wineVulkan, container);
+            assertTrue(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
+            assertEquals("OpenGL (Gladio) + WineD3D Vulkan", session.rendererName());
+            com.winlator.core.EnvVars env = new com.winlator.core.EnvVars();
+            env.put("WINE_D3D_CONFIG", "csmt=3,renderer=gl,VideoMemorySize=512");
+            session.configureGraphicsEnvironment(env, root.getTmpDir());
+            assertEquals("renderer=vulkan,csmt=3,VideoMemorySize=512", env.get("WINE_D3D_CONFIG"));
+            assertFalse(env.has("DXVK_LOG_PATH"));
+            assertTrue(runToNativeDisplay(activity, wineVulkan).contains("vortek / gladio · wined3d"));
+            assertArrayEquals(originalD3d, Files.readAllBytes(d3d.toPath()));
+            assertArrayEquals(originalDxgi, Files.readAllBytes(dxgi.toPath()));
             tap(activity, "Epic");
             choose(latestDialog(), "Open Epic launcher");
             assertTrue(runToNativeDisplay(activity, shadowOf(activity).getNextStartedActivity()).contains("vortek / virgl"));

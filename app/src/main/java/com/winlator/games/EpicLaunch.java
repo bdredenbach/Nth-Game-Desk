@@ -26,9 +26,16 @@ public final class EpicLaunch {
     public static final String GLADIO = "nth_epic_gladio";
 
     public static final String DXVK = "nth_epic_dxvk";
+    public static final String WINE_VULKAN = "nth_epic_wine_vulkan";
+
+    public static String graphicsOption(Intent intent) {
+        if (!usesGladio(intent)) return null;
+        if (intent.getBooleanExtra(DXVK, false)) return DXVK;
+        return intent.getBooleanExtra(WINE_VULKAN, false) ? WINE_VULKAN : GLADIO;
+    }
 
     public static boolean usesDxvk(Intent launch) {
-        return launch.getBooleanExtra(DXVK, false) && usesGladio(launch);
+        return DXVK.equals(graphicsOption(launch));
     }
 
     public static boolean usesGladio(Intent launch) {
@@ -38,7 +45,7 @@ public final class EpicLaunch {
     private static final String RENDERER_PREFERENCES = "epic-renderer";
     public final File workingDirectory;
     private final boolean openGl;
-    private final boolean gladio;
+    private final String graphicsOption;
     private final boolean dxvk;
     private File dxvkLog;
     private volatile String dxvkFeature;
@@ -81,9 +88,9 @@ public final class EpicLaunch {
 
     public EpicLaunch(Intent intent, Container container) {
         String path = intent.getStringExtra("exec_path");
-        gladio = usesGladio(intent);
-        dxvk = usesDxvk(intent);
-        openGl = gladio || intent.getBooleanExtra(OPENGL, true);
+        graphicsOption = graphicsOption(intent);
+        dxvk = DXVK.equals(graphicsOption);
+        openGl = graphicsOption != null || intent.getBooleanExtra(OPENGL, true);
         executable = WineUtils.unixToDOSPath(path, container);
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
@@ -102,7 +109,8 @@ public final class EpicLaunch {
 
     public String rendererName() {
         if (dxvk) return "OpenGL (Gladio) + DXVK";
-        if (gladio) return "OpenGL (Gladio)";
+        if (WINE_VULKAN.equals(graphicsOption)) return "OpenGL (Gladio) + WineD3D Vulkan";
+        if (GLADIO.equals(graphicsOption)) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
     }
 
@@ -129,7 +137,15 @@ public final class EpicLaunch {
                     && title.toLowerCase(Locale.ROOT).contains("epic games"));
     }
 
-    public void configureDxvkOutput(EnvVars env, File tmpDir) {
+    public void configureGraphicsEnvironment(EnvVars env, File tmpDir) {
+        if (WINE_VULKAN.equals(graphicsOption)) {
+            // The explicit session choice wins over a drive's renderer override.
+            StringBuilder config = new StringBuilder("renderer=vulkan");
+            for (String field : env.get("WINE_D3D_CONFIG").split(",")) {
+                if (!field.isEmpty() && !field.trim().startsWith("renderer=")) config.append(',').append(field);
+            }
+            env.put("WINE_D3D_CONFIG", config);
+        }
         if (!dxvk) return;
         env.put("DXVK_LOG_LEVEL", "info");
         env.put("DXVK_LOG_PATH", "Z:\\tmp");
@@ -148,8 +164,11 @@ public final class EpicLaunch {
                 while (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
             } catch (IOException ignored) { /* An updater can rotate its graphics log. */ }
         }
-        return dxvkFeature == null ? "DXVK has not reported a Direct3D feature level.\n"
-                : "DXVK reported Direct3D feature level " + dxvkFeature + " during this session.\n";
+        if (dxvkFeature != null)
+            return "DXVK reported Direct3D feature level " + dxvkFeature + " during this session.\n";
+        if (dxvkLog != null && (dxvkLog.length() > 0 || new File(dxvkLog.getParentFile(), "EpicGamesLauncher_dxgi.log").length() > 0))
+            return "DXVK wrote a graphics log but has not reported a Direct3D feature level.\n";
+        return "No Epic DXVK graphics log or Direct3D feature level was observed.\n";
     }
 
     public void observeWineOutput(String line) {
@@ -299,29 +318,54 @@ public final class EpicLaunch {
         catch (IOException unavailable) { return null; }
     }
 
+    private static final Pattern UPDATE_QUERY_EXIT = Pattern.compile(
+            "queryinstallation - failed with exit code: ([0-9]{1,8})\\b");
+
     // Return fixed descriptions only. Epic's log can contain URLs and account-specific values.
     private static String summarize(String tail) {
         String value = tail.toLowerCase(Locale.ROOT);
+        StringBuilder report = new StringBuilder();
+        if (value.contains("no local manifest loaded in handlelaunchermanifestloaded")) {
+            report.append("Epic’s updater found no local launcher manifest.\n");
+        }
+        Matcher query = UPDATE_QUERY_EXIT.matcher(value);
+        if (query.find()) {
+            report.append("Epic’s updater queried the Windows installation and returned exit code ")
+                    .append(query.group(1)).append(".\n");
+        }
+        if (report.length() == 0 && value.contains("logselfupdateservice: error:")) {
+            report.append("Epic’s self-update service logged an error.\n");
+        }
+        if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))
+            report.append("Epic could not resolve a service hostname.\n");
+        else if (value.contains("request failed") || value.contains("connection timed out"))
+            report.append("Epic logged a failed network request.\n");
+
+        String client = clientDetails(value);
+        if (client != null) report.append(client);
+        return report.length() == 0 ? "Epic wrote a launcher log for this attempt." : report.toString().trim();
+    }
+
+    private static String clientDetails(String value) {
         if (value.contains("fatal error") || value.contains("unhandled exception"))
             return "Epic logged a fatal error.";
         if (value.contains("failed to compile shader") || value.contains("failed to link glsl"))
             return "Epic reported an OpenGL shader error.";
-        Matcher deviceCode = DEVICE_ERROR_CODE.matcher(value);
+        // Epic may reject one adapter before it selects another.
+        int selected = value.lastIndexOf("selected d3d11 description:");
+        String adapter = selected < 0 ? value : value.substring(selected);
+        Matcher deviceCode = DEVICE_ERROR_CODE.matcher(adapter);
         if (deviceCode.find()) return "Epic could not create its graphics device (" + deviceCode.group(1) + ").";
         if (value.contains("dxgi_error_device_removed")) return "Epic reported that the Direct3D device was removed.";
-        if (value.contains("failed to create test device")) return "Epic could not create a device during the Direct3D 11 adapter test.";
+        if (adapter.contains("failed to create test device")) return "Epic could not create a device during the Direct3D 11 adapter test.";
         if (value.contains("failed to create d3d")) return "Epic could not create its Direct3D device.";
-        if (value.contains("failed to create device [")) return "Epic could not create its graphics device.";
+        if (adapter.contains("failed to create device [")) return "Epic could not create its graphics device.";
         if (value.contains("unsupported graphics")) return "Epic reported unsupported graphics.";
-        if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))
-            return "Epic could not resolve a service hostname.";
-        if (value.contains("request failed") || value.contains("connection timed out"))
-            return "Epic logged a failed network request.";
+        if (selected >= 0) return "Epic selected a Direct3D 11 adapter.";
         if (value.contains("logslateopengl:")) return "Epic reached its OpenGL renderer.";
-        if (value.contains("selected d3d11 description:")) return "Epic selected a Direct3D 11 adapter.";
         if (value.contains("testing d3d11 adapter:")) return "Epic reached the Direct3D 11 adapter test.";
         if (value.contains("logstandalonerenderer")) return "Epic reached graphics initialization.";
         if (value.contains("logslate")) return "Epic reached user interface initialization.";
-        return "Epic wrote a launcher log for this attempt.";
+        return null;
     }
 }

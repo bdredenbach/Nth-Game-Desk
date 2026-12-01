@@ -15,6 +15,7 @@ import java.time.format.DateTimeFormatter;
 import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
@@ -31,6 +32,7 @@ final class EpicStartupLogs {
             "^\\[(?:\\d+:\\d+:)?\\d{4}/[0-9.]+:(ERROR|FATAL):(?:[a-zA-Z0-9_./-]+/)?([a-zA-Z0-9_-]{1,60}\\.cc)(?:\\(([0-9]{1,6})\\)|:([0-9]{1,6}))\\]");
     private static final Pattern NET_ERROR = Pattern.compile("\\b(net::)?(ERR_(?:NAME_NOT_RESOLVED|CONNECTION_(?:RESET|REFUSED|CLOSED|TIMED_OUT)|TIMED_OUT|INTERNET_DISCONNECTED|CERT_(?:AUTHORITY_INVALID|DATE_INVALID|COMMON_NAME_INVALID)|PROXY_CONNECTION_FAILED))\\b");
     private static final Pattern TLS_ERROR = Pattern.compile("\\bnet_error (-?[0-9]{1,4})\\b");
+    private static final Pattern WINSOCK_LOOKUP = Pattern.compile("WSALookupServiceBegin failed with:\\s*(\\d{1,5})\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern CURL_ERROR = Pattern.compile("libcurl error: (\\d{1,3})\\b", Pattern.CASE_INSENSITIVE);
     private final long start, end;
     private final ZoneId local;
@@ -154,6 +156,10 @@ final class EpicStartupLogs {
                 note("The browser reported a GPU process failure.", time);
             if (s.contains("render process gone") || s.contains("renderer process crashed") || s.contains("renderer process terminated unexpectedly"))
                 note("The browser reported that a renderer process stopped unexpectedly.", time);
+            if (browser && s.contains("network_change_notifier_win.cc")) {
+                Matcher lookup = WINSOCK_LOOKUP.matcher(line);
+                if (lookup.find()) note("Chromium's Windows connection-type check reported Winsock code " + lookup.group(1) + ".", time);
+            }
             if (browser && s.contains("network service crashed"))
                 note("Chromium reported that its network service crashed.", time);
             if (browser && s.contains("handshake failed")) {
@@ -220,17 +226,11 @@ final class EpicStartupLogs {
             File xml = new File(folder, "CrashContext.runtime-xml");
             long time = xml.lastModified();
             if (!inWindow(time) || !Files.isRegularFile(xml.toPath(), LinkOption.NOFOLLOW_LINKS)) continue;
-            try (RandomAccessFile file = new RandomAccessFile(xml, "r")) {
-                byte[] bytes = new byte[(int)Math.min(BLOCK, file.length())];
-                file.readFully(bytes);
-                boolean wide = bytes.length >= 2 && (bytes[0] == (byte)0xff || bytes[1] == 0);
-                String body = new String(bytes, wide ? StandardCharsets.UTF_16LE : StandardCharsets.UTF_8);
-                if (!body.contains("<FGenericCrashContext>")) continue;
-                note("Epic wrote an Unreal crash report.", time);
-                if (body.contains("EXCEPTION_ACCESS_VIOLATION")) note("The crash report records an access violation.", time);
-                if (body.contains("<MemoryStats.bIsOOM>1</MemoryStats.bIsOOM>") || body.contains("<MemoryStats.bIsOOM>true</MemoryStats.bIsOOM>")
-                        || body.contains("Ran out of memory allocating"))
-                    note("The crash report records an out-of-memory error.", time);
+            try {
+                List<String> details = EpicCrashReport.read(xml);
+                if (details.isEmpty()) continue;
+                for (String detail : details) note(detail, time);
+                note(EpicMinidump.fromCrashFolder(folder, time), time);
             } catch (IOException ignored) { /* The crash reporter may have moved the file. */ }
         }
     }

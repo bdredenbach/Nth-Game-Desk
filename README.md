@@ -68,7 +68,11 @@ The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD
 
 **Epic → Last run** also reads saved Windows diagnostics on the device. It checks timestamped startup entries from the launcher and Chromium browser logs, including rotated logs, and looks for an Unreal crash report written during the interval. Copy includes fixed descriptions and recognized error codes. For a run saved by 0.1.29, it can inspect the first two minutes when the saved start timestamp matches the Epic report. New runs use their recorded timestamps within that limit.
 
+Version 0.1.31 reads the report type, process, exception, assertion source and recognized stack frames from a matching Unreal crash context. When a companion Windows minidump contains an exception, Last run can also show its code and recognized module plus offset. Free-form messages, account IDs, command lines, memory addresses and dump contents stay out of the copied summary.
+
 ## Verification
+
+On December 1 the Pixel’s saved 7:34 AM run recorded a Chromium connection notifier error at +5 seconds, an account token request at +10 seconds, and an Unreal crash report at +11 seconds. The token service response and the reason for the process exit are still unknown.
 
 The 0.1.29 Pixel 10 recording showed the Epic splash and then a black display before Game Desk returned to the shelf. Epic confirmed the self-update skip and loaded its web browser helper. A 1034 × 697 window received content before process exit 137. Four Android samples had a minimum of 1073 MiB available and a clear low-memory flag. An interactive sign-in and the cause of the exit remain unverified.
 

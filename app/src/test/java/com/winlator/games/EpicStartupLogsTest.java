@@ -1,6 +1,8 @@
 package com.winlator.games;
 
 import static org.junit.Assert.*;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -44,6 +46,56 @@ public class EpicStartupLogsTest {
         assertFalse(findings.contains("ERR_CERT_DATE_INVALID")); assertFalse(findings.contains("60.")); assertFalse(findings.contains("28."));
         assertFalse(findings.contains("stopped unexpectedly")); assertFalse(findings.contains("private"));
         assertFalse(findings.contains("https://"));
+    }
+
+    @Test public void extractsCrashFieldsAndTheFlaggedThreadWithoutCopyingXmlOrChromiumText() throws Exception {
+        Path drive = temp.newFolder().toPath(), saved = drive.resolve("users/xuser/AppData/Local/EpicGamesLauncher/Saved");
+        Path xml = Files.createDirectories(saved.resolve("Crashes/UECC-Windows-current")).resolve("CrashContext.runtime-xml");
+        String body = "<FGenericCrashContext><RuntimeProperties><CrashType>Assert</CrashType><IsAssert>true</IsAssert>"
+                + "<ExecutableName>EpicGamesLauncher</ExecutableName><LoginId>private-account</LoginId>"
+                + "<ErrorMessage>Assertion failed: private-expression [File:C:\\private\\SlateD3DRenderer.cpp] [Line: 219] "
+                + "D3D11 Error: 0x80070057</ErrorMessage><Threads>"
+                + "<Thread><CallStack>wined3d 0x12345678 + 111</CallStack><IsCrashed>false</IsCrashed><ThreadName>RHIThread</ThreadName></Thread>"
+                + "<Thread><CallStack>private-name 0x77777777 + 111 libcef 0x87654321 + 22a EpicGamesLauncher 0x58754321 + 1234</CallStack>"
+                + "<IsCrashed>true</IsCrashed><ThreadName>GameThread</ThreadName></Thread></Threads></RuntimeProperties>"
+                + "<GameData><ErrorMessage>EXCEPTION_ACCESS_VIOLATION</ErrorMessage></GameData></FGenericCrashContext>";
+        Files.write(xml, ("\ufeff" + body).getBytes(StandardCharsets.UTF_16LE));
+        Files.setLastModifiedTime(xml, FileTime.fromMillis(START + 11_000));
+        Path cef = Files.createDirectories(saved.resolve("Logs")).resolve("cef3.log");
+        Files.write(cef, "[1201/123503.000:ERROR:network_change_notifier_win.cc(228)] WSALookupServiceBegin failed with: 0 private".getBytes(StandardCharsets.UTF_8));
+        Files.setLastModifiedTime(cef, FileTime.fromMillis(START + 5_000));
+        String findings = EpicStartupLogs.inspect(drive.toFile(), START, START + 20_000, ZoneOffset.UTC);
+        assertTrue(findings, findings.contains("connection-type check reported Winsock code 0."));
+        assertTrue(findings, findings.contains("+11 s · Unreal report type · Assert."));
+        assertTrue(findings, findings.contains("Unreal report process · EpicGamesLauncher."));
+        assertTrue(findings, findings.contains("Unreal error code · 0x80070057."));
+        assertTrue(findings, findings.contains("Unreal source · SlateD3DRenderer.cpp line 219."));
+        assertTrue(findings, findings.contains("GameThread as the crashed thread."));
+        assertTrue(findings, findings.contains("libcef+0x22a → EpicGamesLauncher+0x1234"));
+        assertTrue(findings, findings.contains("No companion Windows minidump was found."));
+        for (String excluded : new String[]{"RHIThread","87654321","wined3d","private","access violation"}) assertFalse(findings, findings.contains(excluded));
+    }
+
+    @Test public void readsExceptionStreamAndMatchingModuleWithoutSharingMemoryOrPaths() throws Exception {
+        Path dir = temp.newFolder().toPath(), dump = dir.resolve("UE4Minidump.dmp");
+        ByteBuffer data = ByteBuffer.allocate(480).order(ByteOrder.LITTLE_ENDIAN);
+        data.putInt(0, 0x504d444d).putInt(4, 0xa793).putInt(8, 2).putInt(12, 32).putInt(20, (int)(START / 1000));
+        data.position(32);
+        data.putInt(4).putInt(112).putInt(64).putInt(6).putInt(168).putInt(192);
+        data.putInt(64, 1).putLong(68, 0x7ff000000000L).putInt(76, 0x10000).putInt(88, 384);
+        data.putInt(200, 0xc0000005).putLong(216, 0x7ff000000abcL).putInt(224, 2).putLong(232, 1);
+        byte[] path = "C:\\private-user\\libcef.dll".getBytes(StandardCharsets.UTF_16LE);
+        data.position(384); data.putInt(path.length).put(path);
+        Files.write(dump, data.array());
+        assertEquals("Windows minidump exception · 0xC0000005 (write access violation) in libcef.dll+0xabc.",
+                EpicMinidump.fromCrashFolder(dir.toFile(), START + 11_000));
+        assertTrue(EpicMinidump.fromCrashFolder(dir.toFile(), START + 500_000).startsWith("No matching"));
+        data.putInt(88, -8);
+        Files.write(dump, data.array());
+        assertEquals("Windows minidump exception · 0xC0000005 (write access violation).", EpicMinidump.fromCrashFolder(dir.toFile(), START));
+        data.putInt(52, -5);
+        Files.write(dump, data.array());
+        assertTrue(EpicMinidump.fromCrashFolder(dir.toFile(), START).startsWith("No matching"));
     }
 
     @Test public void excludesSymlinksAndEntriesOutsideStartup() throws Exception {

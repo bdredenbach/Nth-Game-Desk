@@ -72,6 +72,10 @@ Version 0.1.31 reads the report type, process, exception, assertion source and r
 
 ## Verification
 
+With an authorized Android debugging connection, `tools/Get-EpicExitReport.ps1` reads the retained Android logs and the Windows crash context for one startup. For example, run `.\tools\Get-EpicExitReport.ps1 -StartedAt '2026-12-01T07:34:58-05:00'` in PowerShell. Use the date, time and UTC offset from the device, and supply `-Serial` when several devices are connected. The default interval is 35 seconds. The script can read a saved run while Epic is closed and reports when the system records have expired.
+
+The 7:34 AM report identifies an Unreal ensure in the EpicGamesLauncher process at CommunityPortalAppManager.cpp line 4224. An ensure can allow execution to continue. The source of status 137 has not yet been identified.
+
 On December 1 the Pixel’s saved 7:34 AM run recorded a Chromium connection notifier error at +5 seconds, an account token request at +10 seconds, and an Unreal crash report at +11 seconds. The token service response and the reason for the process exit are still unknown.
 
 The 0.1.29 Pixel 10 recording showed the Epic splash and then a black display before Game Desk returned to the shelf. Epic confirmed the self-update skip and loaded its web browser helper. A 1034 × 697 window received content before process exit 137. Four Android samples had a minimum of 1073 MiB available and a clear low-memory flag. An interactive sign-in and the cause of the exit remain unverified.

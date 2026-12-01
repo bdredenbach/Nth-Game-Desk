@@ -136,6 +136,7 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
     context->jmethods.obj = (*env)->NewGlobalRef(env, obj);
     if (getJFieldByName(env, options, "reportEpicStartup", "Z").z) {
         jclass cls = (*env)->GetObjectClass(env, obj);
+        context->reportAttachmentQuery = (*env)->GetMethodID(env, cls, "reportAttachmentQuery", "(III)V");
         context->reportVulkanStartup = (*env)->GetMethodID(env, cls, "reportVulkanStartup", "(ZI)V");
         (*env)->DeleteLocalRef(env, cls);
     }

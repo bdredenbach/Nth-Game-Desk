@@ -32,8 +32,8 @@ extern void injectExtensions2(VkContext* context, VkExtensionProperties** extens
 extern void checkDeviceMemoryProperties(VkContext* context, VkPhysicalDeviceMemoryProperties* memoryProperties, void* pNext);
 extern void disableUnsupportedDeviceFeatures(VkPhysicalDevice physicalDevice, VkDeviceCreateInfo* createInfo);
 extern VkExtensionProperties* getExposedDeviceExtensionProperties(VkContext* context, VkPhysicalDevice physicalDevice, uint32_t* propertyCount);
-extern void checkFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties* formatProperties);
-extern void checkImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties* imageFormatProperties, VkResult* result);
+extern void checkFormatProperties(VkPhysicalDevice device, VkFormat format, VkFormatProperties* props, void* next);
+extern bool prepareDecodedImageQuery(VkPhysicalDevice device, VkPhysicalDeviceImageFormatInfo2* info);
 extern void checkDeviceProperties(VkContext* context, VkPhysicalDeviceProperties* properties, void* pNext);
 extern void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext);
 extern void destroyVkObject(VkObjectType type, VkDevice device, void* handle);

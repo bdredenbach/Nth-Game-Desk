@@ -11,6 +11,15 @@ static void reportVulkanStartup(VkContext* context, jboolean device, VkResult re
     (*env)->CallVoidMethod(env, context->jmethods.obj, context->reportVulkanStartup, device, (jint)result);
 }
 
+// Match the optimal 2D color/depth queries used by Wine's Direct3D adapter test.
+static void reportAttachmentQuery(VkContext* context, VkFormat format, VkImageType type, VkImageTiling tiling,
+        VkImageUsageFlags usage, VkImageCreateFlags flags, VkResult result) {
+    if (!context->reportAttachmentQuery || result >= 0 || type != VK_IMAGE_TYPE_2D || tiling != VK_IMAGE_TILING_OPTIMAL
+            || flags || (usage != VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT && usage != VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT)) return;
+    JNIEnv* env = context->jmethods.env;
+    (*env)->CallVoidMethod(env, context->jmethods.obj, context->reportAttachmentQuery, (jint)format, (jint)usage, (jint)result);
+}
+
 void vt_handle_vkCreateInstance(VkContext* context) {
     VkInstanceCreateInfo createInfo = {0};
     vt_unserialize_vkCreateInstance(&createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
@@ -133,7 +142,7 @@ void vt_handle_vkGetPhysicalDeviceFormatProperties(VkContext* context) {
 
     VkFormatProperties formatProperties = {0};
     vulkanWrapper.vkGetPhysicalDeviceFormatProperties(physicalDevice, format, &formatProperties);
-    checkFormatProperties(physicalDevice, format, &formatProperties);
+    checkFormatProperties(physicalDevice, format, &formatProperties, NULL);
 
     VT_SERIALIZE_CMD(VkFormatProperties, &formatProperties);
     vt_send(context->clientRing, VK_SUCCESS, outputBuffer, bufferSize);
@@ -152,7 +161,16 @@ void vt_handle_vkGetPhysicalDeviceImageFormatProperties(VkContext* context) {
 
     VkImageFormatProperties imageFormatProperties = {0};
     VkResult result = vulkanWrapper.vkGetPhysicalDeviceImageFormatProperties(physicalDevice, format, type, tiling, usage, flags, &imageFormatProperties);
-    checkImageFormatProperties(format, type, tiling, usage, flags, &imageFormatProperties, &result);
+    if (result == VK_ERROR_FORMAT_NOT_SUPPORTED) {
+        VkPhysicalDeviceImageFormatInfo2 decoded = {.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_IMAGE_FORMAT_INFO_2,
+                .format = format, .type = type, .tiling = tiling, .usage = usage, .flags = flags};
+        if (prepareDecodedImageQuery(physicalDevice, &decoded)) {
+            result = vulkanWrapper.vkGetPhysicalDeviceImageFormatProperties(physicalDevice, decoded.format,
+                    type, tiling, usage, decoded.flags, &imageFormatProperties);
+            if (result == VK_SUCCESS) imageFormatProperties.sampleCounts &= VK_SAMPLE_COUNT_1_BIT;
+        }
+    }
+    reportAttachmentQuery(context, format, type, tiling, usage, flags, result);
 
     VT_SERIALIZE_CMD(VkImageFormatProperties, &imageFormatProperties);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);
@@ -764,7 +782,9 @@ void vt_handle_vkCreateImage(VkContext* context) {
 
     VkImage image;
     VkResult result;
-    if (context->textureDecoder && TextureDecoder_isFormatSupported(context->textureDecoder, createInfo.format)) {
+    if (context->textureDecoder && TextureDecoder_isFormatSupported(context->textureDecoder, createInfo.format)
+            && isDecodedTextureUsage(createInfo.imageType, createInfo.tiling, createInfo.usage)
+            && createInfo.samples == VK_SAMPLE_COUNT_1_BIT) {
         result = TextureDecoder_createImage(context->textureDecoder, &createInfo, &image);
         if (result == VK_SUCCESS) RingBuffer_setStatus(context->clientRing, RING_STATUS_WAIT);
     }
@@ -811,7 +831,7 @@ void vt_handle_vkCreateImageView(VkContext* context) {
     vt_unserialize_vkCreateImageView((VkDevice)&deviceId, &createInfo, NULL, NULL, context->inputBuffer, &context->memoryPool);
     VkDevice device = VkObject_fromId(deviceId);
 
-    if (context->textureDecoder && TextureDecoder_isFormatSupported(context->textureDecoder, createInfo.format)) {
+    if (context->textureDecoder && TextureDecoder_containsImage(context->textureDecoder, createInfo.image)) {
         createInfo.format = DECOMPRESSED_FORMAT;
     }
 
@@ -2116,7 +2136,7 @@ void vt_handle_vkGetPhysicalDeviceFormatProperties2(VkContext* context) {
     VkPhysicalDevice physicalDevice = VkObject_fromId(physicalDeviceId);
 
     vulkanWrapper.vkGetPhysicalDeviceFormatProperties2(physicalDevice, format, &formatProperties);
-    checkFormatProperties(physicalDevice, format, &formatProperties.formatProperties);
+    checkFormatProperties(physicalDevice, format, &formatProperties.formatProperties, formatProperties.pNext);
 
     VT_SERIALIZE_CMD(VkFormatProperties2, &formatProperties);
     vt_send(context->clientRing, VK_SUCCESS, outputBuffer, bufferSize);
@@ -2131,7 +2151,14 @@ void vt_handle_vkGetPhysicalDeviceImageFormatProperties2(VkContext* context) {
     VkPhysicalDevice physicalDevice = VkObject_fromId(physicalDeviceId);
 
     VkResult result = vulkanWrapper.vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, &imageFormatInfo, &imageFormatProperties);
-    checkImageFormatProperties(imageFormatInfo.format, imageFormatInfo.type, imageFormatInfo.tiling, imageFormatInfo.usage, imageFormatInfo.flags, &imageFormatProperties.imageFormatProperties, &result);
+    VkFormat requested = imageFormatInfo.format;
+    if (result == VK_ERROR_FORMAT_NOT_SUPPORTED && !imageFormatProperties.pNext
+            && prepareDecodedImageQuery(physicalDevice, &imageFormatInfo)) {
+        result = vulkanWrapper.vkGetPhysicalDeviceImageFormatProperties2(physicalDevice, &imageFormatInfo, &imageFormatProperties);
+        if (result == VK_SUCCESS) imageFormatProperties.imageFormatProperties.sampleCounts &= VK_SAMPLE_COUNT_1_BIT;
+    }
+    reportAttachmentQuery(context, requested, imageFormatInfo.type, imageFormatInfo.tiling,
+            imageFormatInfo.usage, imageFormatInfo.flags, result);
 
     VT_SERIALIZE_CMD(VkImageFormatProperties2, &imageFormatProperties);
     vt_send(context->clientRing, result, outputBuffer, bufferSize);

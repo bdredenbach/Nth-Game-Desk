@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.23
+# Nth Game Desk 0.1.24
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -67,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+With 0.1.23, two Pixel 10 Direct3D over Vulkan attempts resolved all four Epic service names and created a Vulkan device. Both exited with status 137 before showing a window. Wine reported a failure in `init_vulkan_format_info`. On an ARM64 Vortek guest with BC support disabled in the test driver, the older renderer advertised BC6H and BC7 color attachments that failed the subsequent image query. Version 0.1.24 limits software texture support to the sampled uploads its decoder implements, uses the backing driver's image limits, and preserves native format support. The session report includes up to four distinct rejected color/depth attachment queries and the first and last Wine graphics failures when available. An offline desktop Wine comparison with Epic 20.3.3 reproduced the format error using the old capability responses. With corrected responses the error disappeared and Epic opened a Direct3D 11.1 window. The original desktop comparison also stayed running, so the Pixel exit and online sign-in still need device verification.
 
 On the Pixel 10 with 0.1.22, two launches opened an Epic window, then exited with status 137 and a graphics-device error (0x80004005). The recording briefly showed Epic’s Connection Error screen. In 0.1.23 the Direct3D over Vulkan option opened a launcher window with Epic 20.3.3 and selected a Direct3D 11.1 adapter in an offline desktop Wine test. During Epic startup, Game Desk asks Android’s active network to resolve the four primary and alternate account and launcher names from Epic’s configuration. Wine receives a temporary hosts file with the results. Game Desk refreshes it on network changes and once a minute while the session is active. In an isolated Wine test, Epic used a supplied account address and attempted port 443. Without the mapping, the same request failed at hostname lookup. The session report records the number of resolved names, Wine graphics functions that reported failure, and Epic’s network errors when available. Online sign-in and sustained rendering on the phone still need a device test.
 

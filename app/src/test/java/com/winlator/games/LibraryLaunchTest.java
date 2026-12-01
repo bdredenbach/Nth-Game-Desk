@@ -597,7 +597,11 @@ public class LibraryLaunchTest {
         assertTrue(combined.contains("libcurl code 6"));
         assertTrue(combined.contains("connection failure"));
         attempt.observeWineOutput("0024:err:d3d:wined3d_device_init_3d Failed to initialize device, hr 0x80004005.");
-        assertTrue(attempt.startupDetails().contains("failure in wined3d_device_init_3d"));
+        assertTrue(attempt.startupDetails().contains("failure in wined3d_device_init_3d (0x80004005)"));
+        attempt.observeWineOutput("0040:err:d3d:init_vulkan_format_info Failed to get image format properties, vr VK_ERROR_FORMAT_NOT_SUPPORTED.");
+        String graphics = attempt.startupDetails();
+        assertTrue(graphics.contains("wined3d_device_init_3d (0x80004005)"));
+        assertTrue(graphics.contains("init_vulkan_format_info (VK_ERROR_FORMAT_NOT_SUPPORTED)"));
         Files.write(log.toPath(), "Failed to create device [0x887A0004] user@example.com".getBytes("UTF-8"));
         assertTrue(attempt.startupDetails().contains("0x887a0004"));
         assertFalse(attempt.startupDetails().contains("user@example.com"));

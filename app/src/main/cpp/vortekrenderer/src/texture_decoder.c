@@ -13,7 +13,7 @@
 
 #define VK_FORMAT_BC_FLAG(f) (1 << (f - VK_FORMAT_BC1_RGB_UNORM_BLOCK))
 
-static bool isCanDecompressFormat(VkFormat format) {
+bool canDecodeTextureFormat(VkFormat format) {
     switch (format) {
         case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
         case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
@@ -31,6 +31,11 @@ static bool isCanDecompressFormat(VkFormat format) {
         default:
             return false;
     }
+}
+
+bool isDecodedTextureUsage(VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage) {
+    const VkImageUsageFlags upload = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+    return type == VK_IMAGE_TYPE_2D && tiling == VK_IMAGE_TILING_OPTIMAL && usage && !(usage & ~upload);
 }
 
 static void getBCInfo(VkFormat format, int* bcN, int* blockSize, bool* isNoAlphaU) {
@@ -254,7 +259,7 @@ TextureDecoder* TextureDecoder_create(VkContext* context, VkPhysicalDevice physi
     textureDecoder->threadPool = context->threadPool;
 
     createCopyCommandBuffer(textureDecoder, context->graphicsQueueIndex);
-    if (context->driverID == VK_DRIVER_ID_SAMSUNG_PROPRIETARY) textureDecoder->deviceSupportedFormats = getDeviceSupportedFormats(physicalDevice);
+    textureDecoder->deviceSupportedFormats = getDeviceSupportedFormats(physicalDevice);
     return textureDecoder;
 }
 
@@ -371,7 +376,7 @@ bool TextureDecoder_containsImage(TextureDecoder* textureDecoder, VkImage image)
 VkResult TextureDecoder_createImage(TextureDecoder* textureDecoder, VkImageCreateInfo* imageInfo, VkImage* pImage) {
     *pImage = VK_NULL_HANDLE;
     VkResult result;
-    if (!isCanDecompressFormat(imageInfo->format)) return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    if (!canDecodeTextureFormat(imageInfo->format)) return VK_ERROR_FORMAT_NOT_SUPPORTED;
 
     TextureDecoder_Image* newImage = calloc(1, sizeof(TextureDecoder_Image));
     newImage->format = imageInfo->format;
@@ -432,86 +437,5 @@ void TextureDecoder_removeBoundBuffer(TextureDecoder* textureDecoder, VkBuffer b
 }
 
 bool TextureDecoder_isFormatSupported(TextureDecoder* textureDecoder, VkFormat format) {
-    if (!isCompressedFormat(format)) return false;
-    if (textureDecoder->deviceSupportedFormats > 0) {
-        bool result = textureDecoder->deviceSupportedFormats & VK_FORMAT_BC_FLAG(format);
-        if (result) return false;
-    }
-    return true;
-}
-
-bool isCompressedFormat(VkFormat format) {
-    switch(format) {
-        case VK_FORMAT_BC1_RGB_UNORM_BLOCK:
-        case VK_FORMAT_BC1_RGB_SRGB_BLOCK:
-        case VK_FORMAT_BC1_RGBA_UNORM_BLOCK:
-        case VK_FORMAT_BC1_RGBA_SRGB_BLOCK:
-        case VK_FORMAT_BC2_UNORM_BLOCK:
-        case VK_FORMAT_BC2_SRGB_BLOCK:
-        case VK_FORMAT_BC3_UNORM_BLOCK:
-        case VK_FORMAT_BC3_SRGB_BLOCK:
-        case VK_FORMAT_BC4_UNORM_BLOCK:
-        case VK_FORMAT_BC4_SNORM_BLOCK:
-        case VK_FORMAT_BC5_UNORM_BLOCK:
-        case VK_FORMAT_BC5_SNORM_BLOCK:
-        case VK_FORMAT_BC6H_UFLOAT_BLOCK:
-        case VK_FORMAT_BC6H_SFLOAT_BLOCK:
-        case VK_FORMAT_BC7_UNORM_BLOCK:
-        case VK_FORMAT_BC7_SRGB_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8_UNORM_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8_SRGB_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8A1_UNORM_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8A1_SRGB_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8A8_UNORM_BLOCK:
-        case VK_FORMAT_ETC2_R8G8B8A8_SRGB_BLOCK:
-        case VK_FORMAT_EAC_R11_UNORM_BLOCK:
-        case VK_FORMAT_EAC_R11_SNORM_BLOCK:
-        case VK_FORMAT_EAC_R11G11_UNORM_BLOCK:
-        case VK_FORMAT_EAC_R11G11_SNORM_BLOCK:
-        case VK_FORMAT_ASTC_4x4_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_4x4_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_5x4_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_5x4_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_5x5_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_5x5_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_6x5_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_6x5_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_6x6_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_6x6_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_8x5_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_8x5_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_8x6_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_8x6_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_8x8_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_8x8_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_10x5_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_10x5_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_10x6_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_10x6_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_10x8_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_10x8_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_10x10_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_10x10_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_12x10_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_12x10_SRGB_BLOCK:
-        case VK_FORMAT_ASTC_12x12_UNORM_BLOCK:
-        case VK_FORMAT_ASTC_12x12_SRGB_BLOCK:
-            return true;
-        default:
-            return false;
-    }
-}
-
-VkResult getCompressedImageFormatProperties(VkFormat format, VkImageFormatProperties* pImageFormatProperties) {
-    if (isCanDecompressFormat(format)) {
-        pImageFormatProperties->maxExtent.width = 16384;
-        pImageFormatProperties->maxExtent.height = 16384;
-        pImageFormatProperties->maxExtent.depth = 1;
-        pImageFormatProperties->maxMipLevels = 15;
-        pImageFormatProperties->maxArrayLayers = 2048;
-        pImageFormatProperties->sampleCounts = VK_SAMPLE_COUNT_1_BIT;
-        pImageFormatProperties->maxResourceSize = 1u << 31;
-        return VK_SUCCESS;
-    }
-    else return VK_ERROR_FORMAT_NOT_SUPPORTED;
+    return canDecodeTextureFormat(format) && !(textureDecoder->deviceSupportedFormats & VK_FORMAT_BC_FLAG(format));
 }

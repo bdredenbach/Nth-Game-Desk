@@ -47,6 +47,7 @@ typedef struct VkContext {
 
     JMethods jmethods;
     jmethodID reportVulkanStartup;
+    jmethodID reportAttachmentQuery;
     uint8_t engineID;
     uint32_t engineVersion;
     VkDriverId driverID;

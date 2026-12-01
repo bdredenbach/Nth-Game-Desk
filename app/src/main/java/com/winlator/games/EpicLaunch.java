@@ -91,7 +91,9 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
-    private volatile String wineDeviceError;
+    private volatile String firstWineDeviceError;
+    private volatile String lastWineDeviceError;
+    private static final Pattern GRAPHICS_RESULT = Pattern.compile("\\b(VK_ERROR_[A-Z0-9_]{1,64}|0x[0-9a-fA-F]{8})\\b");
     private static final Pattern WINE_DEVICE_ERROR = Pattern.compile(
             "(?:err|warn):(?:d3d|d3d11|vulkan):([a-zA-Z0-9_]{1,90}) [^\\r\\n]*?(?:failed|could not|not supported|unsupported)", Pattern.CASE_INSENSITIVE);
     private volatile boolean epicConnectionFailed;
@@ -269,8 +271,13 @@ public final class EpicLaunch {
             if (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
         }
         Matcher device = WINE_DEVICE_ERROR.matcher(line);
-        if (wineDeviceError == null && device.find())
-            wineDeviceError = "Wine reported a graphics failure in " + device.group(1) + ".";
+        if (device.find()) {
+            Matcher result = GRAPHICS_RESULT.matcher(line);
+            String detail = "Wine reported a graphics failure in " + device.group(1)
+                    + (result.find(device.end()) ? " (" + result.group(1) + ")." : ".");
+            if (firstWineDeviceError == null) firstWineDeviceError = detail;
+            lastWineDeviceError = detail;
+        }
         Matcher dll = MISSING_DLL.matcher(line);
         if (dll.find()) {
             wineError = "Wine could not load " + dll.group(1) + ".";
@@ -301,7 +308,9 @@ public final class EpicLaunch {
         if (resolverThreadFailed) result += "Epic could not start its network lookup thread.\n";
         if (epicCurlError != null) result += "Epic logged a failed network request (libcurl code " + epicCurlError + ").\n";
         if (wineError != null) result += wineError + "\n";
-        if (wineDeviceError != null) result += wineDeviceError + "\n";
+        String first = firstWineDeviceError, last = lastWineDeviceError;
+        if (first != null) result += first + "\n";
+        if (last != null && !last.equals(first)) result += last + "\n";
         if (dxvk) result += dxvkDetails();
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)

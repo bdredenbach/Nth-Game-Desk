@@ -54,8 +54,8 @@ extern void TextureDecoder_destroyImage(TextureDecoder* textureDecoder, VkImage 
 extern void TextureDecoder_addBoundBuffer(TextureDecoder* textureDecoder, ResourceMemory* resourceMemory, VkBuffer buffer, VkDeviceSize memoryOffset);
 extern void TextureDecoder_removeBoundBuffer(TextureDecoder* textureDecoder, VkBuffer buffer);
 extern bool TextureDecoder_isFormatSupported(TextureDecoder* textureDecoder, VkFormat format);
-extern bool isCompressedFormat(VkFormat format);
-extern VkResult getCompressedImageFormatProperties(VkFormat format, VkImageFormatProperties* pImageFormatProperties);
+extern bool isDecodedTextureUsage(VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage);
+extern bool canDecodeTextureFormat(VkFormat format);
 
 #endif
 

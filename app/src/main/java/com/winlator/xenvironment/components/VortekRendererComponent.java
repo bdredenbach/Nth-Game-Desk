@@ -35,6 +35,7 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
     private final Options options;
 
     private final Set<String> reportedStartupEvents = new HashSet<>();
+    private final Set<String> rejectedAttachments = new HashSet<>();
     private boolean vulkanReady;
     private boolean vulkanAttempted;
 
@@ -85,6 +86,15 @@ public class VortekRendererComponent extends EnvironmentComponent implements Con
         String event = result == 0 ? "Vortek created the Vulkan " + object + "."
                 : "Vortek could not create the Vulkan " + object + " (VkResult " + result + ").";
         if (reportedStartupEvents.add(event))
+            LastRun.record(xServer.activity, xServer.activity.getIntent().getStringExtra("nth_game_id"), event);
+    }
+
+    @Keep
+    private synchronized void reportAttachmentQuery(int format, int usage, int result) {
+        if (rejectedAttachments.size() >= 4) return;
+        String event = "Vortek rejected Vulkan format " + format + " as a "
+                + (usage == 0x10 ? "color" : "depth/stencil") + " attachment (VkResult " + result + ").";
+        if (rejectedAttachments.add(event))
             LastRun.record(xServer.activity, xServer.activity.getIntent().getStringExtra("nth_game_id"), event);
     }
 

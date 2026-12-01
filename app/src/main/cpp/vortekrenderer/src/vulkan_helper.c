@@ -381,25 +381,40 @@ VkExtensionProperties* getExposedDeviceExtensionProperties(VkContext* context, V
     return dstProperties;
 }
 
-void checkFormatProperties(VkPhysicalDevice physicalDevice, VkFormat format, VkFormatProperties* formatProperties) {
-    if (isCompressedFormat(format) && formatProperties->linearTilingFeatures == 0 && formatProperties->optimalTilingFeatures == 0) {
-        vulkanWrapper.vkGetPhysicalDeviceFormatProperties(physicalDevice, DECOMPRESSED_FORMAT, formatProperties);
-    }
-    else if (isFormatScaled(format)) {
-        formatProperties->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+void checkFormatProperties(VkPhysicalDevice device, VkFormat format, VkFormatProperties* props, void* next) {
+    VkFormatProperties3* extended = findNextVkStructure(next, VK_STRUCTURE_TYPE_FORMAT_PROPERTIES_3);
+    if (canDecodeTextureFormat(format) && !props->optimalTilingFeatures) {
+        VkFormatProperties backing;
+        vulkanWrapper.vkGetPhysicalDeviceFormatProperties(device, DECOMPRESSED_FORMAT, &backing);
+        // The decoder uploads blocks into a sampled image. It cannot render into a compressed attachment.
+        const VkFormatFeatureFlags upload = VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT
+                | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
+        props->optimalTilingFeatures = backing.optimalTilingFeatures & upload;
+        if (extended) extended->optimalTilingFeatures |= props->optimalTilingFeatures;
+    } else if (isFormatScaled(format)) {
+        props->bufferFeatures |= VK_FORMAT_FEATURE_VERTEX_BUFFER_BIT;
+        if (extended) extended->bufferFeatures |= VK_FORMAT_FEATURE_2_VERTEX_BUFFER_BIT;
     }
 }
 
-void checkImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties* imageFormatProperties, VkResult* result) {
-    if (tiling == VK_IMAGE_TILING_LINEAR && type == VK_IMAGE_TYPE_2D && format == VK_FORMAT_R8G8B8A8_UNORM &&
-        usage == (VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT)) {
-        imageFormatProperties->sampleCounts = VK_SAMPLE_COUNT_8_BIT;
-        *result = VK_SUCCESS;
+// On a missing native block format query exactly the backing image the decoder would create.
+bool prepareDecodedImageQuery(VkPhysicalDevice device, VkPhysicalDeviceImageFormatInfo2* info) {
+    if (!canDecodeTextureFormat(info->format) || !isDecodedTextureUsage(info->type, info->tiling, info->usage)) return false;
+    VkFormatProperties native;
+    vulkanWrapper.vkGetPhysicalDeviceFormatProperties(device, info->format, &native);
+    if (native.optimalTilingFeatures) return false;
+    // External images and other extension-specific queries require a native implementation.
+    if (info->pNext) {
+        VkImageFormatListCreateInfo* list = (VkImageFormatListCreateInfo*)info->pNext;
+        if (list->sType != VK_STRUCTURE_TYPE_IMAGE_FORMAT_LIST_CREATE_INFO || list->pNext) return false;
+        if (list->viewFormatCount && list->pViewFormats) {
+            list->viewFormatCount = 1;
+            ((VkFormat*)list->pViewFormats)[0] = DECOMPRESSED_FORMAT;
+        }
     }
-
-    if (*result == VK_ERROR_FORMAT_NOT_SUPPORTED && isCompressedFormat(format)) {
-        *result = getCompressedImageFormatProperties(format, imageFormatProperties);
-    }
+    info->format = DECOMPRESSED_FORMAT;
+    info->flags &= ~VK_IMAGE_CREATE_BLOCK_TEXEL_VIEW_COMPATIBLE_BIT;
+    return true;
 }
 
 void checkDeviceProperties(VkContext* context, VkPhysicalDeviceProperties* properties, void* pNext) {
@@ -448,7 +463,7 @@ void checkDeviceProperties(VkContext* context, VkPhysicalDeviceProperties* prope
 }
 
 void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext) {
-    features->textureCompressionBC = VK_TRUE;
+    // BC1–BC5 upload emulation does not implement the full Vulkan BC format family.
     features->depthClamp = VK_TRUE;
     features->depthBiasClamp = VK_TRUE;
     features->fillModeNonSolid = VK_TRUE;

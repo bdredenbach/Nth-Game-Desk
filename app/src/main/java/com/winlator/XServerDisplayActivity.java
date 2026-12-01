@@ -109,6 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.EpicLaunch;
+import com.winlator.games.EpicSoftwareRenderer;
 import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
 import com.winlator.xserver.XClient;
@@ -292,6 +293,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
+            } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()))) {
+                dxwrapper = DXWrappers.WINED3D;
+                dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=gl";
             } else if (EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(getIntent()))) {
                 dxwrapper = DXWrappers.WINED3D;
                 dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=vulkan";
@@ -668,6 +672,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         boolean containerDataChanged = false;
 
         stage("Checking the Windows drive");
+        boolean software = EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()));
+        try {
+            EpicSoftwareRenderer.configure(new File(container.getRootDir(), ".wine/drive_c"),
+                    software ? new File(getIntent().getStringExtra("exec_path")) : null);
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("Could not prepare Epic’s graphics libraries. " + error.getMessage(), error);
+        }
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
             applyGeneralPatches(container);

@@ -278,6 +278,7 @@ public final class GameLibraryFragment extends Fragment {
         boolean openGl = EpicLaunch.prefersOpenGl(requireContext(), c.id, true);
         choices.add(client==null?"Install Epic launcher":"Open Epic launcher");
         if (client!=null) {
+            if (EpicSoftwareRenderer.supports(client)) choices.add("Open Epic with software rendering");
             choices.add(openGl ? "Open Epic with Direct3D" : "Open Epic with OpenGL");
             if (!GraphicsDrivers.GLADIO.equals(
                     GraphicsDrivers.parseIdentifiers(c.getGraphicsDriver())[1]))
@@ -298,6 +299,13 @@ public final class GameLibraryFragment extends Fragment {
                     switch(choices.get(i)) {
                         case "Install Epic launcher": installEpic(c); break;
                         case "Open Epic launcher": openEpic(c, client, openGl, null); break;
+                        case "Open Epic with software rendering":
+                            android.content.res.AssetManager assets = requireContext().getAssets();
+                            runFileTask("Preparing Mesa software rendering…", () -> {
+                                EpicSoftwareRenderer.prepare(driveC(c), assets);
+                                return client;
+                            }, prepared -> openEpic(c, prepared, false, EpicLaunch.SOFTWARE));
+                            break;
                         case "Open Epic with Direct3D": openEpic(c, client, false, null); break;
                         case "Open Epic with OpenGL": openEpic(c, client, true, null); break;
                         case "Open Epic with Gladio": openEpic(c, client, true, EpicLaunch.GLADIO); break;
@@ -325,7 +333,8 @@ public final class GameLibraryFragment extends Fragment {
         Intent intent = launchIntent(EpicClient.ID, container, client, false, 0);
         if (repairRun != null) intent.putExtra(EpicLaunch.REPAIR_SERVICE_RUN, repairRun);
         intent.putExtra(EpicLaunch.OPENGL, openGl);
-        intent.putExtra(EpicLaunch.GLADIO, graphicsOption != null);
+        intent.putExtra(EpicLaunch.SOFTWARE, EpicLaunch.SOFTWARE.equals(graphicsOption));
+        intent.putExtra(EpicLaunch.GLADIO, graphicsOption != null && !EpicLaunch.SOFTWARE.equals(graphicsOption));
         intent.putExtra(EpicLaunch.DXVK, EpicLaunch.DXVK.equals(graphicsOption));
         intent.putExtra(EpicLaunch.WINE_VULKAN, EpicLaunch.WINE_VULKAN.equals(graphicsOption));
         XServerDisplayActivity.startOrResume(requireActivity(), intent);

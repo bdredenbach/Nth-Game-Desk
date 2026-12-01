@@ -60,9 +60,11 @@ public final class EpicLaunch {
     public static final String GLADIO = "nth_epic_gladio";
 
     public static final String DXVK = "nth_epic_dxvk";
+    public static final String SOFTWARE = "nth_epic_software";
     public static final String WINE_VULKAN = "nth_epic_wine_vulkan";
 
     public static String graphicsOption(Intent intent) {
+        if (isStorefront(intent) && intent.getBooleanExtra(SOFTWARE, false)) return SOFTWARE;
         if (!usesGladio(intent)) return null;
         if (intent.getBooleanExtra(DXVK, false)) return DXVK;
         return intent.getBooleanExtra(WINE_VULKAN, false) ? WINE_VULKAN : GLADIO;
@@ -84,6 +86,7 @@ public final class EpicLaunch {
     private File dxvkLog;
     private volatile String dxvkFeature;
     private volatile String dxvkFailure;
+    private boolean softwareLoaded;
     private static final Pattern DXVK_EXTENSION = Pattern.compile("Required Vulkan extension (VK_[A-Za-z0-9_]{1,96}) not supported");
     private static final Pattern DXVK_FEATURE = Pattern.compile("Using feature level D3D_FEATURE_LEVEL_([0-9]{1,2})_([0-9])\\b");
     private final Set<Object> restartingLogs = new HashSet<>();
@@ -127,7 +130,7 @@ public final class EpicLaunch {
 
     public static void rememberOpenedRenderer(Context context, Intent launch) {
         int container = launch.getIntExtra("container_id", -1);
-        if (container >= 0 && isStorefront(launch) && !usesGladio(launch)) {
+        if (container >= 0 && isStorefront(launch) && graphicsOption(launch) == null) {
             context.getSharedPreferences(RENDERER_PREFERENCES, Context.MODE_PRIVATE).edit()
                     .putBoolean(Integer.toString(container), launch.getBooleanExtra(OPENGL, true)).apply();
         }
@@ -191,6 +194,7 @@ public final class EpicLaunch {
     }
 
     private static boolean usesOpenGl(String option, Intent launch) {
+        if (SOFTWARE.equals(option)) return false;
         return GLADIO.equals(option) || launch.getBooleanExtra(OPENGL, true);
     }
 
@@ -199,6 +203,7 @@ public final class EpicLaunch {
     }
 
     private static String rendererName(String graphicsOption, boolean openGl) {
+        if (SOFTWARE.equals(graphicsOption)) return "Direct3D with Mesa software rendering";
         if (DXVK.equals(graphicsOption)) return openGl ? "OpenGL (Gladio) + DXVK" : "Direct3D over DXVK";
         if (WINE_VULKAN.equals(graphicsOption)) return openGl ? "OpenGL (Gladio) + WineD3D Vulkan" : "Direct3D over WineD3D Vulkan";
         if (GLADIO.equals(graphicsOption)) return "OpenGL (Gladio)";
@@ -229,9 +234,23 @@ public final class EpicLaunch {
     }
 
     public void configureGraphicsEnvironment(EnvVars env, File tmpDir) {
-        if (WINE_VULKAN.equals(graphicsOption)) {
+        boolean software = SOFTWARE.equals(graphicsOption);
+        if (software) {
+            // The mobile GL profile can cap the desktop software context at OpenGL 3.1.
+            env.remove("MESA_GL_VERSION_OVERRIDE");
+            env.remove("MESA_GLSL_VERSION_OVERRIDE");
+            env.remove("MESA_EXTENSION_OVERRIDE");
+            env.remove("MESA_NO_ERROR");
+            env.put("LIBGL_ALWAYS_SOFTWARE", "1");
+            env.put("GALLIUM_DRIVER", "llvmpipe");
+            env.put("LP_NUM_THREADS", "2");
+            String overrides = env.get("WINEDLLOVERRIDES");
+            env.put("WINEDLLOVERRIDES", (overrides.isEmpty() ? "" : overrides + ";") + "opengl32=n");
+            env.put("WINEDEBUG", env.get("WINEDEBUG") + ",trace+loaddll");
+        }
+        if (software || WINE_VULKAN.equals(graphicsOption)) {
             // The explicit session choice wins over a drive's renderer override.
-            StringBuilder config = new StringBuilder("renderer=vulkan");
+            StringBuilder config = new StringBuilder(software ? "renderer=gl" : "renderer=vulkan");
             for (String field : env.get("WINE_D3D_CONFIG").split(",")) {
                 if (!field.isEmpty() && !field.trim().startsWith("renderer=")) config.append(',').append(field);
             }
@@ -272,6 +291,8 @@ public final class EpicLaunch {
         while (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
         Matcher extension = DXVK_EXTENSION.matcher(text);
         if (extension.find()) dxvkFailure = "DXVK reported missing Vulkan extension " + extension.group(1) + ".";
+        else if (dxvkFailure == null && text.contains("D3D11CoreCreateDevice: Requested feature level not supported"))
+            dxvkFailure = "DXVK rejected the Direct3D feature levels requested by Epic.";
         else if (dxvkFailure == null && text.contains("DxvkAdapter: Failed to create device"))
             dxvkFailure = "DXVK could not create the Vulkan device.";
         else if (dxvkFailure == null && text.contains("DxvkInstance: Failed to create instance"))
@@ -301,6 +322,11 @@ public final class EpicLaunch {
     }
 
     public void observeWineOutput(String line, Consumer<String> report) {
+        if (!softwareLoaded && SOFTWARE.equals(graphicsOption) && line.contains("trace:loaddll:")
+                && line.toLowerCase(Locale.ROOT).contains("\\libgallium_wgl.dll\"") && line.trim().endsWith(": native")) {
+            softwareLoaded = true;
+            if (report != null) report.accept("Wine loaded the Mesa software graphics driver.");
+        }
         // The bootstrap and replacement can rotate separate logs. Retain only fixed messages and codes.
         if (line.contains("OSS:") && line.contains("Connection to the server failed")) {
             epicConnectionFailed = true;

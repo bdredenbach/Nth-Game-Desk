@@ -725,6 +725,58 @@ public class LibraryLaunchTest {
         assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
     }
 
+    @Test @Config(sdk=35) public void epicSoftwareRendererInstallsAndRestoresTheRealWin64Driver() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File store = new File(drive, "ProgramData/NthGameDesk/EpicMesa/26.3.1");
+        assertFalse(store.exists());
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with software rendering");
+        Intent launch = null;
+        for (int i = 0; i < 300 && launch == null; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            if (launch == null) Thread.sleep(50);
+        }
+        assertNotNull("The packaged renderer should install offline and launch from the shelf.", launch);
+        assertEquals(EpicLaunch.SOFTWARE, EpicLaunch.graphicsOption(launch));
+        assertNull(EpicLaunch.graphicsOption(new Intent(launch).putExtra("nth_game_id", "shelf-title")));
+        assertFalse(EpicLaunch.usesGladio(launch));
+        assertFalse(EpicLaunch.usesDxvk(launch));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch session = new EpicLaunch(launch, container);
+        assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
+        EnvVars env = new EnvVars("WINEDLLOVERRIDES=mscoree=d WINE_D3D_CONFIG=renderer=vulkan,csmt=3 MESA_GL_VERSION_OVERRIDE=3.1");
+        session.configureGraphicsEnvironment(env, activity.getCacheDir());
+        assertEquals("mscoree=d;opengl32=n", env.get("WINEDLLOVERRIDES"));
+        assertEquals("llvmpipe", env.get("GALLIUM_DRIVER"));
+        assertFalse(env.has("MESA_GL_VERSION_OVERRIDE"));
+        assertEquals("renderer=gl,csmt=3", env.get("WINE_D3D_CONFIG"));
+        java.util.List<String> events = new java.util.ArrayList<>();
+        session.observeWineOutput("trace:loaddll:build_module Loaded L\"C:\\private\\libgallium_wgl.dll\" at 1234: native", events::add);
+        assertEquals(java.util.Collections.singletonList("Wine loaded the Mesa software graphics driver."), events);
+        java.nio.file.Path gl = new File(client.getParentFile(), "opengl32.dll").toPath();
+        java.nio.file.Path gallium = new File(client.getParentFile(), "libgallium_wgl.dll").toPath();
+        EpicSoftwareRenderer.configure(drive, client);
+        EpicSoftwareRenderer.configure(drive, client);
+        assertTrue(Files.isSameFile(gl, new File(store, "opengl32.dll").toPath()));
+        assertTrue(Files.isSameFile(gallium, new File(store, "libgallium_wgl.dll").toPath()));
+        EpicSoftwareRenderer.configure(drive, null);
+        Files.write(new File(store, "opengl32.dll").toPath(), new byte[]{42});
+        EpicSoftwareRenderer.prepare(drive, activity.getAssets());
+        EpicSoftwareRenderer.configure(drive, client);
+        EpicSoftwareRenderer.configure(drive, null);
+        assertFalse(Files.isSymbolicLink(gl));
+        Files.write(gallium, new byte[]{42});
+        assertThrows(IOException.class, () -> EpicSoftwareRenderer.configure(drive, client));
+        assertFalse(Files.isSymbolicLink(gl));
+        EpicSoftwareRenderer.configure(drive, null);
+        assertArrayEquals(new byte[]{42}, Files.readAllBytes(gallium));
+    }
+
     @Test public void epicDxvkProbeReportsOnlyFeatureLevelAndCurrentFailures() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
@@ -756,6 +808,9 @@ public class LibraryLaunchTest {
         assertTrue(epic.startupDetails().contains("No Epic DXVK graphics log"));
         Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_dxgi.log").toPath(), new byte[]{1});
         assertTrue(epic.startupDetails().contains("DXVK wrote a graphics log"));
+        direct.observeWineOutput("err: D3D11CoreCreateDevice: Requested feature level not supported private_token");
+        assertTrue(direct.startupDetails().contains("DXVK rejected the Direct3D feature levels"));
+        assertFalse(direct.startupDetails().contains("private_token"));
         Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_d3d11.log").toPath(),
                 "private_user D3D11CoreCreateDevice: Using feature level D3D_FEATURE_LEVEL_11_0".getBytes("UTF-8"));
         assertTrue(epic.startupDetails().contains("feature level 11.0"));

@@ -103,7 +103,8 @@ import java.util.Objects;
 import java.util.ArrayList;
 import java.util.Iterator;
 import java.util.concurrent.Executors;
-import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import com.winlator.games.EpicLaunch;
 import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
@@ -131,6 +132,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
                     || !Objects.equals(EpicLaunch.graphicsOption(activeLaunch), EpicLaunch.graphicsOption(launch))
+                    || !Objects.equals(activeLaunch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN), launch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN))
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
                     || !Objects.equals(activeLaunch.getStringExtra("shortcut_path"), launch.getStringExtra("shortcut_path"))) {
                 android.widget.Toast.makeText(caller, R.string.close_current_session, android.widget.Toast.LENGTH_LONG).show();
@@ -175,7 +177,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private boolean capturePointerOnExternalMouse = true;
     private MagnifierView magnifierView;
     private DebugDialog debugDialog;
-    private final ExecutorService startup = Executors.newSingleThreadExecutor();
+    private final ScheduledExecutorService startup = Executors.newSingleThreadScheduledExecutor();
+    private volatile EpicLaunch activeEpic;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -565,7 +568,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 showTouchpadHelpDialog();
                 break;
             case R.id.menu_item_exit:
-                exit();
+                exitFromMenu();
                 break;
         }
         return true;
@@ -589,11 +592,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         new androidx.appcompat.app.AlertDialog.Builder(this)
                 .setMessage(R.string.close_without_pip)
                 .setNegativeButton(android.R.string.cancel, null)
-                .setPositiveButton(R.string.close_game, (dialog, which) -> exit()).show();
+                .setPositiveButton(R.string.close_game, (dialog, which) -> exitFromMenu()).show();
+    }
+
+    private void exitFromMenu() {
+        if (activeEpic != null) stage("Windows session closed by user.\n" + activeEpic.startupDetails());
+        exit();
     }
 
     private void exit() {
         epicUpdate.cancel();
+        if (activeEpic != null) activeEpic.recordUpdateResult(this::stage);
         winHandler.stop();
         if (environment != null) environment.stopEnvironmentComponents();
 
@@ -683,14 +692,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         EpicLaunch epicStorefront = container != null && EpicLaunch.isStorefront(getIntent())
                 ? new EpicLaunch(getIntent(), container) : null;
+        activeEpic = epicStorefront;
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
 
             if (epicStorefront != null) {
-                stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
+                if (epicStorefront.repairServiceRun != null) {
+                    epicStorefront.confirmRepairAvailable(this);
+                    stage("Running Epic’s update installer in the foreground after service installer exit 777006.");
+                } else {
+                    stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
+                    guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
+                }
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
                 if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl");
-                guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
             } else {
@@ -748,6 +763,24 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (epicStorefront != null && epicStorefront.repairServiceRun != null) {
+                if (epicUpdate.isCancelled()) return;
+                boolean applied = epicStorefront.updateLogs.installationSucceeded();
+                epicStorefront.recordUpdateResult(this::stage);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
+                    if (applied) {
+                        epicStorefront.markRepaired(this);
+                        stage("Epic confirmed that its foreground update installer finished successfully.");
+                        android.widget.Toast.makeText(this, "Epic applied its update. Open Epic again.", android.widget.Toast.LENGTH_LONG).show();
+                    } else {
+                        LastRun.failAfterWindow(this, key, "Epic’s foreground update installer exited with status " + status
+                                + " without a confirmed success.\n" + epicStorefront.startupDetails());
+                    }
+                    finish();
+                });
+                return;
+            }
             boolean handoff = false;
             EpicUpdateSession.Result updateResult = null;
             if (epicStorefront != null) {
@@ -758,6 +791,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     if (epicUpdate.isCancelled()) return;
                     int completedRestarts = 0;
                     while (handoff) {
+                        if (completedRestarts == 2) {
+                            stage("Epic requested a third update restart during this run.");
+                            runOnUiThread(() -> {
+                                if (!isFinishing() && !isDestroyed() && !epicUpdate.isCancelled())
+                                    android.widget.Toast.makeText(this, "Epic is repeating its update. Exit and open Epic → Last run for the installer result.", android.widget.Toast.LENGTH_LONG).show();
+                            });
+                        }
                         stage("Epic requested an update restart. Waiting for its replacement window.");
                         showEpicRestartWait(true);
                         updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::updateLogActivity,
@@ -780,6 +820,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             final boolean deviceFailedAfterUpdate = updateClosed && epicStorefront.latestDeviceFailed();
             String memory = epicStorefront != null && status == 137
                     ? "\nAndroid memory after Epic exited: " + EpicLaunch.availableMemory(this) : "";
+            if (epicStorefront != null) epicStorefront.recordUpdateResult(this::stage);
             String details = epicStorefront == null ? "" : "\n" + epicStorefront.startupDetails();
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
@@ -826,9 +867,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         audioDriver = null;
         audioDriverConfig = null;
         wincomponents = null;
+        if (epicStorefront != null && !startup.isShutdown()) {
+            startup.scheduleWithFixedDelay(() -> {
+                if (!epicUpdate.isCancelled()) epicStorefront.recordUpdateResult(this::stage);
+            }, 2, 3, TimeUnit.SECONDS);
+        }
         if (epicStorefront != null) runOnUiThread(() -> {
             if (isFinishing() || isDestroyed()) return;
-            epicStartup.watch(epicStorefront.rendererName(), epicStorefront::startupDetails, details -> {
+            epicStartup.watch(epicStorefront.rendererName(), epicStorefront.repairServiceRun != null, epicStorefront::startupDetails, details -> {
                 LastRun.fail(this, key, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
                 finish();
             });

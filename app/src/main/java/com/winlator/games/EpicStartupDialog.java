@@ -20,6 +20,7 @@ public final class EpicStartupDialog {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private AlertDialog waiting;
     private boolean finished;
+    private boolean applyingUpdate;
     private long started;
     private long nextPrompt;
     private Supplier<String> details;
@@ -30,16 +31,22 @@ public final class EpicStartupDialog {
     }
 
     public void watch(String renderer, Supplier<String> details, Consumer<String> stop) {
+        watch(renderer, false, details, stop);
+    }
+
+    public void watch(String renderer, boolean applyingUpdate, Supplier<String> details, Consumer<String> stop) {
         if (finished || waiting != null) return;
+        this.applyingUpdate = applyingUpdate;
         this.details = details;
         preparing.close();
         started = SystemClock.uptimeMillis();
         nextPrompt = started + 90_000;
         waiting = new AlertDialog.Builder(activity)
-                .setTitle("Opening Epic with " + renderer)
+                .setTitle(applyingUpdate ? "Finishing the pending Epic update" : "Opening Epic with " + renderer)
                 .setMessage("Waiting for the launcher window…")
                 .setNegativeButton("Close and view report", (dialog, which) -> {
-                    String report = "Closed by user after waiting " + elapsedSeconds() + " seconds for an Epic window.\n" + details.get();
+                    String target = applyingUpdate ? "Epic’s update installer" : "an Epic window";
+                    String report = "Closed by user after waiting " + elapsedSeconds() + " seconds for " + target + ".\n" + details.get();
                     dismiss();
                     stop.accept(report);
                 })
@@ -66,7 +73,8 @@ public final class EpicStartupDialog {
         handler.removeCallbacks(tick);
         if (finished || waiting == null) return;
         boolean prolonged = SystemClock.uptimeMillis() >= nextPrompt;
-        String message = "Waiting for the launcher window · " + elapsedSeconds() + " s\n" + details.get();
+        String state = applyingUpdate ? "Running Epic’s update installer" : "Waiting for the launcher window";
+        String message = state + " · " + elapsedSeconds() + " s\n" + details.get();
         if (prolonged) message += "\n\nYou can keep waiting or close this attempt to see its startup report.";
         waiting.setMessage(message);
         waiting.getButton(AlertDialog.BUTTON_POSITIVE).setVisibility(prolonged ? View.VISIBLE : View.GONE);

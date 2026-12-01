@@ -15,8 +15,6 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.util.Arrays;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -29,6 +27,35 @@ import java.util.regex.Pattern;
 
 /** A storefront session owns the Epic client process. Game shortcuts use the controller bridge. */
 public final class EpicLaunch {
+    public static final String REPAIR_SERVICE_RUN = "nth_epic_repair_service_run";
+    public final String repairServiceRun;
+    public final EpicUpdateLogs updateLogs;
+    private final File drive;
+    private String lastUpdateReport = "";
+
+    public static String pendingRepair(Context context, File drive) {
+        String run = EpicUpdateLogs.recoverableServiceRun(drive);
+        String completed = context.getSharedPreferences("epic-updates", Context.MODE_PRIVATE).getString(drive.getPath(), null);
+        return run != null && !run.equals(completed) ? run : null;
+    }
+
+    public void confirmRepairAvailable(Context context) {
+        if (!repairServiceRun.equals(pendingRepair(context, drive)))
+            throw new IllegalStateException("The previous Epic update is no longer awaiting foreground recovery. Open Epic again.");
+    }
+
+    public void markRepaired(Context context) {
+        context.getSharedPreferences("epic-updates", Context.MODE_PRIVATE).edit().putString(drive.getPath(), repairServiceRun).commit();
+    }
+
+    public synchronized void recordUpdateResult(Consumer<String> report) {
+        String result = updateLogs.summary();
+        if (!result.isEmpty() && !result.equals(lastUpdateReport)) {
+            lastUpdateReport = result;
+            report.accept(result);
+        }
+    }
+
     public static final String OPENGL = "nth_epic_opengl";
     public static final String GLADIO = "nth_epic_gladio";
 
@@ -95,6 +122,9 @@ public final class EpicLaunch {
 
     public EpicLaunch(Intent intent, Container container) {
         String path = intent.getStringExtra("exec_path");
+        drive = new File(container.getRootDir(), ".wine/drive_c");
+        updateLogs = new EpicUpdateLogs(drive);
+        repairServiceRun = intent.getStringExtra(REPAIR_SERVICE_RUN);
         graphicsOption = graphicsOption(intent);
         dxvk = DXVK.equals(graphicsOption);
         openGl = graphicsOption != null || intent.getBooleanExtra(OPENGL, true);
@@ -110,6 +140,8 @@ public final class EpicLaunch {
     }
 
     public String[] wineArguments() {
+        if (repairServiceRun != null)
+            return new String[]{"wine", executable, "-Commandlet=selfupdateinstall", "-debuglogging", "-opengl"};
         if (openGl) return new String[]{"wine", executable, "-debuglogging", "-opengl"};
         return new String[]{"wine", executable, "-debuglogging"};
     }
@@ -255,15 +287,7 @@ public final class EpicLaunch {
                     + "|LogInit: Bootstrap shutdown: Set bShouldPrimeEms=true for restart)");
 
     public Map<String, List<Long>> updateLogActivity() {
-        Map<String, List<Long>> logs = new HashMap<>();
-        File[] files = logFile.getParentFile().listFiles((dir, name) -> name.equals(logFile.getName())
-                || (name.startsWith("EpicGamesUpdater-") && name.endsWith(".log")));
-        if (files != null) for (File file : files) {
-            BasicFileAttributes info = attributes(file);
-            if (info != null && info.isRegularFile())
-                logs.put(file.getName(), Arrays.asList(info.lastModifiedTime().toMillis(), info.size()));
-        }
-        return logs;
+        return updateLogs.activity();
     }
 
     private File[] backupLogs() {

@@ -284,6 +284,7 @@ public final class GameLibraryFragment extends Fragment {
                 choices.add("Open Epic with Gladio");
             choices.add("Open Epic with Gladio + DXVK");
             choices.add("Open Epic with WineD3D Vulkan");
+            if (EpicLaunch.pendingRepair(requireContext(), driveC(c)) != null) choices.add("Finish pending Epic update");
             choices.add("Add installed game to shelf");
         }
         String last=LastRun.read(requireContext(),EpicClient.ID);
@@ -298,6 +299,11 @@ public final class GameLibraryFragment extends Fragment {
                         case "Open Epic with Gladio": openEpic(c, client, true, EpicLaunch.GLADIO); break;
                         case "Open Epic with Gladio + DXVK": openEpic(c, client, true, EpicLaunch.DXVK); break;
                         case "Open Epic with WineD3D Vulkan": openEpic(c, client, true, EpicLaunch.WINE_VULKAN); break;
+                        case "Finish pending Epic update":
+                            String run = EpicLaunch.pendingRepair(requireContext(), driveC(c));
+                            if (run == null) tell("Epic’s update service status changed. Open Epic again.");
+                            else openEpic(c, client, true, EpicLaunch.WINE_VULKAN, run);
+                            break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
                         default: showReport("Epic last run",last);
                     }
@@ -305,7 +311,12 @@ public final class GameLibraryFragment extends Fragment {
     }
 
     private void openEpic(Container container, File client, boolean openGl, String graphicsOption) {
+        openEpic(container, client, openGl, graphicsOption, null);
+    }
+
+    private void openEpic(Container container, File client, boolean openGl, String graphicsOption, String repairRun) {
         Intent intent = launchIntent(EpicClient.ID, container, client, false, 0);
+        if (repairRun != null) intent.putExtra(EpicLaunch.REPAIR_SERVICE_RUN, repairRun);
         intent.putExtra(EpicLaunch.OPENGL, openGl);
         intent.putExtra(EpicLaunch.GLADIO, graphicsOption != null);
         intent.putExtra(EpicLaunch.DXVK, EpicLaunch.DXVK.equals(graphicsOption));

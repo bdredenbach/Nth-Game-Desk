@@ -419,6 +419,57 @@ public class LibraryLaunchTest {
         fail("Missing enabled button "+name);
     }
 
+    @Test public void epicRecoveryUsesTheLatestServiceWorkerResultAndTheForegroundInstaller() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File serviceDir = new File(drive, "ProgramData/Epic/EpicGamesLauncher/Logs");
+        Files.createDirectories(serviceDir.toPath());
+        File failed = new File(serviceDir, "EpicGamesUpdaterService-1.log");
+        String worker = "Self update install commandlet finished with exit code: ";
+        String stopped = "\nApplication finished with code 0 (Success)";
+        Files.write(failed.toPath(), (worker + "777006").getBytes("UTF-8"));
+        assertNull(EpicLaunch.pendingRepair(activity, drive));
+        Files.write(failed.toPath(), stopped.getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        assertEquals(failed.getName(), EpicLaunch.pendingRepair(activity, drive));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Finish pending Epic update");
+        Intent repair = shadowOf(activity).getNextStartedActivity();
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch epic = new EpicLaunch(repair, container);
+        epic.confirmRepairAvailable(activity);
+        assertTrue(EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(repair)));
+        assertTrue(java.util.Arrays.asList(epic.wineArguments()).contains("-Commandlet=selfupdateinstall"));
+        assertFalse(java.util.Arrays.asList(epic.wineArguments()).contains("-RanAsService"));
+        assertTrue(epic.updateLogs.summary().isEmpty());
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        File launcherLog = new File(logs, "EpicGamesLauncher.log");
+        Files.write(launcherLog.toPath(), ("LogSelfUpdateInstall: Failed to get buildinfo for manifest hash private-address."
+                + "\nLogSelfUpdateInstall: Completed with result 11.").getBytes("UTF-8"));
+        Files.move(launcherLog.toPath(), new File(logs, "EpicGamesLauncher-backup-1.log").toPath());
+        Files.write(launcherLog.toPath(), "Cleanup started".getBytes("UTF-8"));
+        String report = epic.updateLogs.summary();
+        assertTrue(report, report.contains("result 11"));
+        assertTrue(report, report.contains("build information"));
+        assertFalse(report, report.contains("private-address"));
+        assertFalse(epic.updateLogs.installationSucceeded());
+        Files.write(launcherLog.toPath(), "\nLogSelfUpdateInstall: Completed with result 0.".getBytes("UTF-8"),
+                java.nio.file.StandardOpenOption.APPEND);
+        assertTrue(epic.updateLogs.installationSucceeded());
+        epic.markRepaired(activity);
+        assertNull(EpicLaunch.pendingRepair(activity, drive));
+        File next = new File(serviceDir, "EpicGamesUpdaterService-2.log");
+        Files.write(next.toPath(), (worker + "0" + stopped).getBytes("UTF-8"));
+        assertNull(EpicLaunch.pendingRepair(activity, drive));
+        assertTrue(epic.updateLogs.summary().contains("service reported installer exit code 0"));
+        Files.write(next.toPath(), (worker + "777006" + stopped).getBytes("UTF-8"));
+        assertEquals(next.getName(), EpicLaunch.pendingRepair(activity, drive));
+        assertTrue(epic.updateLogs.summary().contains("service reported installer exit code 777006"));
+    }
+
     @Test public void epicRegistersOnlyAMissingUpdaterAndChecksItAgain() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));

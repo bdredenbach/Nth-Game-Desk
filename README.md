@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.20
+# Nth Game Desk 0.1.21
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -67,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+On the Pixel 10 with 0.1.20, Epic displayed **Completed update** and started verifying and installing again. The copied Gladio report ended after a replacement window opened. In offline Wine 10.10 tests with Epic 20.3.3, the update service exited successfully while its child installer returned 777006. The service recorded this in ProgramData, separately from the launcher. Running Epic’s official install command in the foreground reached its manifest check and returned 11 on the offline fixture without build metadata. Game Desk 0.1.21 reports both results, including installer logs rotated by cleanup. **Epic → Finish pending Epic update** is available after a finished service invocation reports the tested child error. It runs Epic’s installer once on the visible Windows desktop. A confirmed installation returns to the shelf for a normal launch. The Pixel’s installer exit code, completion and sign-in still require an on-device test.
 
 On the Pixel 10 with 0.1.19, WineD3D Vulkan created both a Vulkan instance and a graphics device. Epic showed **Installing update** and reopened once, then timed out waiting for a second replacement window. With 0.1.20’s service preparation, Epic’s official 20.3.3 updater on an offline Wine drive returned 3 when the service was missing, 0 for installation and 0 on two subsequent checks. The launcher then opened and began checking its update manifest with the original process still running. The restart monitor watches activity in both the launcher log and Epic’s separate updater logs. Update completion and sign-in still need an on-device test.
 

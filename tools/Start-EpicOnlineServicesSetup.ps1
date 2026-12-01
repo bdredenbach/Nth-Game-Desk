@@ -1,4 +1,4 @@
-# Open the bundled installer on the Pixel. Verify the Windows drive before an optional live launcher test.
+# Run the bundled installer with its product ID on the Pixel. Verify the Windows drive before an optional live launcher test.
 [CmdletBinding()]
 param([string]$Serial = $env:ANDROID_SERIAL, [scriptblock]$Capture)
 
@@ -18,7 +18,7 @@ if (!$Serial) {
 }
 function Read-Drive([string]$command) {
     $rows = @($command | & $adb -s $Serial shell "tr -d '\r' | run-as $pkg sh")
-    if ($LASTEXITCODE -ne 0) { throw 'Could not read the Game Desk drive over ADB.' }
+    if ($LASTEXITCODE -ne 0) { throw 'The operation on the Game Desk drive did not complete over ADB.' }
     $rows
 }
 
@@ -26,8 +26,6 @@ function Read-Drive([string]$command) {
 $pref = Read-Drive "grep 'name=`"container`"' shared_prefs/games.xml"
 if ("$pref" -notmatch '<int\s+name="container"\s+value="([1-9]\d{0,8})"') { throw 'The existing Nth Games drive could not be identified.' }
 $id = $Matches[1]
-$base = Read-Drive 'pwd -P'
-if ("$base" -notmatch '^/data/(?:user/\d+|data)/com\.nthwinpc$') { throw 'Could not identify the Game Desk data directory.' }
 $wine = "files/rootfs/home/xuser-$id/.wine"
 $inventory = @'
 cd WINE_PREFIX || exit 1
@@ -57,19 +55,97 @@ if (!(Confirm-Installed $before)) {
     $location = $before | Where-Object { $_ -in @('INSTALLER:Program Files (x86)','INSTALLER:Program Files') } | Select-Object -First 1
     if (!$location) { throw 'The bundled EOS installer was not found on the active drive. Keep Epic closed.' }
     $pf = $location.Substring(10)
-    $dir = "$base/$wine/drive_c/$pf/Epic Games/Launcher/Portal/Extras/EOS"
     $clock = & $adb -s $Serial shell date +%s
     if ($LASTEXITCODE -ne 0 -or "$clock" -notmatch '^\d{10}$') { throw 'Could not read the Pixel clock.' }
 
-    Write-Host 'Opening the EOS folder in Game Desk on your Pixel.'
-    $activity = & $adb -s $Serial shell "am start -W -n $pkg/com.winlator.MainActivity --ei container_id $id --es start_path '$dir'"
-    if ($LASTEXITCODE -ne 0 -or "$activity" -match 'Error|Exception') {
-        Write-Host 'The folder could not be opened automatically.'
-    }
-    Write-Host "If needed: Game Desk > Containers > Nth Games > three dots > File Manager > C: > $pf > Epic Games > Launcher > Portal > Extras > EOS."
-    Write-Host 'On the Pixel, tap the run arrow for EpicOnlineServicesInstaller.exe and finish any Windows setup prompts.'
-    Write-Host 'When setup finishes, close the Windows session if it is still open. If setup shows an error, keep its exact wording.'
-    $null = Read-Host 'Then press Enter here to check the Windows drive'
+    $attempt = [guid]::NewGuid().ToString('N').Substring(0,12)
+    $folder = "NthEOS-$attempt"
+    $label = "Install Epic Online Services $attempt"
+    $dos = "C:\$folder"
+    $work = "$wine/drive_c/$folder"
+    $link = "$wine/drive_c/users/xuser/Desktop/$label.desktop"
+
+    # Game Desk's Shortcuts screen passes execArgs to cmd.exe in this container.
+    # Four backslashes in the desktop entry decode to one DOS path separator.
+    $shortcut = @"
+[Desktop Entry]
+Type=Application
+Name=$label
+Exec=wine C:\\\\windows\\\\system32\\\\cmd.exe
+
+[Extra Data]
+execArgs=/d /c $dos\setup.cmd
+"@
+    $batch = @"
+@echo off
+setlocal
+if exist $dos\started.txt exit /b 1
+>$dos\started.txt echo started
+cd /d "C:\$pf\Epic Games\Launcher\Portal\Extras\EOS" || goto missing
+if not exist EpicOnlineServicesInstaller.exe goto missing
+>$dos\requested.txt echo requested
+start "" /wait EpicOnlineServicesInstaller.exe /install productId=EpicGamesLauncher
+set "eos_result=%errorlevel%"
+>$dos\result.tmp echo %eos_result%
+move /y $dos\result.tmp $dos\result.txt >nul
+exit /b %eos_result%
+:missing
+>$dos\missing.txt echo missing
+exit /b 1
+"@
+    $batchBytes = [Text.Encoding]::ASCII.GetBytes(($batch -replace '\r?\n',"`r`n") + "`r`n")
+    $linkBytes = [Text.Encoding]::ASCII.GetBytes(($shortcut -replace '\r?\n',"`n") + "`n")
+    # The shortcut is only made visible once the complete batch is ready.
+    $stage = @"
+set -e
+umask 077
+mkdir '$work'
+printf '%s' '$([Convert]::ToBase64String($batchBytes))' | base64 -d > '$work/setup.cmd'
+printf '%s' '$([Convert]::ToBase64String($linkBytes))' | base64 -d > '$work/shortcut.tmp'
+test ! -e '$link'
+mv '$work/shortcut.tmp' '$link'
+"@
+    Read-Drive $stage
+    Write-Output "EOS setup attempt $attempt | /install productId=EpicGamesLauncher"
+    Write-Host "On your Pixel, open Game Desk > menu > Shortcuts. Find '$label'."
+    $null = Read-Host 'When you can see the shortcut, press Enter on the laptop BEFORE tapping Play'
+    Write-Host "READY - Tap Play beside '$label' once. Keep USB connected. The laptop watches for up to one minute."
+    $watch = @'
+cd 'WORK_DIR' || exit 1
+i=0
+while [ "$i" -lt 60 ]; do
+  [ ! -f result.txt ] && [ ! -f missing.txt ] || break
+  ps -A -o UID,NAME 2>/dev/null | awk -v u="$(id -u)" '$1==u {
+    n=tolower($2); sub(/^.*[\\\/]/,"",n)
+    if (n=="epiconlineservicesinstaller.exe") print "INSTALLER_PROCESS"
+  }'
+  i=$((i+1))
+  sleep 1
+done
+'@
+    $sample = @(Read-Drive ($watch.Replace('WORK_DIR',$work)))
+    if ($sample -contains 'INSTALLER_PROCESS') { Write-Output 'Android sampled the EOS installer process during this attempt.' }
+    Write-Host 'Once the Windows session closes or the installer finishes, return to the Game Desk menu.'
+    $null = Read-Host 'Then press Enter here to save the setup result'
+    $readResult = @"
+cd '$work' || exit 1
+if [ -f started.txt ]; then echo BATCH_STARTED; fi
+if [ -f requested.txt ]; then echo INSTALL_REQUESTED; fi
+if [ -f missing.txt ]; then echo INSTALLER_MISSING; fi
+if [ -f result.txt ]; then head -c 32 result.txt; fi
+"@
+    $evidence = @(Read-Drive $readResult)
+    $result = $null
+    if ($evidence -notcontains 'BATCH_STARTED') {
+        Write-Output 'Wine did not record the setup command starting.'
+    } elseif ($evidence -contains 'INSTALLER_MISSING') {
+        Write-Output 'The Windows command started but could not find the bundled installer in its working directory.'
+    } elseif ($evidence -contains 'INSTALL_REQUESTED') {
+        Write-Output 'Wine reached the EOS installer launch command.'
+        $result = $evidence | ForEach-Object { if ($_.Trim() -match '^-?\d{1,10}$') { $_.Trim() } } | Select-Object -First 1
+        if ($null -ne $result) { Write-Output "Windows EOS install command returned $result." }
+        else { Write-Output 'The Windows EOS install command did not record a return code before the drive check.' }
+    } else { Write-Output 'The setup command started but did not record reaching the installer.' }
     $after = @(Read-Drive $inventory)
     Show-Inventory 'After setup' $after
 
@@ -98,6 +174,11 @@ done
         if ($_ -match '\b(?:HRESULT|error code|MSI returned)\s*[:=]?\s*(0x[0-9a-f]{8}|1603|1618|3010)\b') { [void]$findings.Add("EOS log | diagnostic code $($Matches[1])") }
     }
     $findings | Sort-Object
+    # Each file belongs to this attempt. Preserve the batch if its command may still be running.
+    Read-Drive "rm -f '$link'"
+    if (($null -ne $result) -or ($evidence -contains 'INSTALLER_MISSING') -or ($evidence -notcontains 'BATCH_STARTED')) {
+        Read-Drive "cd '$work' && rm -f setup.cmd started.txt requested.txt missing.txt result.tmp result.txt && cd .. && { rmdir '$folder' 2>/dev/null || :; }"
+    }
     if (!(Confirm-Installed $after)) {
         Write-Output 'Setup unconfirmed. Keep Epic closed and share this report with any message shown by the installer.'
         return

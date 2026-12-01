@@ -1,6 +1,6 @@
 # Run the bundled installer with its product ID on the Pixel. Verify the Windows drive before an optional live launcher test.
 [CmdletBinding()]
-param([string]$Serial = $env:ANDROID_SERIAL, [scriptblock]$Capture)
+param([string]$Serial = $env:ANDROID_SERIAL, [scriptblock]$Capture, [string]$PreviousReport, [string]$LogCopyDirectory)
 
 $ErrorActionPreference = 'Stop'
 $pkg = 'com.nthwinpc'
@@ -27,6 +27,28 @@ $pref = Read-Drive "grep 'name=`"container`"' shared_prefs/games.xml"
 if ("$pref" -notmatch '<int\s+name="container"\s+value="([1-9]\d{0,8})"') { throw 'The existing Nth Games drive could not be identified.' }
 $id = $Matches[1]
 $wine = "files/rootfs/home/xuser-$id/.wine"
+function Read-InstallLogs([long]$from, [long]$until) {
+    $toolDir = if ($PSScriptRoot) { $PSScriptRoot } else { $env:NTH_EOS_SETUP_DIR }
+    $reader = [scriptblock]::Create([IO.File]::ReadAllText((Join-Path $toolDir 'Read-EpicInstallLogs.ps1')))
+    & $reader -ReadDrive ${function:Read-Drive} -Wine $wine -From $from -Until $until -CopyDirectory $LogCopyDirectory
+}
+if ($PreviousReport) {
+    $file = Get-Item -LiteralPath $PreviousReport
+    if ($file.Name -notmatch '^Epic-EOS-setup-report-(\d{8}-\d{6}-\d{3})\.txt$') { throw 'Select the original Epic-EOS-setup-report text file.' }
+    $localStart = [DateTime]::ParseExact($Matches[1],'yyyyMMdd-HHmmss-fff',[Globalization.CultureInfo]::InvariantCulture,[Globalization.DateTimeStyles]::AssumeLocal)
+    if ([IO.File]::ReadAllText($file.FullName) -notmatch '(?m)^Windows EOS install command returned (-?\d{1,10})\.') { throw 'The selected report has no Windows EOS install return code.' }
+    $returnCode = $Matches[1]
+    $started = [DateTimeOffset]$localStart
+    $end = [DateTimeOffset]$file.LastWriteTime
+    # Copied or downloaded reports can acquire a new modification time.
+    if ($end -lt $started -or $end -gt $started.AddHours(1)) { $end = $started.AddMinutes(10) }
+    $from = $started.AddSeconds(-15)
+    $until = $end.AddSeconds(15)
+    Write-Output "Saved EOS install result $returnCode. Checking files modified between $($from.ToString('yyyy-MM-dd HH:mm:ss zzz')) and $($until.ToString('HH:mm:ss zzz'))."
+    Write-Output 'Times below are file modification times. Appended logs can contain earlier entries.'
+    Read-InstallLogs $from.ToUnixTimeSeconds() $until.ToUnixTimeSeconds()
+    return
+}
 $inventory = @'
 cd WINE_PREFIX || exit 1
 if [ ! -d drive_c ]; then exit 1; fi
@@ -149,31 +171,9 @@ if [ -f result.txt ]; then head -c 32 result.txt; fi
     $after = @(Read-Drive $inventory)
     Show-Inventory 'After setup' $after
 
-    # Read only recognized codes from EOS logs modified since this operation began.
-    $logs = @'
-cd WINE_PREFIX/drive_c || exit 1
-for dir in "ProgramData/Epic/EpicOnlineServices/InstallHelper/Logs" \
- "ProgramData/Epic/EpicOnlineServices/EpicOnlineServicesHost/Logs" \
- "users/xuser/AppData/Local/Epic Games/Epic Online Services/InstallHelper/Logs" \
- "users/xuser/AppData/Local/Epic Games/Epic Online Services/EpicOnlineServicesHost/Logs"; do
-  for f in "$dir"/*.log; do
-    [ -f "$f" ] || continue
-    t=$(stat -c %Y "$f") || continue
-    [ "$t" -ge START_TIME ] || continue
-    tail -c 65536 "$f"
-  done
-done
-'@
-    $findings = [Collections.Generic.HashSet[string]]::new()
-    Read-Drive ($logs.Replace('WINE_PREFIX',$wine).Replace('START_TIME',"$clock")) | ForEach-Object {
-        # These are observations from recently written files. Old lines can remain in an appended log.
-        if ($_ -match '\bApplication finished with code\s+(-?\d{1,10})\b') { [void]$findings.Add("EOS log | recorded process result $($Matches[1])") }
-        if ($_ -match '\b(CreateService|StartService|SetEntriesInAcl|OpenSCManager|OpenService)\w*\s+failed(?: with)?(?: error| code)?\s*[:=]?\s*(0x[0-9a-f]{1,8}|\d{1,10})\b') {
-            [void]$findings.Add("EOS log | $($Matches[1]) failed, code $($Matches[2])")
-        }
-        if ($_ -match '\b(?:HRESULT|error code|MSI returned)\s*[:=]?\s*(0x[0-9a-f]{8}|1603|1618|3010)\b') { [void]$findings.Add("EOS log | diagnostic code $($Matches[1])") }
-    }
-    $findings | Sort-Object
+    $finished = & $adb -s $Serial shell date +%s
+    if ($LASTEXITCODE -ne 0 -or "$finished" -notmatch '^\d{10}$') { throw 'Could not read the Pixel clock at the end of setup.' }
+    Read-InstallLogs ([long]$clock) ([long]$finished)
     # Each file belongs to this attempt. Preserve the batch if its command may still be running.
     Read-Drive "rm -f '$link'"
     if (($null -ne $result) -or ($evidence -contains 'INSTALLER_MISSING') -or ($evidence -notcontains 'BATCH_STARTED')) {

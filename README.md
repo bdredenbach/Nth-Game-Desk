@@ -80,6 +80,8 @@ On the Pixel's 2:28 PM run, EOSH reported `MinimumVersionNotSatisfied` again. Th
 
 Extract the Windows EOS setup ZIP and run **Set up Epic Online Services.cmd** with the authorized Pixel connected. The helper adds a uniquely named **Install Epic Online Services** shortcut to the active shelf drive. Open **Game Desk → Shortcuts**, press Enter on the laptop to arm the capture, then tap the shortcut once on the phone. It runs the bundled installer with `/install productId=EpicGamesLauncher` and records how far the Windows command got and any return code. After the session finishes, press Enter to check the standard host file and Wine service registration. The packaged helper offers a software-rendered Epic launch with live capture once both are present.
 
+To investigate a completed installation, keep Epic closed and run **Read EOS install logs.cmd** from the extracted ZIP. Select the original setup report on the same laptop. The reader looks for saved installer, service and EOS-related MSI logs modified around that attempt and writes a filtered summary beside the helper. Matching source text is saved in an adjacent local-logs folder for closer inspection. It reads the existing Wine drive over USB.
+
 The December 1 collector identified Epic 20.3.10-60780811 with Unreal 5.5.4. Its ensure expression was the literal `false` and its message contained EOSH. The saved XML and final timestamped launcher log entry fell in the same one-second bucket. The retained Android logs contained no matched kill or crash record.
 
 The 7:34 AM report identifies an Unreal ensure in the EpicGamesLauncher process at CommunityPortalAppManager.cpp line 4224. An ensure can allow execution to continue. The source of status 137 has not yet been identified.

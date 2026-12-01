@@ -21,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
 import java.util.regex.Matcher;
@@ -88,6 +89,12 @@ public final class EpicLaunch {
     private volatile String dxvkFeature;
     private volatile String dxvkFailure;
     private boolean softwareLoaded;
+    private final Map<String, String> wineImages = new ConcurrentHashMap<>();
+    private static final Pattern WINE_PID = Pattern.compile("^\\s*([0-9a-fA-F]{4,8}):[0-9a-fA-F]{4,8}:");
+    private static final Pattern EPIC_IMAGE = Pattern.compile(
+            "\\\\(EpicGamesLauncher|EpicWebHelper|EpicGamesUpdater|EOSOverlayRenderer-Win64-Shipping|CrashReportClient)\\.exe\" at ",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern LAST_GL_ERROR = Pattern.compile("\\blast error (0x[0-9a-f]{1,8}|[0-9]{1,10})\\b", Pattern.CASE_INSENSITIVE);
     private static final Pattern DXVK_EXTENSION = Pattern.compile("Required Vulkan extension (VK_[A-Za-z0-9_]{1,96}) not supported");
     private static final Pattern DXVK_FEATURE = Pattern.compile("Using feature level D3D_FEATURE_LEVEL_([0-9]{1,2})_([0-9])\\b");
     private final Set<Object> restartingLogs = new HashSet<>();
@@ -97,6 +104,7 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private volatile String wineException;
     private final Set<String> missingDlls = new LinkedHashSet<>();
     private volatile boolean wineCommandStreamFailed;
     private volatile String firstWineDeviceError;
@@ -113,7 +121,7 @@ public final class EpicLaunch {
     private static final Pattern MISSING_DLL = Pattern.compile(
             "err:module:import_dll Library ([a-z0-9_.+-]{1,80}\\.dll) .*not found", Pattern.CASE_INSENSITIVE);
     private static final Pattern EXCEPTION = Pattern.compile(
-            "Unhandled (?:exception|page fault).*?\\b(0x[0-9a-f]{8})\\b", Pattern.CASE_INSENSITIVE);
+            "Unhandled exception(?: code)?[ :]+(?:0x)?([0-9a-f]{8})\\b", Pattern.CASE_INSENSITIVE);
 
     private static final Pattern DEVICE_ERROR_CODE = Pattern.compile(
             "failed to create device \\[(0x[0-9a-f]{8})\\]");
@@ -249,7 +257,7 @@ public final class EpicLaunch {
             // Epic has local Win64 Mesa DLLs. Helpers in other folders can use Wine’s OpenGL.
             String overrides = env.get("WINEDLLOVERRIDES");
             env.put("WINEDLLOVERRIDES", (overrides.isEmpty() ? "" : overrides + ";") + "opengl32=n,b");
-            env.put("WINEDEBUG", env.get("WINEDEBUG") + ",trace+loaddll");
+            env.put("WINEDEBUG", env.get("WINEDEBUG") + ",+pid,trace+loaddll");
         }
         if (software || WINE_VULKAN.equals(graphicsOption)) {
             // The explicit session choice wins over a drive's renderer override.
@@ -324,7 +332,37 @@ public final class EpicLaunch {
             report.accept(event);
     }
 
+    private static String winePid(String line) {
+        Matcher pid = WINE_PID.matcher(line);
+        return pid.find() ? pid.group(1).toLowerCase(Locale.ROOT) : "";
+    }
+
+    private String graphicsMessage(String line, Matcher failure) {
+        String function = failure.group(1);
+        String message = "Wine reported a graphics failure in " + function;
+        if (function.equals("wined3d_init") && line.contains("Failed to create adapter"))
+            message = "WineD3D could not create a graphics adapter";
+        else if (function.equals("wined3d_context_gl_set_gl_context")) {
+            if (line.contains("Failed to make GL context")) message = "WineD3D could not make the window’s OpenGL context current";
+            else if (line.contains("Failed to set pixel format")) message = "WineD3D could not set the window’s OpenGL pixel format";
+            else if (line.contains("Fallback to backup window")) message = "WineD3D could not use its backup OpenGL window";
+        }
+        Matcher lastError = LAST_GL_ERROR.matcher(line);
+        Matcher result = GRAPHICS_RESULT.matcher(line);
+        if (lastError.find()) message += " (Win32 error " + lastError.group(1) + ")";
+        else if (result.find(failure.end())) message += " (" + result.group(1) + ")";
+        String owner = wineImages.get(winePid(line));
+        return message + (owner == null ? "." : " in " + owner + ".");
+    }
+
     public void observeWineOutput(String line, Consumer<String> report) {
+        if (SOFTWARE.equals(graphicsOption) && line.contains("trace:loaddll:build_module Loaded") && wineImages.size() < 64) {
+            Matcher image = EPIC_IMAGE.matcher(line);
+            if (image.find()) {
+                String pid = winePid(line);
+                if (!pid.isEmpty()) wineImages.putIfAbsent(pid, image.group(1) + ".exe");
+            }
+        }
         if (!softwareLoaded && SOFTWARE.equals(graphicsOption) && line.contains("trace:loaddll:")
                 && line.toLowerCase(Locale.ROOT).contains("\\libgallium_wgl.dll\"") && line.trim().endsWith(": native")) {
             softwareLoaded = true;
@@ -351,9 +389,7 @@ public final class EpicLaunch {
             wineCommandStreamFailed = true;
         Matcher device = WINE_DEVICE_ERROR.matcher(line);
         if (device.find()) {
-            Matcher result = GRAPHICS_RESULT.matcher(line);
-            String detail = "Wine reported a graphics failure in " + device.group(1)
-                    + (result.find(device.end()) ? " (" + result.group(1) + ")." : ".");
+            String detail = graphicsMessage(line, device);
             if (firstWineDeviceError == null) firstWineDeviceError = detail;
             lastWineDeviceError = detail;
         }
@@ -375,9 +411,12 @@ public final class EpicLaunch {
             else if (message.contains("no opengl extensions found")) wineError = "Wine could not read the OpenGL extensions.";
             else if (message.contains("format not found for drawable visual")) wineError = "Wine could not match the window’s pixel format.";
             else wineError = GENERIC_GL_ERROR;
-        } else if (wineError == null) {
+        }
+        if (wineException == null && (line.contains("Unhandled") || line.contains("unhandled"))) {
             Matcher exception = EXCEPTION.matcher(line);
-            if (exception.find()) wineError = "Wine reported an unhandled exception (" + exception.group(1) + ").";
+            if (exception.find()) wineException = "Wine reported an unhandled exception (0x" + exception.group(1) + ").";
+            else if (line.toLowerCase(Locale.ROOT).contains("unhandled page fault"))
+                wineException = "Wine reported an unhandled page fault.";
         }
     }
 
@@ -393,6 +432,7 @@ public final class EpicLaunch {
             for (String name : missingDlls) result += "Wine could not load " + name + ".\n";
         }
         if (wineError != null) result += wineError + "\n";
+        if (wineException != null) result += wineException + "\n";
         if (wineCommandStreamFailed) result += "WineD3D could not create its graphics command stream.\n";
         String first = firstWineDeviceError, last = lastWineDeviceError;
         if (first != null) result += first + "\n";

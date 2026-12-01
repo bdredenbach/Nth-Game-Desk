@@ -12,7 +12,9 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Arrays;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
 
 /** Installs the Win64 Mesa WGL driver for an explicitly selected Epic storefront session. */
 public final class EpicSoftwareRenderer {
@@ -23,7 +25,9 @@ public final class EpicSoftwareRenderer {
             "8f6a0670aaf73604ea0ad8241af583a4ebc21d8a0c112102fafe2bf7695ef6c4"
     };
     private static final String STORE = "ProgramData/NthGameDesk/EpicMesa/26.3.1";
-    private static final String WIN64 = "/Epic Games/Launcher/Portal/Binaries/Win64";
+    private static final String MAIN = "Portal/Binaries/Win64";
+    private static final String[] FOLDERS = {MAIN, "Engine/Binaries/Win64", "Portal/Extras/Overlay",
+            "Portal/Extras/Overlay/Win64", "Engine/Binaries/ThirdParty/CEF3/Win64"};
 
     static boolean supports(File client) {
         return client != null && client.getParentFile() != null && "Win64".equalsIgnoreCase(client.getParentFile().getName());
@@ -79,41 +83,78 @@ public final class EpicSoftwareRenderer {
         }
     }
 
-    /** A killed session may leave links behind. Check both supported install locations before the next Wine launch. */
-    public static synchronized void configure(File drive, File selectedClient) throws IOException {
+    // A directory shared with a 32-bit executable must keep its original DLL search behavior.
+    private static boolean win64Helpers(Path folder) throws IOException {
+        File[] images = folder.toFile().listFiles((parent, name) ->
+                name.toLowerCase(Locale.ROOT).endsWith(".exe") || name.equalsIgnoreCase("libcef.dll"));
+        if (images == null || images.length == 0) return false;
+        for (File image : images) {
+            if (!Files.isRegularFile(image.toPath(), LinkOption.NOFOLLOW_LINKS) || !GameImport.isWin64Image(image))
+                return false;
+        }
+        return true;
+    }
+
+    private static String conflictingDll(Path folder, Path store) throws IOException {
+        for (String dll : DLL) {
+            Path link = folder.resolve(dll);
+            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS) && !owned(link, folder.relativize(store.resolve(dll))))
+                return dll;
+        }
+        return null;
+    }
+
+    private static void clearLinks(Path folder, Path store) throws IOException {
+        for (String dll : DLL) {
+            Path link = folder.resolve(dll);
+            if (owned(link, folder.relativize(store.resolve(dll)))) Files.delete(link);
+        }
+    }
+
+    /** Restore owned links from previous sessions, even if an updater removed a helper executable. */
+    public static synchronized int configure(File drive, File selectedClient) throws IOException {
+        Path root = drive.getCanonicalFile().toPath();
         Path store = GameImport.inside(drive, STORE).toPath();
         Path selected = selectedClient == null ? null : selectedClient.getCanonicalFile().getParentFile().toPath();
-        boolean matched = false;
-        for (String programFiles : Arrays.asList("Program Files (x86)", "Program Files")) {
-            File candidate = new File(drive, programFiles + WIN64);
-            if (selected == null && !Files.isSymbolicLink(new File(candidate, DLL[0]).toPath())
-                    && !Files.isSymbolicLink(new File(candidate, DLL[1]).toPath())) continue;
-            Path folder = GameImport.inside(drive, programFiles + WIN64).toPath();
-            boolean enable = folder.equals(selected);
-            if (enable && !ready(store)) throw new IOException("Reopen Epic with software rendering to prepare the Mesa driver.");
-            try {
-                for (String dll : DLL) {
-                    Path link = folder.resolve(dll);
-                    Path relative = folder.relativize(store.resolve(dll));
-                    if (owned(link, relative)) {
-                        if (!enable) Files.delete(link);
-                    } else if (enable) {
-                        if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Epic already has a local " + dll + ".");
-                        Files.createSymbolicLink(link, relative);
+        if (selected != null && !ready(store)) throw new IOException("Reopen Epic with software rendering to prepare the Mesa driver.");
+        List<Path> enabled = new ArrayList<>();
+        try {
+            for (String programs : new String[]{"Program Files (x86)", "Program Files"}) {
+                Path install = root.resolve(programs).resolve("Epic Games/Launcher");
+                boolean active = install.resolve(MAIN).equals(selected);
+                for (String location : FOLDERS) {
+                    Path folder = install.resolve(location);
+                    if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)
+                            || !folder.toFile().getCanonicalFile().toPath().equals(folder)) continue;
+                    boolean main = location.equals(MAIN);
+                    if (!active || (!main && !win64Helpers(folder))) {
+                        clearLinks(folder, store);
+                        continue;
                     }
-                }
-                matched |= enable;
-            } catch (IOException failure) {
-                if (enable) {
+                    String conflict = conflictingDll(folder, store);
+                    if (conflict != null) {
+                        clearLinks(folder, store);
+                        if (main) throw new IOException("Epic already has a local " + conflict + ".");
+                        continue;
+                    }
+                    enabled.add(folder);
                     for (String dll : DLL) {
                         Path link = folder.resolve(dll);
-                        if (owned(link, folder.relativize(store.resolve(dll)))) Files.delete(link);
+                        Path relative = folder.relativize(store.resolve(dll));
+                        if (!owned(link, relative)) Files.createSymbolicLink(link, relative);
                     }
                 }
-                throw failure;
             }
+            if (selected != null && !enabled.contains(selected))
+                throw new IOException("Software rendering requires the installed 64-bit Epic launcher.");
+            return selected == null ? 0 : enabled.size() - 1;
+        } catch (IOException failure) {
+            for (Path folder : enabled) {
+                try { clearLinks(folder, store); }
+                catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
         }
-        if (selected != null && !matched) throw new IOException("Software rendering requires the installed 64-bit Epic launcher.");
     }
 
     private static boolean owned(Path link, Path target) throws IOException {

@@ -682,8 +682,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         stage("Checking the Windows drive");
         boolean software = EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()));
         try {
-            EpicSoftwareRenderer.configure(new File(container.getRootDir(), ".wine/drive_c"),
+            int helpers = EpicSoftwareRenderer.configure(new File(container.getRootDir(), ".wine/drive_c"),
                     software ? new File(getIntent().getStringExtra("exec_path")) : null);
+            if (software) stage("Mesa prepared for the launcher and " + helpers + " additional 64-bit Epic folders.");
         } catch (java.io.IOException error) {
             throw new IllegalStateException("Could not prepare Epic’s graphics libraries. " + error.getMessage(), error);
         }

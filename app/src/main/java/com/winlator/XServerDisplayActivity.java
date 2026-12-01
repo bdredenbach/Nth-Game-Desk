@@ -18,6 +18,7 @@ import android.widget.ArrayAdapter;
 import android.widget.CheckBox;
 import android.widget.FrameLayout;
 import android.widget.Spinner;
+import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
@@ -91,6 +92,8 @@ import com.winlator.xserver.Property;
 import com.winlator.xserver.ScreenInfo;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.WindowManager;
+import com.winlator.xserver.XResource;
+import com.winlator.xserver.XResourceManager;
 import com.winlator.xserver.XServer;
 
 import org.json.JSONArray;
@@ -297,10 +300,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.dxwrapperConfig = DXWrappers.parseConfigs(dxwrapper, dxwrapperConfig);
         }
 
-        if (EpicLaunch.isStorefront(getIntent())) epicStartup = new EpicStartupDialog(this, preloaderDialog);
-        preloaderDialog.show(epicStartup != null ? R.string.preparing_epic : R.string.starting_up);
-
         final String gameId = getIntent().getStringExtra("nth_game_id");
+        if (EpicLaunch.isStorefront(getIntent())) {
+            epicStartup = new EpicStartupDialog(this, preloaderDialog);
+            epicStartup.watch(EpicLaunch.rendererName(getIntent()), getIntent().hasExtra(EpicLaunch.REPAIR_SERVICE_RUN),
+                    () -> activeEpic == null ? getString(R.string.preparing_epic) : activeEpic.startupDetails(),
+                    details -> {
+                        LastRun.fail(this, gameId, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
+                        finish();
+                    });
+        } else {
+            preloaderDialog.show(R.string.starting_up);
+        }
+
         if (gameId != null) com.winlator.games.LastRun.record(this, gameId,
             "Windows drive ready · " + String.join(" / ", graphicsDriver) + " · " + dxwrapper);
         startup.execute(() -> runStartupStep(() -> {
@@ -327,6 +339,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.setWinHandler(winHandler);
         final boolean storefront = EpicLaunch.isStorefront(getIntent());
         final int modernTitle = storefront ? Atom.internAtom("_NET_WM_NAME") : -1;
+        if (storefront) xServer.windowManager.addOnResourceLifecycleListener(new XResourceManager.OnResourceLifecycleListener() {
+            @Override public void onFreeResource(XResource resource) { epicUpdate.windowHidden(resource.id); }
+        });
         final boolean[] flags = {false, shortcut != null || getIntent().hasExtra("exec_path")};
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
@@ -337,7 +352,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             private boolean reportedWindow;
 
             private void observeWindow(Window window) {
-                if ((!storefront && reportedWindow) || !window.isRenderable()) return;
+                if (!storefront && reportedWindow) return;
+                if (!window.isRenderable() || (storefront && window.getMapState() != Window.MapState.VIEWABLE)) {
+                    if (storefront) epicUpdate.windowHidden(window.id);
+                    return;
+                }
                 String windowClass = window.getClassName();
                 boolean ready = !windowClass.isEmpty();
                 if (storefront) {
@@ -352,8 +371,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     else preloaderDialog.closeOnUiThread();
                     flags[0] = true;
                 }
-                if (!ready) return;
-                if (storefront && epicUpdate.windowOpened(window.originClient, window.getProcessId())) {
+                if (!ready) {
+                    if (storefront) epicUpdate.windowHidden(window.id);
+                    return;
+                }
+                if (storefront && epicUpdate.windowMapped(window.id, window.originClient, window.getProcessId())) {
                     window.originClient.addOnDestroyListener(epicUpdate::disconnected);
                 }
                 if (reportedWindow) return;
@@ -378,9 +400,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (storefront && (property.name == Atom.WM_NAME || property.name == modernTitle || property.name == Atom.WM_CLASS)) observeWindow(window);
             }
 
+            private void observeMappedTree(Window window) {
+                observeWindow(window);
+                if (storefront) for (Window child : window.getChildren())
+                    if (child.attributes.isMapped()) observeMappedTree(child);
+            }
+
             @Override
             public void onMapWindow(Window window) {
-                observeWindow(window);
+                observeMappedTree(window);
 
                 if (flags[1] && window.attributes.isViewable() && window.isDesktopWindow()) {
                     window.attributes.setViewable(false);
@@ -393,17 +421,29 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onUnmapWindow(Window window) {
+                if (storefront) observeMappedTree(window);
                 changeFrameRatingVisibility(window, false);
             }
         });
     }
 
+    private final Runnable explainEpicRestart = () -> {
+        TextView label = findViewById(R.id.EpicRestartWait);
+        if (!isFinishing() && !isDestroyed() && !epicUpdate.isCancelled() && label.getVisibility() == View.VISIBLE)
+            label.setText(R.string.epic_restart_wait);
+    };
+
     private void showEpicRestartWait(boolean visible) {
         runOnUiThread(() -> {
             if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
-            View label = findViewById(R.id.EpicRestartWait);
-            if (visible) label.bringToFront();
+            TextView label = findViewById(R.id.EpicRestartWait);
+            label.removeCallbacks(explainEpicRestart);
             label.setVisibility(visible ? View.VISIBLE : View.GONE);
+            if (visible) {
+                label.setText(R.string.reconnecting_epic);
+                label.bringToFront();
+                label.postDelayed(explainEpicRestart, EpicStartupDialog.CONNECTING_MILLIS);
+            }
         });
     }
 
@@ -487,7 +527,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
-        if (epicStartup != null) epicStartup.dismiss();
+        if (epicStartup != null) {
+            epicStartup.dismiss();
+            View restart = findViewById(R.id.EpicRestartWait);
+            if (restart != null) restart.removeCallbacks(explainEpicRestart);
+        }
         epicUpdate.cancel();
         startup.shutdown();
         ForegroundService.setPipMode(false);
@@ -810,6 +854,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         completedRestarts++;
                         if (epicStorefront.restartRequests() <= completedRestarts) break;
                     }
+                    // The Wine process can exit while the Epic sign-in window is still mapped.
+                    showEpicRestartWait(false);
+                    epicUpdate.awaitWindowsClosed();
+                    if (epicUpdate.isCancelled()) return;
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                     return;
@@ -872,13 +920,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (!epicUpdate.isCancelled()) epicStorefront.recordUpdateResult(this::stage);
             }, 2, 3, TimeUnit.SECONDS);
         }
-        if (epicStorefront != null) runOnUiThread(() -> {
-            if (isFinishing() || isDestroyed()) return;
-            epicStartup.watch(epicStorefront.rendererName(), epicStorefront.repairServiceRun != null, epicStorefront::startupDetails, details -> {
-                LastRun.fail(this, key, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
-                finish();
-            });
-        });
+
     }
 
     private void setupUI() {

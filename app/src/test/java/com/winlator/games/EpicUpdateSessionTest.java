@@ -7,6 +7,33 @@ import java.util.concurrent.TimeUnit;
 import static org.junit.Assert.*;
 
 public class EpicUpdateSessionTest {
+    @Test public void processExitKeepsEachMappedEpicWindowUntilUnmapOrDisconnect() throws Exception {
+        EpicUpdateSession<Object> session = new EpicUpdateSession<>();
+        Object owner = new Object();
+        assertTrue(session.windowMapped(11, owner, 25));
+        assertFalse(session.windowMapped(12, owner, 25));
+        session.windowHidden(11);
+        CountDownLatch started = new CountDownLatch(1);
+        FutureTask<Void> closing = new FutureTask<>(() -> {
+            started.countDown();
+            session.awaitWindowsClosed();
+            return null;
+        });
+        Thread observer = new Thread(closing);
+        observer.setDaemon(true);
+        observer.start();
+        assertTrue(started.await(1, TimeUnit.SECONDS));
+        try {
+            closing.get(50, TimeUnit.MILLISECONDS);
+            fail("The sign-in window is still mapped");
+        } catch (java.util.concurrent.TimeoutException expected) { }
+        session.disconnected(owner);
+        closing.get(1, TimeUnit.SECONDS);
+        session.windowMapped(13, new Object(), 29);
+        session.windowHidden(13);
+        session.awaitWindowsClosed();
+    }
+
     @Test public void keepsDisplayUntilTheReplacementDisconnects() throws Exception {
         EpicUpdateSession<Object> session = new EpicUpdateSession<>();
         Object original = new Object(), replacement = new Object();

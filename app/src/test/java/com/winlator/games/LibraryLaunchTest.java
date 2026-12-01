@@ -12,6 +12,7 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
 import com.winlator.MainActivity;
+import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.xenvironment.RootFS;
 import com.winlator.xenvironment.RootFSInstaller;
@@ -565,6 +566,12 @@ public class LibraryLaunchTest {
         assertTrue(attempt.startupFailure(0).contains("no new launcher log entries"));
         Files.write(log.toPath(), "LogHttp: request failed for https://private.invalid/?token=private\n".getBytes("UTF-8"),
                 java.nio.file.StandardOpenOption.APPEND);
+        attempt.observeWineOutput("LogOnline: Warning: OSS: Connection to the server failed.");
+        attempt.observeWineOutput("LogHttp: Warning: request failed, libcurl error: 6 (private.example)");
+        String networkReport = attempt.startupDetails();
+        assertTrue(networkReport.contains("online service reported a connection failure"));
+        assertTrue(networkReport.contains("libcurl code 6"));
+        assertFalse(networkReport.contains("private.example"));
         attempt.observeWineOutput("0024:err:module:import_dll Library example.dll (which is needed by a private path) not found");
         String report = attempt.startupFailure(0);
         assertTrue(report.contains("before showing its launcher window (exit status 0)"));
@@ -811,11 +818,24 @@ public class LibraryLaunchTest {
         com.winlator.core.PreloaderDialog preparing = new com.winlator.core.PreloaderDialog(activity);
         java.util.concurrent.atomic.AtomicReference<String> result = new java.util.concurrent.atomic.AtomicReference<>();
         EpicStartupDialog monitor = new EpicStartupDialog(activity, preparing);
-        monitor.watch("OpenGL", () -> "Epic reached its OpenGL renderer.", result::set);
+        java.util.concurrent.atomic.AtomicInteger reads = new java.util.concurrent.atomic.AtomicInteger();
+        monitor.watch("OpenGL", () -> { reads.incrementAndGet(); return "Epic reached its OpenGL renderer."; }, result::set);
+        android.app.Dialog connecting = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        assertTrue(connecting.isShowing());
+        assertEquals("Connecting to Epic…", ((android.widget.TextView)connecting.findViewById(R.id.TextView)).getText().toString());
+        assertNull(connecting.findViewById(android.R.id.button2));
+        monitor.watch("Direct3D", () -> "Unrelated duplicate", detail -> fail(detail));
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(9_999, java.util.concurrent.TimeUnit.MILLISECONDS);
+        assertTrue(connecting.isShowing());
+        assertEquals(0, reads.get());
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(1, java.util.concurrent.TimeUnit.MILLISECONDS);
         androidx.appcompat.app.AlertDialog dialog = latestDialog();
+        assertFalse(connecting.isShowing());
+        assertTrue(reads.get() > 0);
+        assertTrue(((android.widget.TextView)dialog.findViewById(android.R.id.message)).getText().toString().contains("10 s"));
         Button keep = dialog.getButton(-1);
         assertEquals(View.GONE, keep.getVisibility());
-        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(80, java.util.concurrent.TimeUnit.SECONDS);
         assertEquals(View.VISIBLE, keep.getVisibility());
         keep.performClick();
         assertTrue(dialog.isShowing());
@@ -830,16 +850,20 @@ public class LibraryLaunchTest {
         assertFalse(dialog.isShowing());
 
         EpicStartupDialog lateWindow = new EpicStartupDialog(activity, preparing);
-        lateWindow.watch("Direct3D", () -> "Waiting for Epic", detail -> fail(detail));
-        androidx.appcompat.app.AlertDialog lateDialog = latestDialog();
-        shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
+        lateWindow.watch("Direct3D", () -> { fail("Epic already opened"); return ""; }, detail -> fail(detail));
+        android.app.Dialog lateDialog = org.robolectric.shadows.ShadowDialog.getLatestDialog();
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(9, java.util.concurrent.TimeUnit.SECONDS);
         lateWindow.dismiss();
         lateWindow.watch("Direct3D", () -> "Already closed", detail -> fail(detail));
         shadowOf(android.os.Looper.getMainLooper()).idleFor(90, java.util.concurrent.TimeUnit.SECONDS);
         assertFalse(lateDialog.isShowing());
+        assertSame(lateDialog, org.robolectric.shadows.ShadowDialog.getLatestDialog());
 
         EpicStartupDialog manual = new EpicStartupDialog(activity, preparing);
-        manual.watch("OpenGL", () -> "Waiting for Epic", detail -> fail(detail));
+        manual.watch("OpenGL", true, () -> "Waiting for Epic", detail -> fail(detail));
+        assertEquals("Starting the Epic update…", ((android.widget.TextView)org.robolectric.shadows.ShadowDialog
+                .getLatestDialog().findViewById(R.id.TextView)).getText().toString());
+        shadowOf(android.os.Looper.getMainLooper()).idleFor(10, java.util.concurrent.TimeUnit.SECONDS);
         latestDialog().getButton(-3).performClick();
         shadowOf(android.os.Looper.getMainLooper()).idle();
         assertTrue(LastRun.read(activity, EpicClient.ID).contains("Opened the Windows display manually."));

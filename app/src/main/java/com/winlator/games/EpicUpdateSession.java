@@ -14,6 +14,7 @@ public final class EpicUpdateSession<T> {
     public enum Result { CLOSED, NO_WINDOW, CANCELLED }
 
     private final Map<T, Integer> connected = new HashMap<>();
+    private final Map<Integer, T> mappedWindows = new HashMap<>();
     private final Set<Integer> replacementPids = new HashSet<>();
     private T original;
     private int originalPid;
@@ -21,6 +22,20 @@ public final class EpicUpdateSession<T> {
     private int replacements;
     private int handled;
     private boolean cancelled;
+
+    public synchronized boolean windowMapped(int windowId, T owner, int pid) {
+        if (cancelled || owner == null) return false;
+        mappedWindows.put(windowId, owner);
+        return windowOpened(owner, pid);
+    }
+
+    public synchronized void windowHidden(int windowId) {
+        if (mappedWindows.remove(windowId) != null) notifyAll();
+    }
+
+    public synchronized void awaitWindowsClosed() throws InterruptedException {
+        while (!cancelled && !mappedWindows.isEmpty()) wait();
+    }
 
     public synchronized boolean windowOpened(T owner, int pid) {
         if (cancelled || owner == null || connected.containsKey(owner)) return false;
@@ -56,6 +71,7 @@ public final class EpicUpdateSession<T> {
 
     public synchronized void disconnected(T owner) {
         connected.remove(owner);
+        mappedWindows.values().removeAll(java.util.Collections.singleton(owner));
         notifyAll();
     }
 

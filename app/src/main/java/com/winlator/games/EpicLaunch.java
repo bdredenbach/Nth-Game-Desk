@@ -91,6 +91,9 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private volatile boolean epicConnectionFailed;
+    private volatile String epicCurlError;
+    private static final Pattern CURL_ERROR = Pattern.compile("libcurl error: ([0-9]{1,3})\\b");
     private static final String GENERIC_GL_ERROR = "Wine reported an OpenGL context or rendering error.";
     private static final Pattern MISSING_DLL = Pattern.compile(
             "err:module:import_dll Library ([a-z0-9_.+-]{1,80}\\.dll) .*not found", Pattern.CASE_INSENSITIVE);
@@ -172,8 +175,16 @@ public final class EpicLaunch {
         }
     }
 
+    public static String rendererName(Intent launch) {
+        return rendererName(graphicsOption(launch), launch.getBooleanExtra(OPENGL, true));
+    }
+
     public String rendererName() {
-        if (dxvk) return "OpenGL (Gladio) + DXVK";
+        return rendererName(graphicsOption, openGl);
+    }
+
+    private static String rendererName(String graphicsOption, boolean openGl) {
+        if (DXVK.equals(graphicsOption)) return "OpenGL (Gladio) + DXVK";
         if (WINE_VULKAN.equals(graphicsOption)) return "OpenGL (Gladio) + WineD3D Vulkan";
         if (GLADIO.equals(graphicsOption)) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
@@ -237,6 +248,12 @@ public final class EpicLaunch {
     }
 
     public void observeWineOutput(String line) {
+        // The bootstrap and replacement can rotate separate logs. Retain only fixed messages and codes.
+        if (line.contains("LogOnline:") && line.contains("OSS: Connection to the server failed")) epicConnectionFailed = true;
+        if (line.contains("LogHttp:") && line.contains("libcurl error:")) {
+            Matcher curl = CURL_ERROR.matcher(line);
+            if (curl.find()) epicCurlError = curl.group(1);
+        }
         if (dxvk && line.contains("D3D11CoreCreateDevice:")) {
             Matcher feature = DXVK_FEATURE.matcher(line);
             if (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
@@ -267,7 +284,9 @@ public final class EpicLaunch {
     }
 
     public String startupDetails() {
-        String result = wineError == null ? "" : wineError + "\n";
+        String result = epicConnectionFailed ? "Epic’s online service reported a connection failure during this run.\n" : "";
+        if (epicCurlError != null) result += "Epic logged a failed network request (libcurl code " + epicCurlError + ").\n";
+        if (wineError != null) result += wineError + "\n";
         if (dxvk) result += dxvkDetails();
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)

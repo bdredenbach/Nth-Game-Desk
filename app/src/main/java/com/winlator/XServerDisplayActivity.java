@@ -690,6 +690,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
                 if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl");
+                guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
             } else {
@@ -759,7 +760,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     while (handoff) {
                         stage("Epic requested an update restart. Waiting for its replacement window.");
                         showEpicRestartWait(true);
-                        updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::logModified,
+                        updateResult = epicUpdate.awaitReplacement(60_000, epicStorefront::updateLogActivity,
                                 () -> {
                                     showEpicRestartWait(false);
                                     stage("Epic’s replacement launcher window opened.");
@@ -783,7 +784,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             runOnUiThread(() -> {
                 if (isFinishing() || isDestroyed() || epicUpdate.isCancelled()) return;
                 if (missingUpdateWindow) {
-                    LastRun.failAfterWindow(this, key, "Epic requested a restart. No replacement window appeared, and its launcher log was idle for 60 seconds." + details + memory);
+                    LastRun.failAfterWindow(this, key, "Epic requested a restart. No replacement window appeared, and its launcher and updater logs were idle for 60 seconds." + details + memory);
                     finish();
                 } else if (deviceFailedAfterUpdate) {
                     LastRun.failAfterWindow(this, key, "Epic’s replacement window closed. Its launcher log reported a graphics-device failure." + details + memory);

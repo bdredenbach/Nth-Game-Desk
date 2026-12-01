@@ -26,6 +26,8 @@ import com.winlator.xenvironment.RootFS;
 
 import java.io.File;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
@@ -38,7 +40,20 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         workingDirectory = directory;
         guestOutput = output;
     }
+    public interface CommandRunner {
+        int run(String... arguments) throws IOException, InterruptedException, TimeoutException;
+    }
+
+    public interface Preparation {
+        void run(CommandRunner command) throws InterruptedException;
+    }
+
+    private Preparation preparation;
+    private Thread preparationThread;
     private java.lang.Process child;
+
+    public void setPreparation(Preparation preparation) { this.preparation = preparation; }
+
     private Callback<String> report;
     private final ArrayDeque<String> outputTail = new ArrayDeque<>();
 
@@ -56,9 +71,13 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
                 extractBox64File();
                 copyDefaultBox64RCFile();
                 synchronized (outputTail) { outputTail.clear(); }
-                java.lang.Process started = execGuestProgram();
-                child = started;
-                new Thread(() -> waitForExit(started), "Windows process").start();
+                EnvVars environment = guestEnvironment();
+                if (preparation == null) {
+                    launchProgram(environment);
+                } else {
+                    preparationThread = new Thread(() -> prepareAndLaunch(environment), "Windows startup");
+                    preparationThread.start();
+                }
             } catch (IOException | RuntimeException error) {
                 if (report != null) report.call(error.toString());
                 if (terminationCallback != null) terminationCallback.call(-1);
@@ -69,6 +88,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     @Override
     public void stop() {
         synchronized (lock) {
+            if (preparationThread != null) {
+                preparationThread.interrupt();
+                preparationThread = null;
+            }
             if (child != null) {
                 java.lang.Process stopped = child;
                 child = null;
@@ -109,7 +132,51 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         this.box64Preset = box64Preset;
     }
 
-    private java.lang.Process execGuestProgram() throws IOException {
+    private void launchProgram(EnvVars variables) throws IOException {
+        java.lang.Process started = execGuestProgram(variables, guestArguments, guestOutput);
+        child = started;
+        new Thread(() -> waitForExit(started), "Windows process").start();
+    }
+
+    private void prepareAndLaunch(EnvVars variables) {
+        try {
+            preparation.run(arguments -> runPreparationCommand(variables, arguments));
+            synchronized (lock) {
+                if (preparationThread != Thread.currentThread()) return;
+                launchProgram(variables);
+                preparationThread = null;
+            }
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+        } catch (IOException | RuntimeException error) {
+            synchronized (lock) {
+                if (preparationThread != Thread.currentThread()) return;
+                preparationThread = null;
+            }
+            if (report != null) report.call(error.toString());
+            if (terminationCallback != null) terminationCallback.call(-1);
+        }
+    }
+
+    private int runPreparationCommand(EnvVars variables, String[] arguments)
+            throws IOException, InterruptedException, TimeoutException {
+        java.lang.Process helper;
+        synchronized (lock) {
+            if (preparationThread != Thread.currentThread()) throw new InterruptedException();
+            child = helper = execGuestProgram(variables, arguments, null);
+        }
+        try {
+            if (!helper.waitFor(30, TimeUnit.SECONDS)) throw new TimeoutException();
+            return helper.exitValue();
+        } finally {
+            synchronized (lock) {
+                if (helper.isAlive()) helper.destroyForcibly();
+                if (child == helper) child = null;
+            }
+        }
+    }
+
+    private EnvVars guestEnvironment() {
         RootFS rootFS = environment.getRootFS();
         File rootDir = rootFS.getRootDir();
 
@@ -131,12 +198,17 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         File shmDir = new File(rootDir, "/tmp/shm");
         if (!shmDir.isDirectory()) shmDir.mkdirs();
 
+        return envVars;
+    }
+
+    private java.lang.Process execGuestProgram(EnvVars envVars, String[] arguments, Callback<String> output) throws IOException {
+        File rootDir = environment.getRootFS().getRootDir();
         File box64 = new File(rootDir, "usr/local/bin/box64");
-        if (guestArguments != null) {
-            String[] command = new String[guestArguments.length + 1];
+        if (arguments != null) {
+            String[] command = new String[arguments.length + 1];
             command[0] = box64.getAbsolutePath();
-            System.arraycopy(guestArguments, 0, command, 1, guestArguments.length);
-            return ProcessHelper.start(command, envVars, workingDirectory, guestOutput);
+            System.arraycopy(arguments, 0, command, 1, arguments.length);
+            return ProcessHelper.start(command, envVars, workingDirectory, output);
         }
         String command = box64+" "+guestExecutable;
 

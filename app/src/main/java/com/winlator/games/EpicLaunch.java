@@ -7,6 +7,7 @@ import android.content.Intent;
 import com.winlator.container.Container;
 import com.winlator.core.EnvVars;
 import com.winlator.core.WineUtils;
+import com.winlator.xenvironment.components.GuestProgramLauncherComponent.CommandRunner;
 
 import java.io.File;
 import java.io.IOException;
@@ -14,9 +15,15 @@ import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
 import java.util.Locale;
 import java.util.Set;
+import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -105,6 +112,32 @@ public final class EpicLaunch {
     public String[] wineArguments() {
         if (openGl) return new String[]{"wine", executable, "-debuglogging", "-opengl"};
         return new String[]{"wine", executable, "-debuglogging"};
+    }
+
+    public void prepareUpdateService(CommandRunner command, Consumer<String> report) throws InterruptedException {
+        String helper = "EpicGamesUpdater.exe";
+        if (!new File(workingDirectory, helper).isFile()) return;
+        String path = executable.substring(0, executable.lastIndexOf('\\') + 1) + helper;
+        String operation = "check";
+        try {
+            report.accept("Checking the Epic Games Updater service.");
+            int status = command.run("wine", path, "queryinstallation");
+            if (status == 3) {
+                operation = "installation";
+                report.accept("Registering the Epic Games Updater service on the Windows drive.");
+                status = command.run("wine", path, "install");
+                if (status == 0) {
+                    operation = "verification";
+                    status = command.run("wine", path, "queryinstallation");
+                }
+            }
+            if (status == 0) report.accept("Epic Games Updater service ready.");
+            else report.accept("Epic updater service " + operation + " returned " + status + ". Continuing to the launcher.");
+        } catch (TimeoutException timeout) {
+            report.accept("Epic updater service " + operation + " timed out. Continuing to the launcher.");
+        } catch (IOException unavailable) {
+            report.accept("Could not run the Epic updater service " + operation + ". Continuing to the launcher.");
+        }
     }
 
     public String rendererName() {
@@ -221,8 +254,16 @@ public final class EpicLaunch {
             "(?im)^\\[([0-9.:\\-]+)\\][^\\r\\n]*?(?:Application: Restarting (?:elevated |application )"
                     + "|LogInit: Bootstrap shutdown: Set bShouldPrimeEms=true for restart)");
 
-    public long logModified() {
-        return logFile.lastModified();
+    public Map<String, List<Long>> updateLogActivity() {
+        Map<String, List<Long>> logs = new HashMap<>();
+        File[] files = logFile.getParentFile().listFiles((dir, name) -> name.equals(logFile.getName())
+                || (name.startsWith("EpicGamesUpdater-") && name.endsWith(".log")));
+        if (files != null) for (File file : files) {
+            BasicFileAttributes info = attributes(file);
+            if (info != null && info.isRegularFile())
+                logs.put(file.getName(), Arrays.asList(info.lastModifiedTime().toMillis(), info.size()));
+        }
+        return logs;
     }
 
     private File[] backupLogs() {

@@ -6,7 +6,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
-import java.util.function.LongSupplier;
+import java.util.function.Supplier;
+import java.util.Objects;
 
 /** Tracks Epic's display connections across the updater's process restart. */
 public final class EpicUpdateSession<T> {
@@ -63,16 +64,16 @@ public final class EpicUpdateSession<T> {
         notifyAll();
     }
 
-    public synchronized Result awaitReplacement(long timeoutMillis, LongSupplier logModified, Runnable onOpened) throws InterruptedException {
+    public synchronized <A> Result awaitReplacement(long timeoutMillis, Supplier<A> activity, Runnable onOpened) throws InterruptedException {
         originalExited = true;
-        long modified = logModified.getAsLong();
+        A previous = activity.get();
         long timeout = TimeUnit.MILLISECONDS.toNanos(timeoutMillis);
         long deadline = System.nanoTime() + timeout;
         while (replacements == handled && !cancelled) {
             long remaining = deadline - System.nanoTime();
-            long latest = logModified.getAsLong();
-            if (latest != modified) {
-                modified = latest;
+            A latest = activity.get();
+            if (!Objects.equals(latest, previous)) {
+                previous = latest;
                 deadline = System.nanoTime() + timeout;
                 remaining = timeout;
             }

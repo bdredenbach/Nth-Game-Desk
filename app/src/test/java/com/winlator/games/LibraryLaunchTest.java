@@ -419,6 +419,70 @@ public class LibraryLaunchTest {
         fail("Missing enabled button "+name);
     }
 
+    @Test public void epicRegistersOnlyAMissingUpdaterAndChecksItAgain() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files (x86)/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        EpicLaunch epic = new EpicLaunch(shadowOf(activity).getNextStartedActivity(),
+                new com.winlator.container.ContainerManager(activity).getContainerById(1));
+        java.util.List<String> commands = new java.util.ArrayList<>();
+        java.util.List<String> report = new java.util.ArrayList<>();
+        epic.prepareUpdateService(args -> { fail("No helper is installed"); return 0; }, report::add);
+        File helper = new File(client.getParentFile(), "EpicGamesUpdater.exe");
+        Files.write(helper.toPath(), steamProgram(true));
+        String path = "C:\\Program Files (x86)\\Epic Games\\Launcher\\Portal\\Binaries\\Win64\\EpicGamesUpdater.exe";
+        epic.prepareUpdateService(args -> {
+            assertEquals(3, args.length);
+            assertEquals("wine", args[0]);
+            assertEquals(path, args[1]);
+            commands.add(args[2]);
+            return commands.size() == 1 ? 3 : 0;
+        }, report::add);
+        assertEquals(java.util.Arrays.asList("queryinstallation", "install", "queryinstallation"), commands);
+        assertTrue(report.contains("Epic Games Updater service ready."));
+
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        File updaterLog = new File(logs, "EpicGamesUpdater-2026.12.1-0.10.21-14725678000369094609.log");
+        java.util.Map<?, ?> before = epic.updateLogActivity();
+        Files.write(new File(logs, "other.log").toPath(), new byte[]{1});
+        assertEquals(before, epic.updateLogActivity());
+        Files.write(updaterLog.toPath(), new byte[]{1});
+        java.util.Map<?, ?> opened = epic.updateLogActivity();
+        assertNotEquals(before, opened);
+        Files.write(updaterLog.toPath(), new byte[]{2}, java.nio.file.StandardOpenOption.APPEND);
+        assertNotEquals(opened, epic.updateLogActivity());
+        assertEquals(epic.updateLogActivity(), epic.updateLogActivity());
+
+        commands.clear();
+        report.clear();
+        epic.prepareUpdateService(args -> { commands.add(args[2]); return 0; }, report::add);
+        assertEquals(java.util.Collections.singletonList("queryinstallation"), commands);
+        assertTrue(report.contains("Epic Games Updater service ready."));
+
+        commands.clear();
+        report.clear();
+        epic.prepareUpdateService(args -> { commands.add(args[2]); return 12; }, report::add);
+        assertEquals(java.util.Collections.singletonList("queryinstallation"), commands);
+        assertTrue(report.toString(), report.toString().contains("check returned 12"));
+        commands.clear();
+        report.clear();
+        epic.prepareUpdateService(args -> { commands.add(args[2]); return commands.size() == 1 ? 3 : 7; }, report::add);
+        assertEquals(java.util.Arrays.asList("queryinstallation", "install"), commands);
+        assertTrue(report.toString(), report.toString().contains("installation returned 7"));
+        report.clear();
+        epic.prepareUpdateService(args -> { throw new java.util.concurrent.TimeoutException(); }, report::add);
+        assertTrue(report.toString(), report.toString().contains("timed out"));
+        try {
+            epic.prepareUpdateService(args -> { throw new InterruptedException(); }, report::add);
+            fail("Closing the session should stop preparation");
+        } catch (InterruptedException expected) { }
+    }
+
     @Test public void openingInstalledEpicStartsTheClientInItsDirectoryAndReportsEarlyExit() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));

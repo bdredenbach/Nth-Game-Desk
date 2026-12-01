@@ -302,12 +302,26 @@ public final class GameImport {
                 long root = (le(h,48,4)+1) << shift;
                 return Arrays.equals(bytes(r,root+80,16), MSI_CLASS);
             }
-            if (!lower.endsWith(".exe") || h[0]!='M' || h[1]!='Z') return false;
-            byte[] pe = bytes(r,le(h,60,4),26);
-            if (pe.length==0 || le(pe,0,4)!=0x4550 || (le(pe,22,2)&0x2002)!=2) return false;
-            long machine = le(pe,4,2), kind=le(pe,24,2);
-            return (machine==0x14c && kind==0x10b) || (machine==0x8664 && kind==0x20b);
+            return lower.endsWith(".exe") && peMachine(r, h, false) != 0;
         }
+    }
+
+    static boolean isWin64Image(File file) throws IOException {
+        try (RandomAccessFile r = new RandomAccessFile(file, "r")) {
+            return peMachine(r, bytes(r, 0, 64), true) == 0x8664;
+        }
+    }
+
+    private static int peMachine(RandomAccessFile r, byte[] header, boolean allowDll) throws IOException {
+        if (header.length != 64 || header[0] != 'M' || header[1] != 'Z') return 0;
+        byte[] pe = bytes(r, le(header, 60, 4), 26);
+        if (pe.length == 0 || le(pe, 0, 4) != 0x4550) return 0;
+        long flags = le(pe, 22, 2);
+        if ((flags & 2) == 0 || (!allowDll && (flags & 0x2000) != 0)) return 0;
+        int machine = (int) le(pe, 4, 2);
+        long kind = le(pe, 24, 2);
+        if (machine == 0x14c && kind == 0x10b) return machine;
+        return machine == 0x8664 && kind == 0x20b ? machine : 0;
     }
 
     private static boolean invalidComponent(String part) {

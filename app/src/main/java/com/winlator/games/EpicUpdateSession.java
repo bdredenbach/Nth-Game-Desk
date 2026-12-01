@@ -18,7 +18,18 @@ public final class EpicUpdateSession<T> {
     private final Set<Integer> replacementPids = new HashSet<>();
     private T original;
     private int originalPid;
+    private volatile boolean contentUpdated;
     private boolean originalExited;
+
+    public boolean hasContentUpdate() {
+        return contentUpdated;
+    }
+
+    public synchronized boolean firstContentUpdate(int windowId) {
+        if (cancelled || contentUpdated || !mappedWindows.containsKey(windowId)) return false;
+        contentUpdated = true;
+        return true;
+    }
     private int replacements;
     private int handled;
     private boolean cancelled;

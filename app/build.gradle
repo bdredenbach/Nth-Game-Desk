@@ -8,8 +8,8 @@ android {
         applicationId 'com.nthwinpc'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 26
-        versionName "0.1.25"
+        versionCode 32
+        versionName "0.1.31"
     }
 
     buildTypes {
@@ -49,6 +49,34 @@ android {
             path 'src/main/cpp/CMakeLists.txt'
         }
     }
+}
+
+// Extract the verified upstream archive with the same CMake used for the native build.
+abstract class PrepareEpicMesa extends DefaultTask {
+    @OutputDirectory abstract DirectoryProperty getAssetDirectory()
+    @InputFile abstract RegularFileProperty getScriptFile()
+    @Optional @InputFile abstract RegularFileProperty getArchiveFile()
+    @TaskAction void prepare() {
+        def sdkCmake = new File(project.android.sdkDirectory, 'cmake/3.22.1/bin/cmake' +
+                (System.getProperty('os.name').startsWith('Windows') ? '.exe' : ''))
+        project.exec {
+            executable sdkCmake.isFile() ? sdkCmake : 'cmake'
+            args "-Dasset_dir=${assetDirectory.get().asFile}", "-Dwork_dir=${temporaryDir}",
+                    "-Darchive=${archiveFile.asFile.orNull ?: ''}",
+                    "-Doffline=${project.gradle.startParameter.offline ? 'ON' : 'OFF'}",
+                    '-P', scriptFile.get().asFile
+        }
+    }
+}
+
+def epicMesaAssets = tasks.register('prepareEpicMesa', PrepareEpicMesa) {
+    assetDirectory.set(layout.buildDirectory.dir('generated/assets/epicMesa'))
+    scriptFile.set(rootProject.layout.projectDirectory.file('tools/prepare_epic_mesa.cmake'))
+    def archive = providers.gradleProperty('epicMesaArchive')
+    if (archive.isPresent()) archiveFile.set(rootProject.file(archive.get()))
+}
+androidComponents.onVariants(androidComponents.selector().all()) { variant ->
+    variant.sources.assets.addGeneratedSourceDirectory(epicMesaAssets, { it.assetDirectory })
 }
 
 dependencies {

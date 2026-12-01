@@ -24,7 +24,8 @@ public final class LastRun {
 
     public static synchronized void begin(Context context, String key, String file) {
         Context app = context.getApplicationContext();
-        String report = DateFormat.getDateTimeInstance().format(new Date()) + "\n" + Build.MODEL +
+        long now = System.currentTimeMillis();
+        String report = DateFormat.getDateTimeInstance().format(new Date(now)) + "\n" + Build.MODEL +
                 " · Android " + Build.VERSION.RELEASE + " · " + Os.sysconf(OsConstants._SC_PAGESIZE) +
                 "-byte pages\nRequested " + file;
         SharedPreferences saved = prefs(app);
@@ -33,10 +34,10 @@ public final class LastRun {
             String previous = saved.getString(key, "");
             if (openedEpicWindow(saved))
                 edit.putString(EPIC_WINDOW_REPORT, previous);
-            edit.putBoolean(EPIC_OPENED, false);
+            edit.putBoolean(EPIC_OPENED, false).putLong("epic-started", now).putLong("epic-last-event", now);
         }
         edit.putString(key, report).putString("pending", key)
-                .putLong("started", System.currentTimeMillis()).putInt("pid", Process.myPid()).remove("failed").remove("epicWindow").commit();
+                .putLong("started", now).putInt("pid", Process.myPid()).remove("failed").remove("epicWindow").commit();
         if (reporter == null) {
             Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
             reporter = (thread, error) -> {
@@ -67,7 +68,9 @@ public final class LastRun {
         String report = saved.getString(key, "");
         String line = event.length() > 1500 ? event.substring(0, 1500) : event;
         if (report.length() > 5000) report = report.substring(0, 900) + "\n…\n" + report.substring(report.length() - 2400);
-        saved.edit().putString(key, report + "\n" + line).commit();
+        SharedPreferences.Editor edit = saved.edit().putString(key, report + "\n" + line);
+        if (EpicClient.ID.equals(key) && saved.contains("epic-started")) edit.putLong("epic-last-event", System.currentTimeMillis());
+        edit.commit();
     }
 
     public static boolean isPending(Context context, String key) {
@@ -76,10 +79,10 @@ public final class LastRun {
     }
 
     /** Keep the process ID for Android exit history while the Epic updater owns the display. */
-    public static synchronized void epicWindowOpened(Context context) {
+    public static synchronized void epicWindowOpened(Context context, int width, int height) {
         SharedPreferences saved = prefs(context);
         if (EpicClient.ID.equals(saved.getString("pending", null)) && !saved.getBoolean("failed", false)) {
-            record(context, EpicClient.ID, "Epic launcher window opened");
+            record(context, EpicClient.ID, "Epic mapped a " + width + " × " + height + " launcher window.");
             saved.edit().putBoolean("epicWindow", true).putBoolean(EPIC_OPENED, true).commit();
         }
     }
@@ -93,7 +96,7 @@ public final class LastRun {
     public static synchronized void forget(Context context, String key) {
         clearPending(context, key);
         SharedPreferences.Editor edit = prefs(context).edit().remove(key);
-        if (EpicClient.ID.equals(key)) edit.remove(EPIC_WINDOW_REPORT).remove(EPIC_OPENED);
+        if (EpicClient.ID.equals(key)) edit.remove(EPIC_WINDOW_REPORT).remove(EPIC_OPENED).remove("epic-started").remove("epic-last-event");
         edit.apply();
     }
 
@@ -147,7 +150,7 @@ public final class LastRun {
             } catch (RuntimeException ignored) {}
         }
         if (pid != Process.myPid() && state.getBoolean("epicWindow", false))
-            record(context, key, "The Android session ended after Epic showed its launcher window.");
+            record(context, key, "The Android session ended after Epic mapped its launcher window.");
         clearPending(context, key);
         return read(context, key);
     }
@@ -162,6 +165,20 @@ public final class LastRun {
         SharedPreferences saved = prefs(context);
         if (openedEpicWindow(saved)) return "";
         return saved.getString(EPIC_WINDOW_REPORT, "");
+    }
+
+    /** Older builds shared the start timestamp across programs. Verify its report header before using it. */
+    static synchronized long[] epicLogInterval(Context context, String report) {
+        SharedPreferences saved = prefs(context);
+        if (report.isEmpty() || !report.equals(saved.getString(EpicClient.ID, ""))) return null;
+        if (saved.contains("epic-started")) {
+            long start = saved.getLong("epic-started", 0);
+            return new long[]{start, saved.getLong("epic-last-event", start)};
+        }
+        long start = saved.getLong("started", 0);
+        String header = report.substring(0, Math.max(0, report.indexOf('\n')));
+        if (start <= 0 || !DateFormat.getDateTimeInstance().format(new Date(start)).equals(header)) return null;
+        return new long[]{start, Math.min(System.currentTimeMillis(), start + EpicStartupLogs.STARTUP_MS)};
     }
 
     public static String read(Context context, String key) { return prefs(context).getString(key, ""); }

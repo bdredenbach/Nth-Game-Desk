@@ -120,22 +120,22 @@ public class LibraryLaunchTest {
     @Test public void epicReportsProcessLossAfterTheFirstWindowAndClearsOnNormalExit() {
         Context app = RuntimeEnvironment.getApplication();
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
-        LastRun.epicWindowOpened(app);
+        LastRun.epicWindowOpened(app, 614, 346);
         assertFalse(LastRun.isPending(app, EpicClient.ID));
         assertFalse(LastRun.hasFailure(app));
         app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
         assertTrue(LastRun.hasFailure(app));
         String report = LastRun.takeFailure(app);
-        assertTrue(report.contains("Epic launcher window opened"));
-        assertTrue(report.contains("ended after Epic showed"));
+        assertTrue(report.contains("Epic mapped a 614 × 346 launcher window."));
+        assertTrue(report.contains("ended after Epic mapped"));
         assertNull(LastRun.takeFailure(app));
         assertTrue(LastRun.previousEpicWindowReport(app).isEmpty());
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
         LastRun.fail(app, EpicClient.ID, "Second run failed the adapter test");
-        assertFalse(LastRun.takeFailure(app).contains("ended after Epic showed"));
+        assertFalse(LastRun.takeFailure(app).contains("ended after Epic mapped"));
         assertEquals(report, LastRun.previousEpicWindowReport(app));
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
-        LastRun.epicWindowOpened(app);
+        LastRun.epicWindowOpened(app, 614, 346);
         LastRun.clearPending(app, EpicClient.ID);
         app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
         assertFalse(LastRun.hasFailure(app));
@@ -586,7 +586,9 @@ public class LibraryLaunchTest {
         assertFalse(events.get(0).contains("private"));
         assertFalse(networkReport.contains("private.example"));
         attempt.observeWineOutput("0024:err:module:import_dll Library example.dll (which is needed by a private path) not found");
+        attempt.observeWineOutput("0024:err:module:import_dll Library D3D9.dll (which is needed by helper.exe) not found");
         String report = attempt.startupFailure(0);
+        assertTrue(report.contains("Wine could not load example.dll.\nWine could not load d3d9.dll."));
         assertTrue(report.contains("before showing its launcher window (exit status 0)"));
         assertTrue(report.contains("failed network request"));
         assertTrue(report.contains("example.dll"));
@@ -725,6 +727,184 @@ public class LibraryLaunchTest {
         assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
     }
 
+    @Test @Config(sdk=35) public void epicLastRunReadsLegacyLogsWithoutRelaunching() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        long start = System.currentTimeMillis() - 30000;
+        String report = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(start))
+                + "\nPixel 10\nEpic’s first process exited with status 137.";
+        android.content.SharedPreferences history = activity.getSharedPreferences("last-runs", Context.MODE_PRIVATE);
+        history.edit().putString(EpicClient.ID, report).putLong("started", start).commit();
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        String stamp = java.time.format.DateTimeFormatter.ofPattern("uuuu.MM.dd-HH.mm.ss:SSS", java.util.Locale.ROOT)
+                .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.ofEpochMilli(start + 4000));
+        Files.write(new File(logs, "EpicGamesLauncher.log").toPath(), ("[" + stamp + "][0]LogHttp: libcurl error: 6; SECRET").getBytes("UTF-8"));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Last run");
+        androidx.appcompat.app.AlertDialog dialog = null;
+        for (int i = 0; i < 200; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            dialog = (androidx.appcompat.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            if (dialog != null && dialog.isShowing() && dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL) != null
+                    && "Copy".contentEquals(dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).getText())) break;
+            Thread.sleep(10);
+        }
+        assertNotNull(dialog);
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        String copied = activity.getSystemService(android.content.ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString();
+        assertTrue(copied, copied.startsWith(report));
+        assertTrue(copied, copied.contains("+4 s · Epic HTTP request failed with curl code 6."));
+        assertFalse(copied.contains("SECRET"));
+        assertEquals(report, LastRun.read(activity, EpicClient.ID));
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        history.edit().putLong("started", start + 3600000L).commit();
+        assertNull(LastRun.epicLogInterval(activity, report));
+    }
+
+    @Test @Config(sdk=35) public void epicCanSkipTheSelfUpdateForOneSoftwareLaunch() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        File log = new File(logs, "EpicGamesLauncher.log");
+        String skipped = "LogSelfUpdateService: Running without self update.\n";
+        String requested = "LogWindows: FPlatformMisc::RequestExitWithStatus(1, 42, private-value)\n";
+        Files.write(log.toPath(), (skipped + requested).getBytes("UTF-8"));
+
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with software rendering (skip update once)");
+        Intent launch = null;
+        for (int i = 0; i < 300 && launch == null; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            if (launch == null) Thread.sleep(50);
+        }
+        assertNotNull(launch);
+        com.winlator.container.Container c = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch epic = new EpicLaunch(launch, c);
+        assertEquals(EpicLaunch.SOFTWARE, EpicLaunch.graphicsOption(launch));
+        assertArrayEquals(new String[]{"wine", com.winlator.core.WineUtils.unixToDOSPath(client.getPath(), c), "-debuglogging", "-noselfupdate"}, epic.wineArguments());
+        android.app.ActivityManager manager = activity.getSystemService(android.app.ActivityManager.class);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        memory.totalMem = 4096L << 20;
+        memory.availMem = 1200L << 20;
+        memory.lowMemory = true;
+        shadowOf(manager).setMemoryInfo(memory);
+        epic.sampleMemory(activity);
+        memory.availMem = 1800L << 20;
+        memory.lowMemory = false;
+        shadowOf(manager).setMemoryInfo(memory);
+        epic.sampleMemory(activity);
+        String memoryReport = epic.finishMemorySampling();
+        assertTrue(memoryReport.contains("2, lowest available 1200 MiB, low-memory flag observed."));
+        epic.sampleMemory(activity);
+        assertEquals(memoryReport, epic.finishMemorySampling());
+        assertEquals("", epic.updateLogs.summary());
+        Files.write(log.toPath(), (skipped + requested).getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        Files.move(log.toPath(), new File(logs, "EpicGamesLauncher-backup-1.log").toPath());
+        String report = epic.updateLogs.summary();
+        assertTrue(report.contains("confirmed it was running without self-update"));
+        assertTrue(report.contains("Windows exit request with status 42."));
+        assertFalse(report.contains("private-value"));
+        assertFalse(new EpicLaunch(new Intent(launch).putExtra(EpicLaunch.REPAIR_SERVICE_RUN, "repair"), c).skipSelfUpdate);
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        EpicLaunch normal = new EpicLaunch(shadowOf(activity).getNextStartedActivity(), c);
+        assertFalse(java.util.Arrays.asList(normal.wineArguments()).contains("-noselfupdate"));
+    }
+
+    @Test @Config(sdk=35) public void epicSoftwareRendererInstallsAndRestoresTheRealWin64Driver() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File store = new File(drive, "ProgramData/NthGameDesk/EpicMesa/26.3.1");
+        assertFalse(store.exists());
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with software rendering");
+        Intent launch = null;
+        for (int i = 0; i < 300 && launch == null; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            if (launch == null) Thread.sleep(50);
+        }
+        assertNotNull("The packaged renderer should install offline and launch from the shelf.", launch);
+        assertEquals(EpicLaunch.SOFTWARE, EpicLaunch.graphicsOption(launch));
+        assertNull(EpicLaunch.graphicsOption(new Intent(launch).putExtra("nth_game_id", "shelf-title")));
+        assertFalse(EpicLaunch.usesGladio(launch));
+        assertFalse(EpicLaunch.usesDxvk(launch));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch session = new EpicLaunch(launch, container);
+        assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
+        assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-noselfupdate"));
+        EnvVars env = new EnvVars("WINEDLLOVERRIDES=mscoree=d WINE_D3D_CONFIG=renderer=vulkan,csmt=3 MESA_GL_VERSION_OVERRIDE=3.1");
+        session.configureGraphicsEnvironment(env, activity.getCacheDir());
+        assertEquals("mscoree=d;opengl32=n,b", env.get("WINEDLLOVERRIDES"));
+        assertEquals("llvmpipe", env.get("GALLIUM_DRIVER"));
+        assertFalse(env.has("MESA_GL_VERSION_OVERRIDE"));
+        assertEquals("renderer=gl,csmt=3", env.get("WINE_D3D_CONFIG"));
+        java.util.List<String> events = new java.util.ArrayList<>();
+        session.observeWineOutput("trace:loaddll:build_module Loaded L\"C:\\private\\libgallium_wgl.dll\" at 1234: native", events::add);
+        assertEquals(java.util.Collections.singletonList("Wine loaded the Mesa software graphics driver."), events);
+        java.nio.file.Path gl = new File(client.getParentFile(), "opengl32.dll").toPath();
+        java.nio.file.Path gallium = new File(client.getParentFile(), "libgallium_wgl.dll").toPath();
+        session.observeWineOutput("00d0:00d4:trace:loaddll:build_module Loaded L\"C:\\private\\EpicWebHelper.exe\" at 0x123: native");
+        session.observeWineOutput("00d0:00ec:warn:d3d:wined3d_init Failed to create adapter.");
+        session.observeWineOutput("00d0:00ec:err:d3d:wined3d_context_gl_set_gl_context Fallback to backup window (dc 0x123) failed too, last error 0x6.");
+        session.observeWineOutput("err:wgl:example The rendering context failed");
+        session.observeWineOutput("00d0:00ec:err:seh:raise_exception Unhandled exception code c0000005 at private address");
+        String details = session.startupDetails();
+        assertTrue(details.contains("unhandled exception (0xc0000005)"));
+        assertTrue(details.contains("could not create a graphics adapter in EpicWebHelper.exe"));
+        assertTrue(details.contains("could not use its backup OpenGL window (Win32 error 0x6) in EpicWebHelper.exe"));
+        assertFalse(details.contains("private"));
+        assertFalse(details.contains("dc 0x123"));
+        java.nio.file.Path launcher = new File(drive, "Program Files/Epic Games/Launcher").toPath();
+        java.nio.file.Path overlay = Files.createDirectories(launcher.resolve("Portal/Extras/Overlay"));
+        java.nio.file.Path cef = Files.createDirectories(overlay.resolve("Win64"));
+        java.nio.file.Path engine = Files.createDirectories(launcher.resolve("Engine/Binaries/Win64"));
+        Files.write(overlay.resolve("EOSOverlayRenderer-Win64-Shipping.exe"), steamProgram(true));
+        Files.write(cef.resolve("libcef.dll"), steamProgram(true));
+        Files.write(engine.resolve("EpicWebHelper.exe"), steamProgram(true));
+        java.nio.file.Path mixed = Files.write(overlay.resolve("Win32.exe"), steamProgram(false));
+        java.nio.file.Path vendor = Files.write(cef.resolve("opengl32.dll"), new byte[]{1, 2, 3});
+        assertEquals(1, EpicSoftwareRenderer.configure(drive, client));
+        assertTrue(Files.isSameFile(gl, engine.resolve("opengl32.dll")));
+        assertFalse(Files.exists(overlay.resolve("libgallium_wgl.dll")));
+        assertFalse(Files.exists(cef.resolve("libgallium_wgl.dll")));
+        assertArrayEquals(new byte[]{1, 2, 3}, Files.readAllBytes(vendor));
+        Files.delete(mixed);
+        Files.delete(vendor);
+        assertEquals(3, EpicSoftwareRenderer.configure(drive, client));
+        assertTrue(Files.isSameFile(gl, overlay.resolve("opengl32.dll")));
+        assertTrue(Files.isSameFile(gallium, cef.resolve("libgallium_wgl.dll")));
+        Files.delete(engine.resolve("EpicWebHelper.exe"));
+        EpicSoftwareRenderer.configure(drive, null);
+        assertFalse(Files.isSymbolicLink(engine.resolve("opengl32.dll")));
+        assertFalse(Files.isSymbolicLink(overlay.resolve("libgallium_wgl.dll")));
+        assertFalse(Files.isSymbolicLink(cef.resolve("opengl32.dll")));
+        assertEquals(2, EpicSoftwareRenderer.configure(drive, client));
+        assertTrue(Files.isSameFile(gl, new File(store, "opengl32.dll").toPath()));
+        assertTrue(Files.isSameFile(gallium, new File(store, "libgallium_wgl.dll").toPath()));
+        EpicSoftwareRenderer.configure(drive, null);
+        Files.write(new File(store, "opengl32.dll").toPath(), new byte[]{42});
+        EpicSoftwareRenderer.prepare(drive, activity.getAssets());
+        EpicSoftwareRenderer.configure(drive, client);
+        EpicSoftwareRenderer.configure(drive, null);
+        assertFalse(Files.isSymbolicLink(gl));
+        Files.write(gallium, new byte[]{42});
+        assertThrows(IOException.class, () -> EpicSoftwareRenderer.configure(drive, client));
+        assertFalse(Files.isSymbolicLink(gl));
+        EpicSoftwareRenderer.configure(drive, null);
+        assertArrayEquals(new byte[]{42}, Files.readAllBytes(gallium));
+    }
+
     @Test public void epicDxvkProbeReportsOnlyFeatureLevelAndCurrentFailures() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
@@ -756,6 +936,9 @@ public class LibraryLaunchTest {
         assertTrue(epic.startupDetails().contains("No Epic DXVK graphics log"));
         Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_dxgi.log").toPath(), new byte[]{1});
         assertTrue(epic.startupDetails().contains("DXVK wrote a graphics log"));
+        direct.observeWineOutput("err: D3D11CoreCreateDevice: Requested feature level not supported private_token");
+        assertTrue(direct.startupDetails().contains("DXVK rejected the Direct3D feature levels"));
+        assertFalse(direct.startupDetails().contains("private_token"));
         Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_d3d11.log").toPath(),
                 "private_user D3D11CoreCreateDevice: Using feature level D3D_FEATURE_LEVEL_11_0".getBytes("UTF-8"));
         assertTrue(epic.startupDetails().contains("feature level 11.0"));

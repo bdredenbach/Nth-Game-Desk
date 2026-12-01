@@ -109,6 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.EpicLaunch;
+import com.winlator.games.EpicSoftwareRenderer;
 import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
 import com.winlator.xserver.XClient;
@@ -134,6 +135,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
+                    || activeLaunch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false) != launch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false)
                     || !Objects.equals(EpicLaunch.graphicsOption(activeLaunch), EpicLaunch.graphicsOption(launch))
                     || !Objects.equals(activeLaunch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN), launch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN))
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
@@ -292,6 +294,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
+            } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()))) {
+                dxwrapper = DXWrappers.WINED3D;
+                dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=gl";
             } else if (EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(getIntent()))) {
                 dxwrapper = DXWrappers.WINED3D;
                 dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=vulkan";
@@ -347,6 +352,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onUpdateWindowContent(Window window) {
                 if (window.id == frameRatingWindowId) frameRating.update();
+                if (storefront && !epicUpdate.hasContentUpdate()) {
+                    for (Window ancestor = window; ancestor != null; ancestor = ancestor.getParent()) {
+                        if (epicUpdate.firstContentUpdate(ancestor.id)) {
+                            stage("The X server received a content update for Epic’s launcher window.");
+                            break;
+                        }
+                    }
+                }
             }
 
             private boolean reportedWindow;
@@ -381,7 +394,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (reportedWindow) return;
                 String key = getIntent().getStringExtra("nth_game_id");
                 if (storefront) {
-                    LastRun.epicWindowOpened(XServerDisplayActivity.this);
+                    LastRun.epicWindowOpened(XServerDisplayActivity.this, window.getWidth(), window.getHeight());
                     EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
                 } else {
                     LastRun.record(XServerDisplayActivity.this, key, "First Windows window · " + windowClass);
@@ -668,6 +681,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         boolean containerDataChanged = false;
 
         stage("Checking the Windows drive");
+        boolean software = EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()));
+        try {
+            int helpers = EpicSoftwareRenderer.configure(new File(container.getRootDir(), ".wine/drive_c"),
+                    software ? new File(getIntent().getStringExtra("exec_path")) : null);
+            if (software) stage("Mesa prepared for the launcher and " + helpers + " additional 64-bit Epic folders.");
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("Could not prepare Epic’s graphics libraries. " + error.getMessage(), error);
+        }
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
             applyGeneralPatches(container);
@@ -746,6 +767,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     stage("Running Epic’s update installer in the foreground after service installer exit 777006.");
                 } else {
                     stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
+                    if (epicStorefront.skipSelfUpdate) stage("Requesting that Epic skip its self-update for this launch.");
                     guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 }
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
@@ -828,7 +850,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             boolean handoff = false;
             EpicUpdateSession.Result updateResult = null;
             if (epicStorefront != null) {
+                String memorySamples = epicStorefront.finishMemorySampling();
                 stage("Epic’s first process exited with status " + status + ".");
+                if (status == 137 && !memorySamples.isEmpty()) stage(memorySamples);
                 try {
                     handoff = epicUpdate.awaitRestart(5_000, () -> epicStorefront.replacementStarted()
                             || epicStorefront.restartRequests() > 0);
@@ -884,7 +908,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     LastRun.fail(this, key, result + memory);
                     finish();
                 } else if (epicStorefront != null && status != 0 && !updateClosed) {
-                    LastRun.failAfterWindow(this, key, "Epic exited after showing its launcher window (exit status " + status + ")." + details + memory);
+                    String windowReport = "Epic exited after mapping its launcher window (exit status " + status + ").";
+                    if (!epicUpdate.hasContentUpdate()) windowReport += "\nNo window-content update was observed after mapping.";
+                    LastRun.failAfterWindow(this, key, windowReport + details + memory);
                     finish();
                 } else {
                     String result = updateClosed ? "Epic’s replacement launcher closed its display connection."
@@ -917,7 +943,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         wincomponents = null;
         if (epicStorefront != null && !startup.isShutdown()) {
             startup.scheduleWithFixedDelay(() -> {
-                if (!epicUpdate.isCancelled()) epicStorefront.recordUpdateResult(this::stage);
+                if (!epicUpdate.isCancelled()) {
+                    if (epicStorefront.repairServiceRun == null) epicStorefront.sampleMemory(this);
+                    epicStorefront.recordUpdateResult(this::stage);
+                }
             }, 2, 3, TimeUnit.SECONDS);
         }
 

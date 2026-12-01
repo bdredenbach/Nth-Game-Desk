@@ -129,6 +129,11 @@ public class LibraryLaunchTest {
         assertTrue(report.contains("Epic launcher window opened"));
         assertTrue(report.contains("ended after Epic showed"));
         assertNull(LastRun.takeFailure(app));
+        assertTrue(LastRun.previousEpicWindowReport(app).isEmpty());
+        LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
+        LastRun.fail(app, EpicClient.ID, "Second run failed the adapter test");
+        assertFalse(LastRun.takeFailure(app).contains("ended after Epic showed"));
+        assertEquals(report, LastRun.previousEpicWindowReport(app));
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
         LastRun.epicWindowOpened(app);
         LastRun.clearPending(app, EpicClient.ID);
@@ -572,6 +577,13 @@ public class LibraryLaunchTest {
         String networkReport = attempt.startupDetails();
         assertTrue(networkReport.contains("online service reported a connection failure"));
         assertTrue(networkReport.contains("libcurl code 6"));
+        java.util.List<String> events = new java.util.ArrayList<>();
+        String request = "LogHttp: Warning: request failed, libcurl error: 60 https://private.example/?token=x";
+        attempt.observeWineOutput(request, events::add);
+        attempt.observeWineOutput(request, events::add);
+        assertEquals(1, events.size());
+        assertTrue(events.get(0).contains("libcurl code 60, certificate verification failed"));
+        assertFalse(events.get(0).contains("private"));
         assertFalse(networkReport.contains("private.example"));
         attempt.observeWineOutput("0024:err:module:import_dll Library example.dll (which is needed by a private path) not found");
         String report = attempt.startupFailure(0);
@@ -602,6 +614,8 @@ public class LibraryLaunchTest {
         String graphics = attempt.startupDetails();
         assertTrue(graphics.contains("wined3d_device_init_3d (0x80004005)"));
         assertTrue(graphics.contains("init_vulkan_format_info (VK_ERROR_FORMAT_NOT_SUPPORTED)"));
+        attempt.observeWineOutput("00f0:warn:d3d:wined3d_device_init Failed to create command stream.");
+        assertTrue(attempt.startupDetails().contains("could not create its graphics command stream"));
         Files.write(log.toPath(), "Failed to create device [0x887A0004] user@example.com".getBytes("UTF-8"));
         assertTrue(attempt.startupDetails().contains("0x887a0004"));
         assertFalse(attempt.startupDetails().contains("user@example.com"));
@@ -722,6 +736,15 @@ public class LibraryLaunchTest {
         choose(latestDialog(), "Open Epic with Gladio + DXVK");
         Intent launch = shadowOf(activity).getNextStartedActivity();
         assertTrue(EpicLaunch.usesDxvk(launch));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with Direct3D (DXVK)");
+        Intent directIntent = shadowOf(activity).getNextStartedActivity();
+        assertTrue(EpicLaunch.usesDxvk(directIntent));
+        assertFalse(directIntent.getBooleanExtra(EpicLaunch.OPENGL, true));
+        EpicLaunch direct = new EpicLaunch(directIntent, container);
+        assertFalse(java.util.Arrays.asList(direct.wineArguments()).contains("-opengl"));
+        assertEquals("Direct3D over DXVK", direct.rendererName());
+        assertEquals(direct.rendererName(), EpicLaunch.rendererName(directIntent));
         assertFalse(EpicLaunch.usesDxvk(new Intent(launch).putExtra("nth_installer", true)));
         EpicLaunch epic = new EpicLaunch(launch, container);
         assertEquals("OpenGL (Gladio) + DXVK", epic.rendererName());
@@ -737,6 +760,10 @@ public class LibraryLaunchTest {
                 "private_user D3D11CoreCreateDevice: Using feature level D3D_FEATURE_LEVEL_11_0".getBytes("UTF-8"));
         assertTrue(epic.startupDetails().contains("feature level 11.0"));
         assertFalse(epic.startupDetails().contains("private_user"));
+        Files.write(new File(activity.getCacheDir(), "EpicGamesLauncher_dxgi.log").toPath(),
+                "err: Required Vulkan extension VK_TEST_example not supported private_token".getBytes("UTF-8"));
+        assertTrue(epic.startupDetails().contains("missing Vulkan extension VK_TEST_example"));
+        assertFalse(epic.startupDetails().contains("private_token"));
         File log = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs/EpicGamesLauncher.log");
         Files.createDirectories(log.getParentFile().toPath());
         Files.write(log.toPath(), "Failed to create device [0x80004005]".getBytes("UTF-8"));

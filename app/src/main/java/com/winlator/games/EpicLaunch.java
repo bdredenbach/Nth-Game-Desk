@@ -83,6 +83,8 @@ public final class EpicLaunch {
     private final boolean dxvk;
     private File dxvkLog;
     private volatile String dxvkFeature;
+    private volatile String dxvkFailure;
+    private static final Pattern DXVK_EXTENSION = Pattern.compile("Required Vulkan extension (VK_[A-Za-z0-9_]{1,96}) not supported");
     private static final Pattern DXVK_FEATURE = Pattern.compile("Using feature level D3D_FEATURE_LEVEL_([0-9]{1,2})_([0-9])\\b");
     private final Set<Object> restartingLogs = new HashSet<>();
     private final String executable;
@@ -91,13 +93,15 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private volatile boolean wineCommandStreamFailed;
     private volatile String firstWineDeviceError;
     private volatile String lastWineDeviceError;
     private static final Pattern GRAPHICS_RESULT = Pattern.compile("\\b(VK_ERROR_[A-Z0-9_]{1,64}|0x[0-9a-fA-F]{8})\\b");
     private static final Pattern WINE_DEVICE_ERROR = Pattern.compile(
-            "(?:err|warn):(?:d3d|d3d11|vulkan):([a-zA-Z0-9_]{1,90}) [^\\r\\n]*?(?:failed|could not|not supported|unsupported)", Pattern.CASE_INSENSITIVE);
+            "(?:err|warn):(?:d3d|d3d11|dxgi|vulkan):([a-zA-Z0-9_]{1,90}) [^\\r\\n]*?(?:failed|could not|not supported|unsupported)", Pattern.CASE_INSENSITIVE);
     private volatile boolean epicConnectionFailed;
     private volatile String epicCurlError;
+    private final Set<String> reportedNetworkEvents = new HashSet<>();
     private volatile boolean resolverThreadFailed;
     private static final Pattern CURL_ERROR = Pattern.compile("libcurl error: ([0-9]{1,3})\\b");
     private static final String GENERIC_GL_ERROR = "Wine reported an OpenGL context or rendering error.";
@@ -187,7 +191,7 @@ public final class EpicLaunch {
     }
 
     private static boolean usesOpenGl(String option, Intent launch) {
-        return GLADIO.equals(option) || DXVK.equals(option) || launch.getBooleanExtra(OPENGL, true);
+        return GLADIO.equals(option) || launch.getBooleanExtra(OPENGL, true);
     }
 
     public String rendererName() {
@@ -195,7 +199,7 @@ public final class EpicLaunch {
     }
 
     private static String rendererName(String graphicsOption, boolean openGl) {
-        if (DXVK.equals(graphicsOption)) return "OpenGL (Gladio) + DXVK";
+        if (DXVK.equals(graphicsOption)) return openGl ? "OpenGL (Gladio) + DXVK" : "Direct3D over DXVK";
         if (WINE_VULKAN.equals(graphicsOption)) return openGl ? "OpenGL (Gladio) + WineD3D Vulkan" : "Direct3D over WineD3D Vulkan";
         if (GLADIO.equals(graphicsOption)) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
@@ -240,36 +244,82 @@ public final class EpicLaunch {
     }
 
     private String dxvkDetails() {
-        if (dxvkLog != null && dxvkLog.isFile()) {
-            try (RandomAccessFile log = new RandomAccessFile(dxvkLog, "r")) {
-                long end = log.length();
-                int count = (int)Math.min(end, 32_768);
-                byte[] tail = new byte[count];
-                log.seek(end - count);
-                log.readFully(tail);
-                Matcher feature = DXVK_FEATURE.matcher(new String(tail, StandardCharsets.UTF_8));
-                while (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
-            } catch (IOException ignored) { /* An updater can rotate its graphics log. */ }
+        boolean wroteLog = false;
+        if (dxvkLog != null) {
+            for (File file : new File[]{dxvkLog, new File(dxvkLog.getParentFile(), "EpicGamesLauncher_dxgi.log")}) {
+                if (!file.isFile() || file.length() == 0) continue;
+                wroteLog = true;
+                try (RandomAccessFile log = new RandomAccessFile(file, "r")) {
+                    long end = log.length();
+                    byte[] tail = new byte[(int)Math.min(end, 32_768)];
+                    log.seek(end - tail.length);
+                    log.readFully(tail);
+                    observeDxvk(new String(tail, StandardCharsets.UTF_8));
+                } catch (IOException ignored) { /* Epic can rotate either log during a restart. */ }
+            }
         }
+        String result = dxvkFailure == null ? "" : dxvkFailure + "\n";
         if (dxvkFeature != null)
-            return "DXVK reported Direct3D feature level " + dxvkFeature + " during this session.\n";
-        if (dxvkLog != null && (dxvkLog.length() > 0 || new File(dxvkLog.getParentFile(), "EpicGamesLauncher_dxgi.log").length() > 0))
-            return "DXVK wrote a graphics log but has not reported a Direct3D feature level.\n";
+            return result + "DXVK reported Direct3D feature level " + dxvkFeature + " during this session.\n";
+        if (!wroteLog && dxvkFailure != null) return result;
+        if (wroteLog)
+            return result + "DXVK wrote a graphics log but has not reported a Direct3D feature level.\n";
         return "No Epic DXVK graphics log or Direct3D feature level was observed.\n";
     }
 
+    private void observeDxvk(String text) {
+        Matcher feature = DXVK_FEATURE.matcher(text);
+        while (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
+        Matcher extension = DXVK_EXTENSION.matcher(text);
+        if (extension.find()) dxvkFailure = "DXVK reported missing Vulkan extension " + extension.group(1) + ".";
+        else if (dxvkFailure == null && text.contains("DxvkAdapter: Failed to create device"))
+            dxvkFailure = "DXVK could not create the Vulkan device.";
+        else if (dxvkFailure == null && text.contains("DxvkInstance: Failed to create instance"))
+            dxvkFailure = "DXVK could not create the Vulkan instance.";
+    }
+
     public void observeWineOutput(String line) {
+        observeWineOutput(line, null);
+    }
+
+    private static String curlSummary(String code) {
+        String cause;
+        switch (code) {
+            case "6": cause = "hostname lookup failed"; break;
+            case "7": cause = "could not connect to the host or proxy"; break;
+            case "28": cause = "the request timed out"; break;
+            case "35": cause = "TLS negotiation failed"; break;
+            case "60": cause = "certificate verification failed"; break;
+            default: cause = "the request failed";
+        }
+        return "Epic’s network request failed (libcurl code " + code + ", " + cause + ").";
+    }
+
+    private synchronized void recordNetworkEvent(String event, Consumer<String> report) {
+        if (report != null && reportedNetworkEvents.size() < 12 && reportedNetworkEvents.add(event))
+            report.accept(event);
+    }
+
+    public void observeWineOutput(String line, Consumer<String> report) {
         // The bootstrap and replacement can rotate separate logs. Retain only fixed messages and codes.
-        if (line.contains("LogOnline:") && line.contains("OSS: Connection to the server failed")) epicConnectionFailed = true;
+        if (line.contains("OSS:") && line.contains("Connection to the server failed")) {
+            epicConnectionFailed = true;
+            recordNetworkEvent("Epic’s online service reported a connection failure.", report);
+        }
         if (line.contains("LogHttp:") && line.contains("getaddrinfo() thread failed to start")) resolverThreadFailed = true;
         if (line.contains("LogHttp:") && line.contains("libcurl error:")) {
             Matcher curl = CURL_ERROR.matcher(line);
-            if (curl.find()) epicCurlError = curl.group(1);
+            if (curl.find()) {
+                epicCurlError = curl.group(1);
+                recordNetworkEvent(curlSummary(curl.group(1)), report);
+            }
         }
-        if (dxvk && line.contains("D3D11CoreCreateDevice:")) {
-            Matcher feature = DXVK_FEATURE.matcher(line);
-            if (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
-        }
+        if (dxvk && (line.contains("D3D11CoreCreateDevice:") || line.contains("DxvkAdapter:")
+                || line.contains("Required Vulkan extension") || line.contains("DxvkInstance:"))) observeDxvk(line);
+        // Wine lists many optional formats at warning level even on a working adapter.
+        if (line.contains("warn:d3d:init_vulkan_format_info Unsupported format ")) return;
+        if (line.contains("warn:d3d:wined3d_device_init Failed to create command stream."))
+            wineCommandStreamFailed = true;
         Matcher device = WINE_DEVICE_ERROR.matcher(line);
         if (device.find()) {
             Matcher result = GRAPHICS_RESULT.matcher(line);
@@ -306,8 +356,9 @@ public final class EpicLaunch {
     public String startupDetails() {
         String result = epicConnectionFailed ? "Epic’s online service reported a connection failure during this run.\n" : "";
         if (resolverThreadFailed) result += "Epic could not start its network lookup thread.\n";
-        if (epicCurlError != null) result += "Epic logged a failed network request (libcurl code " + epicCurlError + ").\n";
+        if (epicCurlError != null) result += curlSummary(epicCurlError) + "\n";
         if (wineError != null) result += wineError + "\n";
+        if (wineCommandStreamFailed) result += "WineD3D could not create its graphics command stream.\n";
         String first = firstWineDeviceError, last = lastWineDeviceError;
         if (first != null) result += first + "\n";
         if (last != null && !last.equals(first)) result += last + "\n";
@@ -447,7 +498,7 @@ public final class EpicLaunch {
         if (value.contains("getaddrinfo() thread failed to start"))
             report.append("Epic’s launcher log reported that its network lookup thread could not start.\n");
         Matcher curl = CURL_ERROR.matcher(value);
-        if (curl.find()) report.append("Epic’s launcher log recorded libcurl code ").append(curl.group(1)).append(".\n");
+        if (curl.find()) report.append(curlSummary(curl.group(1))).append('\n');
         if (value.contains("oss: connection to the server failed"))
             report.append("Epic’s online service reported a connection failure.\n");
         if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))

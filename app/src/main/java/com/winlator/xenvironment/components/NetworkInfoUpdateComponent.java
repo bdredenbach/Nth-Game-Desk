@@ -29,6 +29,15 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
             "account-public-service-prod03.ol.epicgames.com", "account-public-service-prod.ak.epicgames.com",
             "launcher-public-service-prod06.ol.epicgames.com", "launcher-public-service-prod.ak.epicgames.com"
     };
+    // Sign-in web views and service checks listed in Portal/SysFiles/{NamedBaseUrls.json,Engine.ini}.
+    private static final String[] SIGN_IN_SERVICES = {
+            "accounts.epicgames.com", "accounts.launcher-website-prod07.ol.epicgames.com",
+            "www.epicgames.com", "epicgames.com", "launcher.store.epicgames.com", "store.epicgames.com",
+            "lightswitch-public-service-prod06.ol.epicgames.com", "lightswitch-public-service-prod.ak.epicgames.com",
+            "launcherwaitingroom-public-service-prod06.ol.epicgames.com", "launcherwaitingroom-public-service-prod.ak.epicgames.com",
+            "api.epicgames.dev"
+    };
+
     interface Lookup {
         InetAddress[] addresses(String host) throws UnknownHostException;
     }
@@ -43,6 +52,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     private int generation;
     private String localHosts;
     private String lastReport;
+    private String lastSignInReport;
 
     public NetworkInfoUpdateComponent() { this(null); }
 
@@ -76,6 +86,8 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         active = network;
         properties = link;
         int current = ++generation;
+        lastSignInReport = null;
+        lastReport = null;
         if (refresh != null) refresh.cancel(false);
         updateIFAddrsFile(networkHelper.getIFAddresses());
         String ip = networkHelper.getIPv4Address();
@@ -94,18 +106,45 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         StringBuilder entries = new StringBuilder();
         int found = resolveServices(network::getAllByName, entries);
         synchronized (this) {
-            if (connectivity == null || generation != current || !network.equals(connectivity.getActiveNetwork())) return;
+            if (!isCurrent(network, current)) return;
+            // Publish the bootstrap addresses on the first pass before slower web-service lookups.
+            // On later passes keep the complete previous snapshot until its replacement is ready.
+            if (lastSignInReport == null && !writeHosts(localHosts + entries)) {
+                report("Game Desk could not publish Android’s Epic DNS results to Wine.");
+                return;
+            }
+        }
+        int web = resolveSignInServices(network::getAllByName, entries);
+        synchronized (this) {
+            if (!isCurrent(network, current)) return;
             if (!writeHosts(localHosts + entries)) {
                 report("Game Desk could not publish Android’s Epic DNS results to Wine.");
                 return;
             }
             report("Android resolved " + found + " of " + EPIC_SERVICES.length + " Epic account and launcher service names for Wine.");
+            String webReport = "Android resolved " + web + " of " + SIGN_IN_SERVICES.length + " Epic sign-in and storefront names for Wine.";
+            if (!webReport.equals(lastSignInReport)) {
+                lastSignInReport = webReport;
+                epicReport.accept(webReport);
+            }
         }
     }
 
+    private boolean isCurrent(Network network, int current) {
+        return connectivity != null && generation == current && network.equals(connectivity.getActiveNetwork());
+    }
+
     static int resolveServices(Lookup lookup, StringBuilder entries) {
+        return resolveServices(lookup, entries, EPIC_SERVICES);
+    }
+
+    static int resolveSignInServices(Lookup lookup, StringBuilder entries) {
+        return resolveServices(lookup, entries, SIGN_IN_SERVICES);
+    }
+
+    private static int resolveServices(Lookup lookup, StringBuilder entries, String[] hosts) {
         int found = 0;
-        for (String host : EPIC_SERVICES) {
+        for (String host : hosts) {
             try {
                 InetAddress[] addresses = lookup.addresses(host);
                 for (InetAddress address : addresses)

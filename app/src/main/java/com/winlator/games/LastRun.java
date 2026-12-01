@@ -15,6 +15,8 @@ import java.util.Date;
 
 public final class LastRun {
     private static Thread.UncaughtExceptionHandler reporter;
+    private static final String EPIC_OPENED = "epic-current-run-opened";
+    private static final String EPIC_WINDOW_REPORT = "epic-last-window-report";
 
     private static SharedPreferences prefs(Context context) {
         return context.getSharedPreferences("last-runs", Context.MODE_PRIVATE);
@@ -25,7 +27,15 @@ public final class LastRun {
         String report = DateFormat.getDateTimeInstance().format(new Date()) + "\n" + Build.MODEL +
                 " · Android " + Build.VERSION.RELEASE + " · " + Os.sysconf(OsConstants._SC_PAGESIZE) +
                 "-byte pages\nRequested " + file;
-        prefs(app).edit().putString(key, report).putString("pending", key)
+        SharedPreferences saved = prefs(app);
+        SharedPreferences.Editor edit = saved.edit();
+        if (EpicClient.ID.equals(key)) {
+            String previous = saved.getString(key, "");
+            if (openedEpicWindow(saved))
+                edit.putString(EPIC_WINDOW_REPORT, previous);
+            edit.putBoolean(EPIC_OPENED, false);
+        }
+        edit.putString(key, report).putString("pending", key)
                 .putLong("started", System.currentTimeMillis()).putInt("pid", Process.myPid()).remove("failed").remove("epicWindow").commit();
         if (reporter == null) {
             Thread.UncaughtExceptionHandler previous = Thread.getDefaultUncaughtExceptionHandler();
@@ -70,7 +80,7 @@ public final class LastRun {
         SharedPreferences saved = prefs(context);
         if (EpicClient.ID.equals(saved.getString("pending", null)) && !saved.getBoolean("failed", false)) {
             record(context, EpicClient.ID, "Epic launcher window opened");
-            saved.edit().putBoolean("epicWindow", true).commit();
+            saved.edit().putBoolean("epicWindow", true).putBoolean(EPIC_OPENED, true).commit();
         }
     }
 
@@ -82,7 +92,9 @@ public final class LastRun {
 
     public static synchronized void forget(Context context, String key) {
         clearPending(context, key);
-        prefs(context).edit().remove(key).apply();
+        SharedPreferences.Editor edit = prefs(context).edit().remove(key);
+        if (EpicClient.ID.equals(key)) edit.remove(EPIC_WINDOW_REPORT).remove(EPIC_OPENED);
+        edit.apply();
     }
 
     public static synchronized void fail(Context context, String key, String detail) {
@@ -138,6 +150,18 @@ public final class LastRun {
             record(context, key, "The Android session ended after Epic showed its launcher window.");
         clearPending(context, key);
         return read(context, key);
+    }
+
+    private static boolean openedEpicWindow(SharedPreferences saved) {
+        if (saved.contains(EPIC_OPENED)) return saved.getBoolean(EPIC_OPENED, false);
+        // Reports saved by earlier APKs used only the window milestone in the text.
+        return saved.getString(EpicClient.ID, "").contains("\nEpic launcher window opened");
+    }
+
+    public static String previousEpicWindowReport(Context context) {
+        SharedPreferences saved = prefs(context);
+        if (openedEpicWindow(saved)) return "";
+        return saved.getString(EPIC_WINDOW_REPORT, "");
     }
 
     public static String read(Context context, String key) { return prefs(context).getString(key, ""); }

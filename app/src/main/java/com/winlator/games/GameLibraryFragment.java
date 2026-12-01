@@ -285,11 +285,14 @@ public final class GameLibraryFragment extends Fragment {
             choices.add("Open Epic with Gladio + DXVK");
             choices.add("Open Epic with WineD3D Vulkan");
             choices.add("Open Epic with Direct3D over Vulkan");
+            choices.add("Open Epic with Direct3D (DXVK)");
             if (EpicLaunch.pendingRepair(requireContext(), driveC(c)) != null) choices.add("Finish pending Epic update");
             choices.add("Add installed game to shelf");
         }
         String last=LastRun.read(requireContext(),EpicClient.ID);
         if (!last.isEmpty()) choices.add("Last run");
+        String previousWindow = LastRun.previousEpicWindowReport(requireContext());
+        if (!previousWindow.isEmpty()) choices.add("Last run that opened a window");
         new AlertDialog.Builder(requireContext()).setTitle("Epic Games Store · experimental")
                 .setItems(choices.toArray(new String[0]),(d,i)->{
                     switch(choices.get(i)) {
@@ -299,6 +302,7 @@ public final class GameLibraryFragment extends Fragment {
                         case "Open Epic with OpenGL": openEpic(c, client, true, null); break;
                         case "Open Epic with Gladio": openEpic(c, client, true, EpicLaunch.GLADIO); break;
                         case "Open Epic with Gladio + DXVK": openEpic(c, client, true, EpicLaunch.DXVK); break;
+                        case "Open Epic with Direct3D (DXVK)": openEpic(c, client, false, EpicLaunch.DXVK); break;
                         case "Open Epic with Direct3D over Vulkan": openEpic(c, client, false, EpicLaunch.WINE_VULKAN); break;
                         case "Open Epic with WineD3D Vulkan": openEpic(c, client, true, EpicLaunch.WINE_VULKAN); break;
                         case "Finish pending Epic update":
@@ -307,6 +311,7 @@ public final class GameLibraryFragment extends Fragment {
                             else openEpic(c, client, true, EpicLaunch.WINE_VULKAN, run);
                             break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
+                        case "Last run that opened a window": showReport("Epic run that opened a window",previousWindow); break;
                         default: showReport("Epic last run",last);
                     }
                 }).setNegativeButton("Close",null).show();

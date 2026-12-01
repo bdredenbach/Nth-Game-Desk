@@ -749,9 +749,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 }
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
-                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl,err+d3d,warn+d3d11,err+vulkan");
+                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl,warn+d3d,warn+dxgi,warn+d3d11,err+vulkan");
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
-                        epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
+                        epicStorefront.workingDirectory, line -> epicStorefront.observeWineOutput(line, this::stage));
             } else {
                 String desktopName = shortcut != null || getIntent().hasExtra("exec_path") ? "nogui" : "shell";
                 String guestExecutable = "wine explorer /desktop="+desktopName+","+xServer.screenInfo+" "+getWineStartCommand();

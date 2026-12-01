@@ -29,5 +29,16 @@ public class EpicServiceNamesTest {
             assertTrue(entries.toString().contains(ipv4.getHostAddress() + "\t" + host + "\n"));
             assertTrue(entries.toString().contains(ipv6.getHostAddress() + "\t" + host + "\n"));
         }
+        requested.clear();
+        int signIn = NetworkInfoUpdateComponent.resolveSignInServices(host -> {
+            assertTrue(requested.add(host));
+            if (host.startsWith("lightswitch-")) throw new UnknownHostException();
+            return new InetAddress[]{ipv4};
+        }, entries);
+        assertEquals(requested.size() - 2, signIn);
+        assertTrue(entries.toString().contains("\taccounts.epicgames.com\n"));
+        assertTrue(entries.toString().contains("\tlauncher.store.epicgames.com\n"));
+        assertTrue(entries.toString().contains("\tlauncher-public-service-prod06.ol.epicgames.com\n"));
+        assertFalse(entries.toString().contains("lightswitch-"));
     }
 }

@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.29
+# Nth Game Desk 0.1.30
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -66,7 +66,11 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
+**Epic → Last run** also reads saved Windows diagnostics on the device. It checks timestamped startup entries from the launcher and Chromium browser logs, including rotated logs, and looks for an Unreal crash report written during the interval. Copy includes fixed descriptions and recognized error codes. For a run saved by 0.1.29, it can inspect the first two minutes when the saved start timestamp matches the Epic report. New runs use their recorded timestamps within that limit.
+
 ## Verification
+
+The 0.1.29 Pixel 10 recording showed the Epic splash and then a black display before Game Desk returned to the shelf. Epic confirmed the self-update skip and loaded its web browser helper. A 1034 × 697 window received content before process exit 137. Four Android samples had a minimum of 1073 MiB available and a clear low-memory flag. An interactive sign-in and the cause of the exit remain unverified.
 
 On the Pixel 10 with 0.1.28, the foreground installer confirmed result 0. A subsequent software-rendered launch recorded installer result 0 again, selected a Direct3D 11 adapter, updated a 1034 × 697 window and exited with status 137. Version 0.1.29 lets the user compare that attempt with a single launch of the installed client that skips self-update. Last run distinguishes requesting that option from Epic confirming it. It also records a Windows exit request when present in a new Epic log. The cause of the Pixel process exit and the sign-in outcome remain open.
 

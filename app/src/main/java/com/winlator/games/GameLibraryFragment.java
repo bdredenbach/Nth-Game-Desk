@@ -326,7 +326,16 @@ public final class GameLibraryFragment extends Fragment {
                             break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
                         case "Last run that opened a window": showReport("Epic run that opened a window",previousWindow); break;
-                        default: showReport("Epic last run",last);
+                        default:
+                            long[] interval = LastRun.epicLogInterval(requireContext(), last);
+                            if (interval == null) {
+                                showReport("Epic last run", last);
+                            } else {
+                                File drive = driveC(c);
+                                runFileTask("Reading saved Epic startup logs…", () -> EpicStartupLogs.inspect(
+                                        drive, interval[0], interval[1], java.time.ZoneId.systemDefault()),
+                                        evidence -> showReport("Epic last run", last + "\n\n" + evidence));
+                            }
                     }
                 }).setNegativeButton("Close",null).show();
     }

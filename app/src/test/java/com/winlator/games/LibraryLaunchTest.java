@@ -727,6 +727,42 @@ public class LibraryLaunchTest {
         assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
     }
 
+    @Test @Config(sdk=35) public void epicLastRunReadsLegacyLogsWithoutRelaunching() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        long start = System.currentTimeMillis() - 30000;
+        String report = java.text.DateFormat.getDateTimeInstance().format(new java.util.Date(start))
+                + "\nPixel 10\nEpic’s first process exited with status 137.";
+        android.content.SharedPreferences history = activity.getSharedPreferences("last-runs", Context.MODE_PRIVATE);
+        history.edit().putString(EpicClient.ID, report).putLong("started", start).commit();
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        String stamp = java.time.format.DateTimeFormatter.ofPattern("uuuu.MM.dd-HH.mm.ss:SSS", java.util.Locale.ROOT)
+                .withZone(java.time.ZoneOffset.UTC).format(java.time.Instant.ofEpochMilli(start + 4000));
+        Files.write(new File(logs, "EpicGamesLauncher.log").toPath(), ("[" + stamp + "][0]LogHttp: libcurl error: 6; SECRET").getBytes("UTF-8"));
+        tap(activity, "Epic");
+        choose(latestDialog(), "Last run");
+        androidx.appcompat.app.AlertDialog dialog = null;
+        for (int i = 0; i < 200; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            dialog = (androidx.appcompat.app.AlertDialog)org.robolectric.shadows.ShadowDialog.getLatestDialog();
+            if (dialog != null && dialog.isShowing() && dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL) != null
+                    && "Copy".contentEquals(dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).getText())) break;
+            Thread.sleep(10);
+        }
+        assertNotNull(dialog);
+        dialog.getButton(android.content.DialogInterface.BUTTON_NEUTRAL).performClick();
+        shadowOf(android.os.Looper.getMainLooper()).idle();
+        String copied = activity.getSystemService(android.content.ClipboardManager.class).getPrimaryClip().getItemAt(0).getText().toString();
+        assertTrue(copied, copied.startsWith(report));
+        assertTrue(copied, copied.contains("+4 s · Epic HTTP request failed with curl code 6."));
+        assertFalse(copied.contains("SECRET"));
+        assertEquals(report, LastRun.read(activity, EpicClient.ID));
+        assertNull(shadowOf(activity).getNextStartedActivity());
+        history.edit().putLong("started", start + 3600000L).commit();
+        assertNull(LastRun.epicLogInterval(activity, report));
+    }
+
     @Test @Config(sdk=35) public void epicCanSkipTheSelfUpdateForOneSoftwareLaunch() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));

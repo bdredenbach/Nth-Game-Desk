@@ -351,6 +351,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             @Override
             public void onUpdateWindowContent(Window window) {
                 if (window.id == frameRatingWindowId) frameRating.update();
+                if (storefront && !epicUpdate.hasContentUpdate()) {
+                    for (Window ancestor = window; ancestor != null; ancestor = ancestor.getParent()) {
+                        if (epicUpdate.firstContentUpdate(ancestor.id)) {
+                            stage("The X server received a content update for Epic’s launcher window.");
+                            break;
+                        }
+                    }
+                }
             }
 
             private boolean reportedWindow;
@@ -385,7 +393,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (reportedWindow) return;
                 String key = getIntent().getStringExtra("nth_game_id");
                 if (storefront) {
-                    LastRun.epicWindowOpened(XServerDisplayActivity.this);
+                    LastRun.epicWindowOpened(XServerDisplayActivity.this, window.getWidth(), window.getHeight());
                     EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
                 } else {
                     LastRun.record(XServerDisplayActivity.this, key, "First Windows window · " + windowClass);
@@ -895,7 +903,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     LastRun.fail(this, key, result + memory);
                     finish();
                 } else if (epicStorefront != null && status != 0 && !updateClosed) {
-                    LastRun.failAfterWindow(this, key, "Epic exited after showing its launcher window (exit status " + status + ")." + details + memory);
+                    String windowReport = "Epic exited after mapping its launcher window (exit status " + status + ").";
+                    if (!epicUpdate.hasContentUpdate()) windowReport += "\nNo window-content update was observed after mapping.";
+                    LastRun.failAfterWindow(this, key, windowReport + details + memory);
                     finish();
                 } else {
                     String result = updateClosed ? "Epic’s replacement launcher closed its display connection."

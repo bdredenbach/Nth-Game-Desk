@@ -76,10 +76,10 @@ public final class LastRun {
     }
 
     /** Keep the process ID for Android exit history while the Epic updater owns the display. */
-    public static synchronized void epicWindowOpened(Context context) {
+    public static synchronized void epicWindowOpened(Context context, int width, int height) {
         SharedPreferences saved = prefs(context);
         if (EpicClient.ID.equals(saved.getString("pending", null)) && !saved.getBoolean("failed", false)) {
-            record(context, EpicClient.ID, "Epic launcher window opened");
+            record(context, EpicClient.ID, "Epic mapped a " + width + " × " + height + " launcher window.");
             saved.edit().putBoolean("epicWindow", true).putBoolean(EPIC_OPENED, true).commit();
         }
     }
@@ -147,7 +147,7 @@ public final class LastRun {
             } catch (RuntimeException ignored) {}
         }
         if (pid != Process.myPid() && state.getBoolean("epicWindow", false))
-            record(context, key, "The Android session ended after Epic showed its launcher window.");
+            record(context, key, "The Android session ended after Epic mapped its launcher window.");
         clearPending(context, key);
         return read(context, key);
     }

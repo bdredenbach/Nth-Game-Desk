@@ -120,22 +120,22 @@ public class LibraryLaunchTest {
     @Test public void epicReportsProcessLossAfterTheFirstWindowAndClearsOnNormalExit() {
         Context app = RuntimeEnvironment.getApplication();
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
-        LastRun.epicWindowOpened(app);
+        LastRun.epicWindowOpened(app, 614, 346);
         assertFalse(LastRun.isPending(app, EpicClient.ID));
         assertFalse(LastRun.hasFailure(app));
         app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
         assertTrue(LastRun.hasFailure(app));
         String report = LastRun.takeFailure(app);
-        assertTrue(report.contains("Epic launcher window opened"));
-        assertTrue(report.contains("ended after Epic showed"));
+        assertTrue(report.contains("Epic mapped a 614 × 346 launcher window."));
+        assertTrue(report.contains("ended after Epic mapped"));
         assertNull(LastRun.takeFailure(app));
         assertTrue(LastRun.previousEpicWindowReport(app).isEmpty());
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
         LastRun.fail(app, EpicClient.ID, "Second run failed the adapter test");
-        assertFalse(LastRun.takeFailure(app).contains("ended after Epic showed"));
+        assertFalse(LastRun.takeFailure(app).contains("ended after Epic mapped"));
         assertEquals(report, LastRun.previousEpicWindowReport(app));
         LastRun.begin(app, EpicClient.ID, "EpicGamesLauncher.exe");
-        LastRun.epicWindowOpened(app);
+        LastRun.epicWindowOpened(app, 614, 346);
         LastRun.clearPending(app, EpicClient.ID);
         app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 888).commit();
         assertFalse(LastRun.hasFailure(app));
@@ -586,7 +586,9 @@ public class LibraryLaunchTest {
         assertFalse(events.get(0).contains("private"));
         assertFalse(networkReport.contains("private.example"));
         attempt.observeWineOutput("0024:err:module:import_dll Library example.dll (which is needed by a private path) not found");
+        attempt.observeWineOutput("0024:err:module:import_dll Library D3D9.dll (which is needed by helper.exe) not found");
         String report = attempt.startupFailure(0);
+        assertTrue(report.contains("Wine could not load example.dll.\nWine could not load d3d9.dll."));
         assertTrue(report.contains("before showing its launcher window (exit status 0)"));
         assertTrue(report.contains("failed network request"));
         assertTrue(report.contains("example.dll"));
@@ -751,7 +753,7 @@ public class LibraryLaunchTest {
         assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
         EnvVars env = new EnvVars("WINEDLLOVERRIDES=mscoree=d WINE_D3D_CONFIG=renderer=vulkan,csmt=3 MESA_GL_VERSION_OVERRIDE=3.1");
         session.configureGraphicsEnvironment(env, activity.getCacheDir());
-        assertEquals("mscoree=d;opengl32=n", env.get("WINEDLLOVERRIDES"));
+        assertEquals("mscoree=d;opengl32=n,b", env.get("WINEDLLOVERRIDES"));
         assertEquals("llvmpipe", env.get("GALLIUM_DRIVER"));
         assertFalse(env.has("MESA_GL_VERSION_OVERRIDE"));
         assertEquals("renderer=gl,csmt=3", env.get("WINE_D3D_CONFIG"));

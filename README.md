@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.26
+# Nth Game Desk 0.1.27
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -67,6 +67,8 @@ The build produces app/build/outputs/apk/debug/app-debug.apk. Android Studio sig
 The prototype APK signing certificate has SHA-256 fingerprint `10:3A:9E:59:14:AD:A4:23:D5:B6:66:D0:A4:FE:98:48:57:EF:13:BB:C8:A1:AD:DC:88:53:F0:A5:5A:97:35:AD`.
 
 ## Verification
+
+Both 0.1.26 software-rendered attempts after a Pixel 10 reset selected a Direct3D 11 adapter and mapped a launcher window. The display stayed black, Wine reported a missing d3d9.dll, and the first process exited with status 137. In the offline desktop Wine test, a Win64 helper in another directory could not load WineD3D with native-only OpenGL. Version 0.1.27 lets that helper fall back to Wine’s OpenGL. The test helper created a Direct3D 9 object, while the main Epic process still loaded its local Mesa driver and selected feature level 11.1. The report now distinguishes mapping a window from an X server content update. A Pixel sign-in screen still needs verification.
 
 On the Pixel 10, the 0.1.25 DXVK run created a Vulkan device but failed Epic’s adapter test with `0x80070057`. In an offline x86-64 Wine guest, disabling BC texture compression reproduced that result with Epic 20.3.3 and DXVK 1.10.3. It does not identify which requirements the Pixel missed. In the 0.1.26 software test, Wine loaded both Windows Mesa libraries, Epic selected Direct3D feature level 11.1 and its 614 × 346 window remained open across three checks. Sign-in and Android performance still require device testing.
 

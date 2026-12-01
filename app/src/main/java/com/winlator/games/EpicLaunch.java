@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Locale;
@@ -96,6 +97,7 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private final Set<String> missingDlls = new LinkedHashSet<>();
     private volatile boolean wineCommandStreamFailed;
     private volatile String firstWineDeviceError;
     private volatile String lastWineDeviceError;
@@ -244,8 +246,9 @@ public final class EpicLaunch {
             env.put("LIBGL_ALWAYS_SOFTWARE", "1");
             env.put("GALLIUM_DRIVER", "llvmpipe");
             env.put("LP_NUM_THREADS", "2");
+            // Epic has local Win64 Mesa DLLs. Helpers in other folders can use Wine’s OpenGL.
             String overrides = env.get("WINEDLLOVERRIDES");
-            env.put("WINEDLLOVERRIDES", (overrides.isEmpty() ? "" : overrides + ";") + "opengl32=n");
+            env.put("WINEDLLOVERRIDES", (overrides.isEmpty() ? "" : overrides + ";") + "opengl32=n,b");
             env.put("WINEDEBUG", env.get("WINEDEBUG") + ",trace+loaddll");
         }
         if (software || WINE_VULKAN.equals(graphicsOption)) {
@@ -356,7 +359,10 @@ public final class EpicLaunch {
         }
         Matcher dll = MISSING_DLL.matcher(line);
         if (dll.find()) {
-            wineError = "Wine could not load " + dll.group(1) + ".";
+            synchronized (missingDlls) {
+                missingDlls.add(dll.group(1).toLowerCase(Locale.ROOT));
+                if (missingDlls.size() > 4) missingDlls.remove(missingDlls.iterator().next());
+            }
         } else if ((line.contains("err:wgl:") || line.contains("err:opengl:"))
                 && (wineError == null || GENERIC_GL_ERROR.equals(wineError))) {
             String message = line.toLowerCase(Locale.ROOT);
@@ -383,6 +389,9 @@ public final class EpicLaunch {
         String result = epicConnectionFailed ? "Epic’s online service reported a connection failure during this run.\n" : "";
         if (resolverThreadFailed) result += "Epic could not start its network lookup thread.\n";
         if (epicCurlError != null) result += curlSummary(epicCurlError) + "\n";
+        synchronized (missingDlls) {
+            for (String name : missingDlls) result += "Wine could not load " + name + ".\n";
+        }
         if (wineError != null) result += wineError + "\n";
         if (wineCommandStreamFailed) result += "WineD3D could not create its graphics command stream.\n";
         String first = firstWineDeviceError, last = lastWineDeviceError;

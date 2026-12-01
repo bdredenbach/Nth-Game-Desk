@@ -12,7 +12,13 @@ public class EpicUpdateSessionTest {
         Object owner = new Object();
         assertTrue(session.windowMapped(11, owner, 25));
         assertFalse(session.windowMapped(12, owner, 25));
+        assertFalse(session.hasContentUpdate());
+        assertFalse(session.firstContentUpdate(999));
         session.windowHidden(11);
+        assertFalse(session.firstContentUpdate(11));
+        assertTrue(session.firstContentUpdate(12));
+        assertTrue(session.hasContentUpdate());
+        assertFalse(session.firstContentUpdate(12));
         CountDownLatch started = new CountDownLatch(1);
         FutureTask<Void> closing = new FutureTask<>(() -> {
             started.countDown();

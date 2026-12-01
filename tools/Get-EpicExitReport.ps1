@@ -141,11 +141,12 @@ kill -0 "$observer" 2>/dev/null && echo OBSERVER_OK
     }
     $runMarkers = @'
 awk '/<string name="epic-client">/ {on=1; sub(/^.*<string name="epic-client">/, "")} on {p=index($0,"</string>"); print p ? substr($0,1,p-1) : $0; if (p) exit}' shared_prefs/last-runs.xml |
-  grep -oE 'first process exited with status [0-9]{1,5}|Epic confirmed it was running without self-update|Epic selected a Direct3D 11 adapter|Wine loaded the Mesa software graphics driver'
+  grep -oE 'first process exited with status [0-9]{1,5}|Epic confirmed it was running without self-update|Epic selected a Direct3D 11 adapter|Wine loaded the Mesa software graphics driver|Android memory samples before process exit: [0-9]+, lowest available [0-9]+ MiB, low-memory flag (observed|clear in these samples)\.'
 '@
     $markers = @(Read-PrivateShell $runMarkers)
     foreach ($match in ($markers | Select-Object -Unique)) {
         if ($match -match '^first process exited with status (\d{1,5})$') { "Game Desk recorded first process exit $($Matches[1])." }
+        elseif ($match -match '^Android memory samples before process exit: \d+, lowest available \d+ MiB, low-memory flag (observed|clear in these samples)\.$') { $match }
         elseif ($match -in @('Epic confirmed it was running without self-update','Epic selected a Direct3D 11 adapter','Wine loaded the Mesa software graphics driver')) { "$match." }
     }
     foreach ($record in $liveRecords) { Read-AndroidEvent $record }
@@ -265,6 +266,10 @@ foreach ($drive in $matchedDrives) {
                 $category = $Matches[2]
                 $ms = $utc.ToUnixTimeMilliseconds()
                 if ($ms -ge $StartedAt.ToUnixTimeMilliseconds() -and $ms -lt $until * 1000) {
+                    if ($category -eq 'LogExit' -and $_ -match 'LogExit:\s*(?:Display:\s*)?(Preparing to exit|Exiting abnormally|Exiting)\.?\s*$') {
+                        $fact = "Unreal LogExit | $($Matches[1])."
+                        if (!$facts.ContainsKey($fact) -or $ms -lt $facts[$fact]) { $facts[$fact] = $ms }
+                    }
                     foreach ($fact in (Get-EoshFinding $_)) {
                         if (!$facts.ContainsKey($fact) -or $ms -lt $facts[$fact]) { $facts[$fact] = $ms }
                     }

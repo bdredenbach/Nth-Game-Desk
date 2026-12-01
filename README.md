@@ -76,6 +76,10 @@ With an authorized Android debugging connection, `tools/Get-EpicExitReport.ps1` 
 
 The same collector accepts `-Watch` to observe one new launch. Wait for **READY** on the computer, open Epic once on the Pixel, and keep the terminal open until capture finishes. It uses the phone clock, samples Game Desk's processes, and correlates available Android kill records with the new run. It reports recognized EOSH messages, the saved Wine service registry entry and standard host and installer paths. These file checks describe the drive at inspection time.
 
+On the Pixel's 2:28 PM run, EOSH reported `MinimumVersionNotSatisfied` again. The standard EOS service registration and host file were absent and the bundled installer was present. Game Desk observed the Android low-memory flag at 113 MiB available before status 137. The last launcher log category was LogExit. No Android kill event was attributed to the session.
+
+Use `tools/Start-EpicOnlineServicesSetup.ps1` with the authorized Pixel connected to open the active shelf drive's EOS folder. Tap **Run** beside **EpicOnlineServicesInstaller.exe** on the phone. The helper checks the host file and Wine service registration after setup and reports recognized diagnostics from recently written EOS logs. The packaged Windows helper then offers the same software-rendered launch with the existing live collector once both installation markers are present. Version acceptance and interactive sign-in require that separate launcher run.
+
 The December 1 collector identified Epic 20.3.10-60780811 with Unreal 5.5.4. Its ensure expression was the literal `false` and its message contained EOSH. The saved XML and final timestamped launcher log entry fell in the same one-second bucket. The retained Android logs contained no matched kill or crash record.
 
 The 7:34 AM report identifies an Unreal ensure in the EpicGamesLauncher process at CommunityPortalAppManager.cpp line 4224. An ensure can allow execution to continue. The source of status 137 has not yet been identified.

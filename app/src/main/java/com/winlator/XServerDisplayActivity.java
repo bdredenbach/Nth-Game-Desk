@@ -749,7 +749,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 }
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
-                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl");
+                if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl,err+d3d,warn+d3d11,err+vulkan");
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, epicStorefront::observeWineOutput);
             } else {
@@ -771,7 +771,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment = new XEnvironment(this, rootFS);
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
-        environment.addComponent(new NetworkInfoUpdateComponent());
+        environment.addComponent(new NetworkInfoUpdateComponent(epicStorefront == null ? null : this::stage));
 
         if (audioDriver.equals(AudioDrivers.ALSA)) {
             envVars.put("ANDROID_ALSA_SERVER", rootPath+UnixSocketConfig.ALSA_SERVER_PATH);

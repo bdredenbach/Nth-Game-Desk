@@ -284,6 +284,7 @@ public final class GameLibraryFragment extends Fragment {
                 choices.add("Open Epic with Gladio");
             choices.add("Open Epic with Gladio + DXVK");
             choices.add("Open Epic with WineD3D Vulkan");
+            choices.add("Open Epic with Direct3D over Vulkan");
             if (EpicLaunch.pendingRepair(requireContext(), driveC(c)) != null) choices.add("Finish pending Epic update");
             choices.add("Add installed game to shelf");
         }
@@ -298,6 +299,7 @@ public final class GameLibraryFragment extends Fragment {
                         case "Open Epic with OpenGL": openEpic(c, client, true, null); break;
                         case "Open Epic with Gladio": openEpic(c, client, true, EpicLaunch.GLADIO); break;
                         case "Open Epic with Gladio + DXVK": openEpic(c, client, true, EpicLaunch.DXVK); break;
+                        case "Open Epic with Direct3D over Vulkan": openEpic(c, client, false, EpicLaunch.WINE_VULKAN); break;
                         case "Open Epic with WineD3D Vulkan": openEpic(c, client, true, EpicLaunch.WINE_VULKAN); break;
                         case "Finish pending Epic update":
                             String run = EpicLaunch.pendingRepair(requireContext(), driveC(c));

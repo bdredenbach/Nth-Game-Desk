@@ -91,8 +91,12 @@ public final class EpicLaunch {
     private final BasicFileAttributes previousLog;
     private final byte[] previousHeader;
     private volatile String wineError;
+    private volatile String wineDeviceError;
+    private static final Pattern WINE_DEVICE_ERROR = Pattern.compile(
+            "(?:err|warn):(?:d3d|d3d11|vulkan):([a-zA-Z0-9_]{1,90}) [^\\r\\n]*?(?:failed|could not|not supported|unsupported)", Pattern.CASE_INSENSITIVE);
     private volatile boolean epicConnectionFailed;
     private volatile String epicCurlError;
+    private volatile boolean resolverThreadFailed;
     private static final Pattern CURL_ERROR = Pattern.compile("libcurl error: ([0-9]{1,3})\\b");
     private static final String GENERIC_GL_ERROR = "Wine reported an OpenGL context or rendering error.";
     private static final Pattern MISSING_DLL = Pattern.compile(
@@ -130,7 +134,7 @@ public final class EpicLaunch {
         repairServiceRun = intent.getStringExtra(REPAIR_SERVICE_RUN);
         graphicsOption = graphicsOption(intent);
         dxvk = DXVK.equals(graphicsOption);
-        openGl = graphicsOption != null || intent.getBooleanExtra(OPENGL, true);
+        openGl = usesOpenGl(graphicsOption, intent);
         executable = WineUtils.unixToDOSPath(path, container);
         workingDirectory = new File(path).getParentFile();
         logFile = new File(container.getRootDir(),
@@ -176,7 +180,12 @@ public final class EpicLaunch {
     }
 
     public static String rendererName(Intent launch) {
-        return rendererName(graphicsOption(launch), launch.getBooleanExtra(OPENGL, true));
+        String option = graphicsOption(launch);
+        return rendererName(option, usesOpenGl(option, launch));
+    }
+
+    private static boolean usesOpenGl(String option, Intent launch) {
+        return GLADIO.equals(option) || DXVK.equals(option) || launch.getBooleanExtra(OPENGL, true);
     }
 
     public String rendererName() {
@@ -185,7 +194,7 @@ public final class EpicLaunch {
 
     private static String rendererName(String graphicsOption, boolean openGl) {
         if (DXVK.equals(graphicsOption)) return "OpenGL (Gladio) + DXVK";
-        if (WINE_VULKAN.equals(graphicsOption)) return "OpenGL (Gladio) + WineD3D Vulkan";
+        if (WINE_VULKAN.equals(graphicsOption)) return openGl ? "OpenGL (Gladio) + WineD3D Vulkan" : "Direct3D over WineD3D Vulkan";
         if (GLADIO.equals(graphicsOption)) return "OpenGL (Gladio)";
         return openGl ? "OpenGL" : "Direct3D";
     }
@@ -250,6 +259,7 @@ public final class EpicLaunch {
     public void observeWineOutput(String line) {
         // The bootstrap and replacement can rotate separate logs. Retain only fixed messages and codes.
         if (line.contains("LogOnline:") && line.contains("OSS: Connection to the server failed")) epicConnectionFailed = true;
+        if (line.contains("LogHttp:") && line.contains("getaddrinfo() thread failed to start")) resolverThreadFailed = true;
         if (line.contains("LogHttp:") && line.contains("libcurl error:")) {
             Matcher curl = CURL_ERROR.matcher(line);
             if (curl.find()) epicCurlError = curl.group(1);
@@ -258,6 +268,9 @@ public final class EpicLaunch {
             Matcher feature = DXVK_FEATURE.matcher(line);
             if (feature.find()) dxvkFeature = feature.group(1) + "." + feature.group(2);
         }
+        Matcher device = WINE_DEVICE_ERROR.matcher(line);
+        if (wineDeviceError == null && device.find())
+            wineDeviceError = "Wine reported a graphics failure in " + device.group(1) + ".";
         Matcher dll = MISSING_DLL.matcher(line);
         if (dll.find()) {
             wineError = "Wine could not load " + dll.group(1) + ".";
@@ -285,8 +298,10 @@ public final class EpicLaunch {
 
     public String startupDetails() {
         String result = epicConnectionFailed ? "Epic’s online service reported a connection failure during this run.\n" : "";
+        if (resolverThreadFailed) result += "Epic could not start its network lookup thread.\n";
         if (epicCurlError != null) result += "Epic logged a failed network request (libcurl code " + epicCurlError + ").\n";
         if (wineError != null) result += wineError + "\n";
+        if (wineDeviceError != null) result += wineDeviceError + "\n";
         if (dxvk) result += dxvkDetails();
         BasicFileAttributes current = attributes(logFile);
         if (current == null || current.size() == 0)
@@ -420,6 +435,12 @@ public final class EpicLaunch {
         if (report.length() == 0 && value.contains("logselfupdateservice: error:")) {
             report.append("Epic’s self-update service logged an error.\n");
         }
+        if (value.contains("getaddrinfo() thread failed to start"))
+            report.append("Epic’s launcher log reported that its network lookup thread could not start.\n");
+        Matcher curl = CURL_ERROR.matcher(value);
+        if (curl.find()) report.append("Epic’s launcher log recorded libcurl code ").append(curl.group(1)).append(".\n");
+        if (value.contains("oss: connection to the server failed"))
+            report.append("Epic’s online service reported a connection failure.\n");
         if (value.contains("could not resolve host") || value.contains("couldn't resolve host"))
             report.append("Epic could not resolve a service hostname.\n");
         else if (value.contains("request failed") || value.contains("connection timed out"))
@@ -439,7 +460,11 @@ public final class EpicLaunch {
         int selected = value.lastIndexOf("selected d3d11 description:");
         String adapter = selected < 0 ? value : value.substring(selected);
         Matcher deviceCode = DEVICE_ERROR_CODE.matcher(adapter);
-        if (deviceCode.find()) return "Epic could not create its graphics device (" + deviceCode.group(1) + ").";
+        if (deviceCode.find()) {
+            if (adapter.indexOf("failed to create test device", deviceCode.end()) >= 0)
+                return "Epic’s Direct3D adapter test failed (" + deviceCode.group(1) + ").";
+            return "Epic could not create its graphics device (" + deviceCode.group(1) + ").";
+        }
         if (value.contains("dxgi_error_device_removed")) return "Epic reported that the Direct3D device was removed.";
         if (adapter.contains("failed to create test device")) return "Epic could not create a device during the Direct3D 11 adapter test.";
         if (value.contains("failed to create d3d")) return "Epic could not create its Direct3D device.";

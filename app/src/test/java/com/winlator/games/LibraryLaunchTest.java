@@ -11,6 +11,7 @@ import android.content.pm.ShortcutManager;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
+import com.winlator.core.EnvVars;
 import com.winlator.MainActivity;
 import com.winlator.R;
 import com.winlator.XServerDisplayActivity;
@@ -587,6 +588,16 @@ public class LibraryLaunchTest {
         assertTrue(attempt.startupFailure(1).contains("could not create its Direct3D device"));
         Files.write(log.toPath(), "Testing D3D11 adapter: 0.\n  Failed to create test device.".getBytes("UTF-8"));
         assertTrue(attempt.startupDetails().contains("during the Direct3D 11 adapter test"));
+        Files.write(log.toPath(), ("LogStandaloneRenderer: Failed to create device [0x80004005]\n"
+                + "LogStandaloneRenderer: Failed to create test device.\n"
+                + "LogHttp: Warning: request failed, libcurl error: 6\n"
+                + "LogOnline: Warning: OSS: Connection to the server failed.").getBytes("UTF-8"));
+        String combined = attempt.startupDetails();
+        assertTrue(combined.contains("adapter test failed (0x80004005)"));
+        assertTrue(combined.contains("libcurl code 6"));
+        assertTrue(combined.contains("connection failure"));
+        attempt.observeWineOutput("0024:err:d3d:wined3d_device_init_3d Failed to initialize device, hr 0x80004005.");
+        assertTrue(attempt.startupDetails().contains("failure in wined3d_device_init_3d"));
         Files.write(log.toPath(), "Failed to create device [0x887A0004] user@example.com".getBytes("UTF-8"));
         assertTrue(attempt.startupDetails().contains("0x887a0004"));
         assertFalse(attempt.startupDetails().contains("user@example.com"));
@@ -711,7 +722,7 @@ public class LibraryLaunchTest {
         EpicLaunch epic = new EpicLaunch(launch, container);
         assertEquals("OpenGL (Gladio) + DXVK", epic.rendererName());
         assertTrue(java.util.Arrays.asList(epic.wineArguments()).contains("-opengl"));
-        com.winlator.core.EnvVars env = new com.winlator.core.EnvVars();
+        EnvVars env = new EnvVars();
         epic.configureGraphicsEnvironment(env, activity.getCacheDir());
         assertEquals("info", env.get("DXVK_LOG_LEVEL"));
         assertEquals("Z:\\tmp", env.get("DXVK_LOG_PATH"));
@@ -794,12 +805,23 @@ public class LibraryLaunchTest {
             EpicLaunch session = new EpicLaunch(wineVulkan, container);
             assertTrue(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
             assertEquals("OpenGL (Gladio) + WineD3D Vulkan", session.rendererName());
-            com.winlator.core.EnvVars env = new com.winlator.core.EnvVars();
+            EnvVars env = new EnvVars();
             env.put("WINE_D3D_CONFIG", "csmt=3,renderer=gl,VideoMemorySize=512");
             session.configureGraphicsEnvironment(env, root.getTmpDir());
             assertEquals("renderer=vulkan,csmt=3,VideoMemorySize=512", env.get("WINE_D3D_CONFIG"));
             assertFalse(env.has("DXVK_LOG_PATH"));
             assertTrue(runToNativeDisplay(activity, wineVulkan).contains("vortek / gladio · wined3d"));
+            tap(activity, "Epic");
+            choose(latestDialog(), "Open Epic with Direct3D over Vulkan");
+            Intent directVulkan = shadowOf(activity).getNextStartedActivity();
+            EpicLaunch direct = new EpicLaunch(directVulkan, container);
+            assertEquals("Direct3D over WineD3D Vulkan", EpicLaunch.rendererName(directVulkan));
+            assertEquals(direct.rendererName(), EpicLaunch.rendererName(directVulkan));
+            assertFalse(java.util.Arrays.asList(direct.wineArguments()).contains("-opengl"));
+            EnvVars directEnv = new EnvVars();
+            direct.configureGraphicsEnvironment(directEnv, root.getTmpDir());
+            assertEquals("renderer=vulkan", directEnv.get("WINE_D3D_CONFIG"));
+            assertTrue(runToNativeDisplay(activity, directVulkan).contains("vortek / gladio · wined3d"));
             assertArrayEquals(originalD3d, Files.readAllBytes(d3d.toPath()));
             assertArrayEquals(originalDxgi, Files.readAllBytes(dxgi.toPath()));
             tap(activity, "Epic");

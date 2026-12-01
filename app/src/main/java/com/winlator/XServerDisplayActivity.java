@@ -135,6 +135,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
+                    || activeLaunch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false) != launch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false)
                     || !Objects.equals(EpicLaunch.graphicsOption(activeLaunch), EpicLaunch.graphicsOption(launch))
                     || !Objects.equals(activeLaunch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN), launch.getStringExtra(EpicLaunch.REPAIR_SERVICE_RUN))
                     || !Objects.equals(activeLaunch.getStringExtra("nth_epic_uri"), launch.getStringExtra("nth_epic_uri"))
@@ -766,6 +767,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     stage("Running Epic’s update installer in the foreground after service installer exit 777006.");
                 } else {
                     stage("Starting the installed Epic launcher with " + epicStorefront.rendererName());
+                    if (epicStorefront.skipSelfUpdate) stage("Requesting that Epic skip its self-update for this launch.");
                     guestProgramLauncherComponent.setPreparation(command -> epicStorefront.prepareUpdateService(command, this::stage));
                 }
                 stage("Android memory before Epic started: " + EpicLaunch.availableMemory(this));
@@ -848,7 +850,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             boolean handoff = false;
             EpicUpdateSession.Result updateResult = null;
             if (epicStorefront != null) {
+                String memorySamples = epicStorefront.finishMemorySampling();
                 stage("Epic’s first process exited with status " + status + ".");
+                if (status == 137 && !memorySamples.isEmpty()) stage(memorySamples);
                 try {
                     handoff = epicUpdate.awaitRestart(5_000, () -> epicStorefront.replacementStarted()
                             || epicStorefront.restartRequests() > 0);
@@ -939,7 +943,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         wincomponents = null;
         if (epicStorefront != null && !startup.isShutdown()) {
             startup.scheduleWithFixedDelay(() -> {
-                if (!epicUpdate.isCancelled()) epicStorefront.recordUpdateResult(this::stage);
+                if (!epicUpdate.isCancelled()) {
+                    if (epicStorefront.repairServiceRun == null) epicStorefront.sampleMemory(this);
+                    epicStorefront.recordUpdateResult(this::stage);
+                }
             }, 2, 3, TimeUnit.SECONDS);
         }
 

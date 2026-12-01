@@ -17,6 +17,10 @@ import java.util.regex.Pattern;
 /** Epic's Windows service and its child installer report different exit codes. */
 public final class EpicUpdateLogs {
     private static final Pattern SERVICE_EXIT = Pattern.compile("Self update install commandlet finished with exit code: (-?[0-9]{1,10})\\b");
+    private static final Pattern NO_SELF_UPDATE = Pattern.compile(
+            "(?m)^(?:\\[[^\\]\\r\\n]*\\])*Log[A-Za-z0-9_]+: (?:Display: |Verbose: )?Running without self update\\.\\s*$");
+    private static final Pattern REQUESTED_EXIT = Pattern.compile(
+            "FPlatformMisc::RequestExitWithStatus\\([01],\\s*(-?[0-9]{1,10}),");
     private static final Pattern INSTALL_EXIT = Pattern.compile("LogSelfUpdateInstall: Completed with result (-?[0-9]{1,10})\\.");
     private static final Pattern PHASE = Pattern.compile("LogSelfUpdateService: (Already staged and ready|Stage of update started|Applying update|Launcher is up-to-date(?: with the latest available version)?|Update staging failed)\\.");
     private static final Comparator<File> ORDER = Comparator.comparingLong(File::lastModified).thenComparing(File::getName);
@@ -43,6 +47,8 @@ public final class EpicUpdateLogs {
     private String serviceResult;
     private String installResult;
     private String installDetail = "";
+    private boolean skippedUpdate;
+    private String requestedExit;
 
     public EpicUpdateLogs(File drive) {
         serviceDir = serviceDirectory(drive);
@@ -125,7 +131,12 @@ public final class EpicUpdateLogs {
                         BasicFileAttributes info = Files.readAttributes(file.toPath(), BasicFileAttributes.class);
                         String text = tail(file, originals.get(identity(file, info)));
                         String step = lastMatch(PHASE, text);
-                        if (step != null && dir.equals(launcherDir)) phase = step;
+                        if (dir.equals(launcherDir)) {
+                            if (step != null) phase = step;
+                            if (!skippedUpdate && NO_SELF_UPDATE.matcher(text).find()) skippedUpdate = true;
+                            String exit = lastMatch(REQUESTED_EXIT, text);
+                            if (exit != null) requestedExit = exit;
+                        }
                         String service = lastMatch(SERVICE_EXIT, text);
                         if (service != null && dir.equals(serviceDir)) serviceResult = service;
                         String install = lastMatch(INSTALL_EXIT, text);
@@ -149,6 +160,14 @@ public final class EpicUpdateLogs {
         if (installResult != null) {
             if (result.length() != 0) result.append('\n');
             result.append("Epic’s update installer recorded result ").append(installResult).append('.').append(installDetail);
+        }
+        if (skippedUpdate) {
+            if (result.length() != 0) result.append('\n');
+            result.append("Epic confirmed it was running without self-update.");
+        }
+        if (requestedExit != null) {
+            if (result.length() != 0) result.append('\n');
+            result.append("An Epic launcher log recorded a Windows exit request with status ").append(requestedExit).append('.');
         }
         return result.toString();
     }

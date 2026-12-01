@@ -62,6 +62,8 @@ public final class EpicLaunch {
     public static final String GLADIO = "nth_epic_gladio";
 
     public static final String DXVK = "nth_epic_dxvk";
+    public static final String SKIP_SELF_UPDATE = "nth_epic_skip_self_update";
+    public final boolean skipSelfUpdate;
     public static final String SOFTWARE = "nth_epic_software";
     public static final String WINE_VULKAN = "nth_epic_wine_vulkan";
 
@@ -113,6 +115,8 @@ public final class EpicLaunch {
     private static final Pattern WINE_DEVICE_ERROR = Pattern.compile(
             "(?:err|warn):(?:d3d|d3d11|dxgi|vulkan):([a-zA-Z0-9_]{1,90}) [^\\r\\n]*?(?:failed|could not|not supported|unsupported)", Pattern.CASE_INSENSITIVE);
     private volatile boolean epicConnectionFailed;
+    private boolean browserHelperSeen;
+    private boolean crashReporterSeen;
     private volatile String epicCurlError;
     private final Set<String> reportedNetworkEvents = new HashSet<>();
     private volatile boolean resolverThreadFailed;
@@ -152,6 +156,8 @@ public final class EpicLaunch {
         updateLogs = new EpicUpdateLogs(drive);
         repairServiceRun = intent.getStringExtra(REPAIR_SERVICE_RUN);
         graphicsOption = graphicsOption(intent);
+        skipSelfUpdate = repairServiceRun == null && SOFTWARE.equals(graphicsOption)
+                && intent.getBooleanExtra(SKIP_SELF_UPDATE, false);
         dxvk = DXVK.equals(graphicsOption);
         openGl = usesOpenGl(graphicsOption, intent);
         executable = WineUtils.unixToDOSPath(path, container);
@@ -168,6 +174,7 @@ public final class EpicLaunch {
     public String[] wineArguments() {
         if (repairServiceRun != null)
             return new String[]{"wine", executable, "-Commandlet=selfupdateinstall", "-debuglogging", "-opengl"};
+        if (skipSelfUpdate) return new String[]{"wine", executable, "-debuglogging", "-noselfupdate"};
         if (openGl) return new String[]{"wine", executable, "-debuglogging", "-opengl"};
         return new String[]{"wine", executable, "-debuglogging"};
     }
@@ -220,16 +227,44 @@ public final class EpicLaunch {
         return openGl ? "OpenGL" : "Direct3D";
     }
 
-    public static String availableMemory(Context context) {
+    private long leastAvailableBytes = Long.MAX_VALUE;
+    private int memorySamples;
+    private boolean lowMemorySeen;
+    private boolean samplingFinished;
+
+    private static ActivityManager.MemoryInfo readMemory(Context context) {
         ActivityManager manager = context.getSystemService(ActivityManager.class);
-        if (manager == null) return "unavailable";
+        if (manager == null) return null;
         ActivityManager.MemoryInfo memory = new ActivityManager.MemoryInfo();
         try {
             manager.getMemoryInfo(memory);
         } catch (RuntimeException unavailable) {
-            return "unavailable";
+            return null;
         }
-        if (memory.totalMem <= 0) return "unavailable";
+        return memory.totalMem > 0 ? memory : null;
+    }
+
+    public synchronized void sampleMemory(Context context) {
+        if (samplingFinished) return;
+        ActivityManager.MemoryInfo memory = readMemory(context);
+        if (memory != null) {
+            leastAvailableBytes = Math.min(leastAvailableBytes, memory.availMem);
+            lowMemorySeen |= memory.lowMemory;
+            memorySamples++;
+        }
+    }
+
+    public synchronized String finishMemorySampling() {
+        samplingFinished = true;
+        if (memorySamples == 0) return "";
+        return "Android memory samples before process exit: " + memorySamples
+                + ", lowest available " + (leastAvailableBytes / 1048576L) + " MiB, low-memory flag "
+                + (lowMemorySeen ? "observed." : "clear in these samples.");
+    }
+
+    public static String availableMemory(Context context) {
+        ActivityManager.MemoryInfo memory = readMemory(context);
+        if (memory == null) return "unavailable";
         return (memory.availMem / 1048576L) + " MiB available" + (memory.lowMemory ? " (Android low-memory flag set)" : "");
     }
 
@@ -360,7 +395,15 @@ public final class EpicLaunch {
             Matcher image = EPIC_IMAGE.matcher(line);
             if (image.find()) {
                 String pid = winePid(line);
-                if (!pid.isEmpty()) wineImages.putIfAbsent(pid, image.group(1) + ".exe");
+                String name = image.group(1);
+                if (!pid.isEmpty()) wineImages.putIfAbsent(pid, name + ".exe");
+                if (!browserHelperSeen && name.equalsIgnoreCase("EpicWebHelper")) {
+                    browserHelperSeen = true;
+                    if (report != null) report.accept("Wine loaded Epic’s web browser helper.");
+                } else if (!crashReporterSeen && name.equalsIgnoreCase("CrashReportClient")) {
+                    crashReporterSeen = true;
+                    if (report != null) report.accept("Wine loaded Epic’s crash reporter.");
+                }
             }
         }
         if (!softwareLoaded && SOFTWARE.equals(graphicsOption) && line.contains("trace:loaddll:")

@@ -38,6 +38,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
 public final class GameLibraryFragment extends Fragment {
+    private static final String EPIC_SKIP_UPDATE_LABEL = "Open Epic with software rendering (skip update once)";
     private static final int PICK_GAME = 91;
     private static final int PICK_GOG = 92;
     private static final int SAVE_EXPORT=93, SAVE_RESTORE=94;
@@ -278,7 +279,10 @@ public final class GameLibraryFragment extends Fragment {
         boolean openGl = EpicLaunch.prefersOpenGl(requireContext(), c.id, true);
         choices.add(client==null?"Install Epic launcher":"Open Epic launcher");
         if (client!=null) {
-            if (EpicSoftwareRenderer.supports(client)) choices.add("Open Epic with software rendering");
+            if (EpicSoftwareRenderer.supports(client)) {
+                choices.add("Open Epic with software rendering");
+                choices.add(EPIC_SKIP_UPDATE_LABEL);
+            }
             choices.add(openGl ? "Open Epic with Direct3D" : "Open Epic with OpenGL");
             if (!GraphicsDrivers.GLADIO.equals(
                     GraphicsDrivers.parseIdentifiers(c.getGraphicsDriver())[1]))
@@ -300,11 +304,13 @@ public final class GameLibraryFragment extends Fragment {
                         case "Install Epic launcher": installEpic(c); break;
                         case "Open Epic launcher": openEpic(c, client, openGl, null); break;
                         case "Open Epic with software rendering":
+                        case EPIC_SKIP_UPDATE_LABEL:
+                            boolean skipUpdate = choices.get(i).equals(EPIC_SKIP_UPDATE_LABEL);
                             android.content.res.AssetManager assets = requireContext().getAssets();
                             runFileTask("Preparing Mesa software rendering…", () -> {
                                 EpicSoftwareRenderer.prepare(driveC(c), assets);
                                 return client;
-                            }, prepared -> openEpic(c, prepared, false, EpicLaunch.SOFTWARE));
+                            }, prepared -> openEpic(c, prepared, false, EpicLaunch.SOFTWARE, null, skipUpdate));
                             break;
                         case "Open Epic with Direct3D": openEpic(c, client, false, null); break;
                         case "Open Epic with OpenGL": openEpic(c, client, true, null); break;
@@ -316,7 +322,7 @@ public final class GameLibraryFragment extends Fragment {
                         case "Finish pending Epic update":
                             String run = EpicLaunch.pendingRepair(requireContext(), driveC(c));
                             if (run == null) tell("Epic’s update service status changed. Open Epic again.");
-                            else openEpic(c, client, true, EpicLaunch.WINE_VULKAN, run);
+                            else openEpic(c, client, true, EpicLaunch.WINE_VULKAN, run, false);
                             break;
                         case "Add installed game to shelf": pickEpicTitle(c); break;
                         case "Last run that opened a window": showReport("Epic run that opened a window",previousWindow); break;
@@ -326,11 +332,12 @@ public final class GameLibraryFragment extends Fragment {
     }
 
     private void openEpic(Container container, File client, boolean openGl, String graphicsOption) {
-        openEpic(container, client, openGl, graphicsOption, null);
+        openEpic(container, client, openGl, graphicsOption, null, false);
     }
 
-    private void openEpic(Container container, File client, boolean openGl, String graphicsOption, String repairRun) {
+    private void openEpic(Container container, File client, boolean openGl, String graphicsOption, String repairRun, boolean skipUpdate) {
         Intent intent = launchIntent(EpicClient.ID, container, client, false, 0);
+        if (skipUpdate) intent.putExtra(EpicLaunch.SKIP_SELF_UPDATE, true);
         if (repairRun != null) intent.putExtra(EpicLaunch.REPAIR_SERVICE_RUN, repairRun);
         intent.putExtra(EpicLaunch.OPENGL, openGl);
         intent.putExtra(EpicLaunch.SOFTWARE, EpicLaunch.SOFTWARE.equals(graphicsOption));

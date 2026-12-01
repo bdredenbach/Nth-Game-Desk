@@ -727,6 +727,61 @@ public class LibraryLaunchTest {
         assertFalse(EpicLaunch.usesGladio(shadowOf(activity).getNextStartedActivity()));
     }
 
+    @Test @Config(sdk=35) public void epicCanSkipTheSelfUpdateForOneSoftwareLaunch() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        File client = new File(drive, "Program Files/Epic Games/Launcher/Portal/Binaries/Win64/EpicGamesLauncher.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(true));
+        File logs = new File(drive, "users/xuser/AppData/Local/EpicGamesLauncher/Saved/Logs");
+        Files.createDirectories(logs.toPath());
+        File log = new File(logs, "EpicGamesLauncher.log");
+        String skipped = "LogSelfUpdateService: Running without self update.\n";
+        String requested = "LogWindows: FPlatformMisc::RequestExitWithStatus(1, 42, private-value)\n";
+        Files.write(log.toPath(), (skipped + requested).getBytes("UTF-8"));
+
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic with software rendering (skip update once)");
+        Intent launch = null;
+        for (int i = 0; i < 300 && launch == null; i++) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            if (launch == null) Thread.sleep(50);
+        }
+        assertNotNull(launch);
+        com.winlator.container.Container c = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        EpicLaunch epic = new EpicLaunch(launch, c);
+        assertEquals(EpicLaunch.SOFTWARE, EpicLaunch.graphicsOption(launch));
+        assertArrayEquals(new String[]{"wine", com.winlator.core.WineUtils.unixToDOSPath(client.getPath(), c), "-debuglogging", "-noselfupdate"}, epic.wineArguments());
+        android.app.ActivityManager manager = activity.getSystemService(android.app.ActivityManager.class);
+        android.app.ActivityManager.MemoryInfo memory = new android.app.ActivityManager.MemoryInfo();
+        memory.totalMem = 4096L << 20;
+        memory.availMem = 1200L << 20;
+        memory.lowMemory = true;
+        shadowOf(manager).setMemoryInfo(memory);
+        epic.sampleMemory(activity);
+        memory.availMem = 1800L << 20;
+        memory.lowMemory = false;
+        shadowOf(manager).setMemoryInfo(memory);
+        epic.sampleMemory(activity);
+        String memoryReport = epic.finishMemorySampling();
+        assertTrue(memoryReport.contains("2, lowest available 1200 MiB, low-memory flag observed."));
+        epic.sampleMemory(activity);
+        assertEquals(memoryReport, epic.finishMemorySampling());
+        assertEquals("", epic.updateLogs.summary());
+        Files.write(log.toPath(), (skipped + requested).getBytes("UTF-8"), java.nio.file.StandardOpenOption.APPEND);
+        Files.move(log.toPath(), new File(logs, "EpicGamesLauncher-backup-1.log").toPath());
+        String report = epic.updateLogs.summary();
+        assertTrue(report.contains("confirmed it was running without self-update"));
+        assertTrue(report.contains("Windows exit request with status 42."));
+        assertFalse(report.contains("private-value"));
+        assertFalse(new EpicLaunch(new Intent(launch).putExtra(EpicLaunch.REPAIR_SERVICE_RUN, "repair"), c).skipSelfUpdate);
+        tap(activity, "Epic");
+        choose(latestDialog(), "Open Epic launcher");
+        EpicLaunch normal = new EpicLaunch(shadowOf(activity).getNextStartedActivity(), c);
+        assertFalse(java.util.Arrays.asList(normal.wineArguments()).contains("-noselfupdate"));
+    }
+
     @Test @Config(sdk=35) public void epicSoftwareRendererInstallsAndRestoresTheRealWin64Driver() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
@@ -751,6 +806,7 @@ public class LibraryLaunchTest {
         com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
         EpicLaunch session = new EpicLaunch(launch, container);
         assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-opengl"));
+        assertFalse(java.util.Arrays.asList(session.wineArguments()).contains("-noselfupdate"));
         EnvVars env = new EnvVars("WINEDLLOVERRIDES=mscoree=d WINE_D3D_CONFIG=renderer=vulkan,csmt=3 MESA_GL_VERSION_OVERRIDE=3.1");
         session.configureGraphicsEnvironment(env, activity.getCacheDir());
         assertEquals("mscoree=d;opengl32=n,b", env.get("WINEDLLOVERRIDES"));

@@ -74,6 +74,10 @@ Version 0.1.31 reads the report type, process, exception, assertion source and r
 
 With an authorized Android debugging connection, `tools/Get-EpicExitReport.ps1` reads the retained Android logs and the Windows crash context for one startup. For example, run `.\tools\Get-EpicExitReport.ps1 -StartedAt '2026-12-01T07:34:58-05:00'` in PowerShell. Use the date, time and UTC offset from the device, and supply `-Serial` when several devices are connected. The default interval is 35 seconds. The script can read a saved run while Epic is closed and reports when the system records have expired.
 
+The same collector accepts `-Watch` to observe one new launch. Wait for **READY** on the computer, open Epic once on the Pixel, and keep the terminal open until capture finishes. It uses the phone clock, samples Game Desk's processes, and correlates available Android kill records with the new run. It reports recognized EOSH messages, the saved Wine service registry entry and standard host and installer paths. These file checks describe the drive at inspection time.
+
+The December 1 collector identified Epic 20.3.10-60780811 with Unreal 5.5.4. Its ensure expression was the literal `false` and its message contained EOSH. The saved XML and final timestamped launcher log entry fell in the same one-second bucket. The retained Android logs contained no matched kill or crash record.
+
 The 7:34 AM report identifies an Unreal ensure in the EpicGamesLauncher process at CommunityPortalAppManager.cpp line 4224. An ensure can allow execution to continue. The source of status 137 has not yet been identified.
 
 On December 1 the Pixel’s saved 7:34 AM run recorded a Chromium connection notifier error at +5 seconds, an account token request at +10 seconds, and an Unreal crash report at +11 seconds. The token service response and the reason for the process exit are still unknown.

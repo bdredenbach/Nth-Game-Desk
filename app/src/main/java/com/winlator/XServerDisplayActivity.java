@@ -109,6 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.EpicLaunch;
+import com.winlator.games.LauncherGraphics;
 import com.winlator.games.EpicSoftwareRenderer;
 import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
@@ -291,7 +292,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             if (EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
-            if (EpicLaunch.usesDxvk(getIntent())) {
+            if (LauncherGraphics.usesBundledDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
             } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()))) {
@@ -1199,7 +1200,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String cacheId = "";
         String defaultDxvk = "";
         if (dxwrapper.equals(DXWrappers.DXVK)) {
-            defaultDxvk = EpicLaunch.usesDxvk(getIntent()) ? DefaultVersion.MINOR_DXVK : DefaultVersion.DXVK(graphicsDriver[0]);
+            defaultDxvk = LauncherGraphics.usesBundledDxvk(getIntent()) ? DefaultVersion.MINOR_DXVK : DefaultVersion.DXVK(graphicsDriver[0]);
             DXVKConfigDialog.setEnvVars(this, dxwrapperConfig[0], envVars);
             cacheId += dxwrapper+"-"+dxwrapperConfig[0].get("version", defaultDxvk);
         }

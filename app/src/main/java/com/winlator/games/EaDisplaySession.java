@@ -1,0 +1,103 @@
+package com.winlator.games;
+
+import android.content.Context;
+import android.content.Intent;
+import com.winlator.XServerDisplayActivity;
+import com.winlator.core.EnvVars;
+import com.winlator.xserver.Window;
+import com.winlator.xenvironment.RootFS;
+import java.io.File;
+
+/** Session-scoped display settings and evidence for the installed EA launcher. */
+public final class EaDisplaySession {
+    private final Context app;
+    private final LogStamp desktopLog;
+    private final LogStamp browserLog;
+    private boolean sawWindow;
+    private boolean sawContent;
+    private boolean finished;
+
+    private static final class LogStamp {
+        final File file;
+        final long length, modified;
+
+        LogStamp(File file) {
+            this.file = file;
+            length = file.length();
+            modified = file.lastModified();
+        }
+
+        boolean changed() {
+            return file.isFile() && file.length() > 0 && (file.length() != length || file.lastModified() != modified);
+        }
+    }
+
+    EaDisplaySession(Context app, File drive) {
+        this.app = app;
+        desktopLog = new LogStamp(new File(drive, "users/" + RootFS.USER + "/AppData/Local/Electronic Arts/EA Desktop/Logs/EADesktop.log"));
+        browserLog = new LogStamp(new File(drive, "ProgramData/EA Desktop/Logs/cef.log"));
+    }
+
+    static boolean isInstalledLauncher(Intent intent) {
+        if (!EaClient.ID.equals(intent.getStringExtra("nth_game_id"))
+                || !intent.getBooleanExtra("nth_game", false)
+                || intent.getBooleanExtra("nth_installer", false)) return false;
+        String path = intent.getStringExtra("exec_path");
+        if (path == null) return false;
+        String executable = new File(path).getName();
+        return "EADesktop.exe".equalsIgnoreCase(executable) || "EALauncher.exe".equalsIgnoreCase(executable);
+    }
+
+    public static EaDisplaySession start(XServerDisplayActivity activity) {
+        if (!isInstalledLauncher(activity.getIntent()) || activity.getContainer() == null) return null;
+        configure(activity.getOverrideEnvVars());
+        File drive = new File(activity.getContainer().getRootDir(), ".wine/drive_c");
+        EaDisplaySession session = new EaDisplaySession(activity.getApplicationContext(), drive);
+        session.record("Requested software drawing for EA’s sign-in interface.");
+        return session;
+    }
+
+    static void configure(EnvVars overrides) {
+        overrides.put("QT_QUICK_BACKEND", "software");
+        overrides.put("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
+        String previous = overrides.get("EXTRA_EXEC_ARGS");
+        overrides.put("EXTRA_EXEC_ARGS", previous.isEmpty() ? "--disable-gpu" : previous + " --disable-gpu");
+    }
+
+    static boolean matchesWindow(String cls, String title, int width, int height) {
+        if (width < 160 || height < 100 || "explorer.exe".equalsIgnoreCase(cls)
+                || "WineD3D fake window".equalsIgnoreCase(title)) return false;
+        return "EADesktop.exe".equalsIgnoreCase(cls) || "EALauncher.exe".equalsIgnoreCase(cls)
+                || "EA app".equalsIgnoreCase(title) || "Sign in to your EA Account".equalsIgnoreCase(title);
+    }
+
+    public synchronized void observe(Window window, boolean content) {
+        if (finished || sawContent || (!content && sawWindow)) return;
+        for (Window candidate = window; candidate != null; candidate = candidate.getParent()) {
+            if (candidate.getMapState() != Window.MapState.VIEWABLE || !candidate.isRenderable()
+                    || !matchesWindow(candidate.getClassName(), candidate.getName(), candidate.getWidth(), candidate.getHeight())) continue;
+            if (!sawWindow) {
+                sawWindow = true;
+                record("EA launcher window detected · " + candidate.getWidth() + " × " + candidate.getHeight());
+            }
+            if (content) {
+                sawContent = true;
+                record("The X server received a content update for the EA launcher window.");
+            }
+            return;
+        }
+    }
+
+    public synchronized void finish() {
+        if (finished) return;
+        finished = true;
+        if (!sawWindow) record("The session ended before Game Desk recognized an EA launcher window.");
+        else if (!sawContent) record("Game Desk saw the EA window but did not observe a content update.");
+        if (desktopLog.changed()) record("EA Desktop wrote to its launcher log during this run.");
+        if (browserLog.changed()) record("EA’s embedded browser log changed during this run.");
+    }
+
+    private void record(String message) {
+        LastRun.record(app, EaClient.ID, message);
+    }
+}

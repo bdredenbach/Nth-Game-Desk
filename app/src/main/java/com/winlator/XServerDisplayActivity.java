@@ -109,7 +109,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.EpicLaunch;
-import com.winlator.games.LauncherGraphics;
+import com.winlator.games.EaDisplaySession;
 import com.winlator.games.EpicSoftwareRenderer;
 import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
@@ -185,6 +185,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private DebugDialog debugDialog;
     private final ScheduledExecutorService startup = Executors.newSingleThreadScheduledExecutor();
     private volatile EpicLaunch activeEpic;
+    private EaDisplaySession eaDisplay;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -292,7 +293,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
             if (EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
-            if (LauncherGraphics.usesBundledDxvk(getIntent())) {
+            if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
             } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()))) {
@@ -338,7 +339,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }));
     }
 
+    void observeEaWindow(Window window, boolean content) {
+        if (eaDisplay != null) eaDisplay.observe(window, content);
+    }
+
     private void openWindowSystem(PreloaderDialog preloaderDialog) {
+        eaDisplay = EaDisplaySession.start(this);
         inputControlsManager = new InputControlsManager(this);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Initializing display and graphics");
         xServer = new XServer(this, screenInfo);
@@ -352,6 +358,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         xServer.windowManager.addOnWindowModificationListener(new WindowManager.OnWindowModificationListener() {
             @Override
             public void onUpdateWindowContent(Window window) {
+                observeEaWindow(window, true);
                 if (window.id == frameRatingWindowId) frameRating.update();
                 if (storefront && !epicUpdate.hasContentUpdate()) {
                     for (Window ancestor = window; ancestor != null; ancestor = ancestor.getParent()) {
@@ -366,6 +373,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             private boolean reportedWindow;
 
             private void observeWindow(Window window) {
+                observeEaWindow(window, false);
                 if (!storefront && reportedWindow) return;
                 if (!window.isRenderable() || (storefront && window.getMapState() != Window.MapState.VIEWABLE)) {
                     if (storefront) epicUpdate.windowHidden(window.id);
@@ -411,6 +419,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             @Override
             public void onModifyWindowProperty(Window window, Property property) {
+                if (property.name == Atom.WM_CLASS || property.name == Atom.WM_NAME) observeEaWindow(window, false);
                 if (storefront && (property.name == Atom.WM_NAME || property.name == modernTitle || property.name == Atom.WM_CLASS)) observeWindow(window);
             }
 
@@ -541,6 +550,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (eaDisplay != null) eaDisplay.finish();
         if (epicStartup != null) {
             epicStartup.dismiss();
             View restart = findViewById(R.id.EpicRestartWait);
@@ -659,6 +669,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        if (eaDisplay != null) eaDisplay.finish();
         epicUpdate.cancel();
         if (activeEpic != null) activeEpic.recordUpdateResult(this::stage);
         winHandler.stop();
@@ -1200,7 +1211,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         String cacheId = "";
         String defaultDxvk = "";
         if (dxwrapper.equals(DXWrappers.DXVK)) {
-            defaultDxvk = LauncherGraphics.usesBundledDxvk(getIntent()) ? DefaultVersion.MINOR_DXVK : DefaultVersion.DXVK(graphicsDriver[0]);
+            defaultDxvk = EpicLaunch.usesDxvk(getIntent()) ? DefaultVersion.MINOR_DXVK : DefaultVersion.DXVK(graphicsDriver[0]);
             DXVKConfigDialog.setEnvVars(this, dxwrapperConfig[0], envVars);
             cacheId += dxwrapper+"-"+dxwrapperConfig[0].get("version", defaultDxvk);
         }

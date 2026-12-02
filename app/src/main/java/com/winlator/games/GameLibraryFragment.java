@@ -163,6 +163,7 @@ public final class GameLibraryFragment extends Fragment {
         action(stores,"Steam",false,() -> withContainer(this::showSteam));
         action(stores,"GOG",false,this::showGog);
         action(stores,"Epic",false,() -> withContainer(this::showEpic));
+        addEaButton(stores);
         LinearLayout.LayoutParams storeLayout=(LinearLayout.LayoutParams)stores.getLayoutParams();
         storeLayout.topMargin=dp(8);
         stores.setLayoutParams(storeLayout);
@@ -394,6 +395,36 @@ public final class GameLibraryFragment extends Fragment {
             } catch (IOException | RuntimeException e) {
                 main.post(()->{ progress=null; if (visible()) { render(); tell(label+"\n\n"+e.getMessage()); } });
             }
+        });
+    }
+
+    private void addEaButton(LinearLayout stores) {
+        action(stores, "EA", false, () -> withContainer(this::showEa));
+    }
+
+    private void showEa(Container container) {
+        Context app = requireContext().getApplicationContext();
+        runFileTask("Checking for the EA app…", () -> EaClient.installed(driveC(container)), client -> {
+            if (!isResumed()) return;
+            AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext())
+                    .setTitle("EA app").setNegativeButton("Cancel", null);
+            if (client == null) {
+                dialog.setMessage("Install EA’s Windows app on your Nth Games drive. Keep the default folder so Game Desk can find it.")
+                        .setPositiveButton("Install EA app", (d, which) -> installEa(container));
+            } else {
+                dialog.setMessage("Open the EA app to sign in and access your library.")
+                        .setPositiveButton("Open EA Launcher", (d, which) -> launch(EaClient.ID, container, client, false, 0));
+            }
+            String last = LastRun.read(app, EaClient.ID);
+            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("EA last run", last));
+            dialog.show();
+        });
+    }
+
+    private void installEa(Container container) {
+        File library = shelf(requireContext());
+        runFileTask("Downloading the Windows installer from EA…", () -> EaClient.download(library), setup -> {
+            if (isResumed()) launch(EaClient.ID, container, setup, false, 0);
         });
     }
 

@@ -4,15 +4,19 @@ import android.content.Context;
 import android.content.Intent;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.core.EnvVars;
+import com.winlator.core.Callback;
+import java.util.LinkedHashSet;
+import java.util.Set;
 import com.winlator.xserver.Window;
 import com.winlator.xenvironment.RootFS;
 import java.io.File;
 
 /** Session-scoped display settings and evidence for the installed EA launcher. */
-public final class EaDisplaySession {
+public final class EaDisplaySession implements Callback<String> {
     private final Context app;
     private final LogStamp desktopLog;
-    private final LogStamp browserLog;
+    private final EaBrowserReport browserLog;
+    private final Set<String> xErrors = new LinkedHashSet<>();
     private boolean sawWindow;
     private boolean sawContent;
     private boolean finished;
@@ -35,7 +39,7 @@ public final class EaDisplaySession {
     EaDisplaySession(Context app, File drive) {
         this.app = app;
         desktopLog = new LogStamp(new File(drive, "users/" + RootFS.USER + "/AppData/Local/Electronic Arts/EA Desktop/Logs/EADesktop.log"));
-        browserLog = new LogStamp(new File(drive, "ProgramData/EA Desktop/Logs/cef.log"));
+        browserLog = new EaBrowserReport(drive);
     }
 
     static boolean isInstalledLauncher(Intent intent) {
@@ -88,13 +92,21 @@ public final class EaDisplaySession {
         }
     }
 
+    @Override
+    public synchronized void call(String line) {
+        if (finished || xErrors.size() >= 12) return;
+        String detail = EaBrowserReport.xError(line);
+        if (!detail.isEmpty() && xErrors.add(detail)) record(detail);
+    }
+
     public synchronized void finish() {
         if (finished) return;
         finished = true;
         if (!sawWindow) record("The session ended before Game Desk recognized an EA launcher window.");
         else if (!sawContent) record("Game Desk saw the EA window but did not observe a content update.");
         if (desktopLog.changed()) record("EA Desktop wrote to its launcher log during this run.");
-        if (browserLog.changed()) record("EA’s embedded browser log changed during this run.");
+        String details = browserLog.freshDetails();
+        if (!details.isEmpty()) record(details);
     }
 
     private void record(String message) {

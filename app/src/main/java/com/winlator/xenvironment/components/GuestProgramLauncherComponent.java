@@ -54,6 +54,9 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
     public void setPreparation(Preparation preparation) { this.preparation = preparation; }
 
+    private Callback<String> outputObserver;
+    public void setOutputObserver(Callback<String> observer) { outputObserver = observer; }
+
     private Callback<String> report;
     private final ArrayDeque<String> outputTail = new ArrayDeque<>();
 
@@ -214,6 +217,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
 
         return ProcessHelper.start(command, envVars, rootDir, report == null ? null : line -> {
             if (line.trim().isEmpty()) return;
+            if (outputObserver != null) outputObserver.call(line);
             synchronized (outputTail) {
                 if (outputTail.size() == 5) outputTail.removeFirst();
                 outputTail.addLast(line.substring(0, Math.min(line.length(), 240)));

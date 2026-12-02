@@ -416,7 +416,9 @@ public final class GameLibraryFragment extends Fragment {
                         .setPositiveButton("Open EA Launcher", (d, which) -> launch(EaClient.ID, container, client, false, 0));
             }
             String last = LastRun.read(app, EaClient.ID);
-            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("EA last run", last));
+            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) ->
+                    runFileTask("Reading EA’s browser log…", () -> EaBrowserReport.withSavedLog(last, driveC(container)),
+                            evidence -> showReport("EA last run", evidence)));
             dialog.show();
         });
     }

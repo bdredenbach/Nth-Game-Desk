@@ -839,6 +839,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String key = getIntent().getStringExtra("nth_game_id");
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
+        guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
             if (epicStorefront != null && epicStorefront.repairServiceRun != null) {

@@ -60,11 +60,15 @@ public class EaDisplaySessionTest {
         session.observe(desktop, false);
         session.observe(window("", 400, desktop), true);
         session.observe(desktop, true);
+        session.call("X Error of failed request:  BadMatch (invalid parameter attributes)");
+        session.call("X Error of failed request:  BadMatch (invalid parameter attributes)");
+        for (int i = 0; i < 8; i++) session.call("X connection to :0 broken");
         session.finish();
         String report = LastRun.read(app, EaClient.ID);
         assertEquals(2, report.split("EA launcher window detected", -1).length);
         assertEquals(2, report.split("received a content update", -1).length);
         assertFalse(report.contains("ended before"));
+        assertEquals(2, report.split("X11 error · BadMatch", -1).length);
     }
 
     @Test public void distinguishesFreshBrowserEvidenceFromOldLogs() throws Exception {

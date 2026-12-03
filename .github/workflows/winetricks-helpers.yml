@@ -1,0 +1,48 @@
+name: Build unprivileged Winetricks helpers
+on:
+  push:
+    branches: [fix/winetricks-android-app]
+    paths: ['tools/winetricks/build_shell.py', '.github/workflows/winetricks-helpers.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  helper:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: tools/winetricks
+          persist-credentials: false
+      - name: Compile the Winetricks command set
+        run: |
+          set -euo pipefail
+          mkdir output
+          curl -fsSL --retry 3 https://busybox.net/downloads/busybox-1.38.0.tar.bz2 -o output/busybox-1.38.0.tar.bz2
+          docker run --rm -v "$PWD:/src" -w /src alpine:3.22 sh -ec 'apk add --no-cache build-base linux-headers python3 && python3 tools/winetricks/build_shell.py output/busybox'
+      - name: Compare tool startup under an unprivileged service account
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/winetricks-check.XXXXXX)
+          chmod 755 "$work"
+          mkdir -p "$work/old" "$work/new"
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/bdredenbach/Nth-Game-Desk/4b2829063e86860acf61bf360af34971801119af/app/src/main/assets/winetricks/runtime.zip -o "$work/old.zip"
+          unzip -p "$work/old.zip" busybox > "$work/old/busybox"
+          install -m 755 output/busybox "$work/new/busybox"
+          chmod 755 "$work/old/busybox"
+          for build in old new; do
+            set +e
+            sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' "$work/$build/busybox" awk 'BEGIN { print 42 }'
+            status=$?
+            set -e
+            echo "$build awk exit status: $status" | tee -a output/regression.txt
+            if [ "$build" = old ]; then test "$status" -eq 159; else test "$status" -eq 0; fi
+          done
+          sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' "$work/new/busybox" ash -c 'echo shell-ready'
+          sha256sum output/busybox
+      - uses: actions/upload-artifact@v4
+        with:
+          name: unprivileged-arm64
+          path: |
+            output/busybox
+            output/regression.txt

@@ -81,8 +81,8 @@ public final class EaSetup {
     public static void configure(GuestProgramLauncherComponent launcher, File exe, Container container, Consumer<String> stage) {
         File dir=exe.getParentFile(), drive=new File(container.getRootDir(), ".wine/drive_c");
         String log="C:\\windows\\temp\\EA_app_setup.log";
-        launcher.setGuestProgram(new String[]{"wine", WineUtils.unixToDOSPath(exe.getPath(),container), "EAX_LAUNCH_CLIENT=0",
-                "IGNORE_INSTALLED=1", "/quiet", "/norestart", "/log", log}, dir, null);
+        // Let Wine persist its registry and stop installer-owned processes while X is still available.
+        launcher.setGuestProgram(new String[]{"wine", "wineboot", "--end-session", "--shutdown"}, dir, null);
         launcher.setPreparation(command -> {
             for (Addon a : Addon.values()) {
                 if (a.installed(drive)) continue;
@@ -92,7 +92,12 @@ public final class EaSetup {
                 if (status!=0 || !a.installed(drive)) throw new IOException(a.label+" setup returned "+status+"; the runtime could not be verified.");
             }
             stage.accept("Running EA’s installer on the Nth Games drive…");
-        }, 240);
+            int status = command.run("wine", WineUtils.unixToDOSPath(exe.getPath(), container), "EAX_LAUNCH_CLIENT=0",
+                    "IGNORE_INSTALLED=1", "/quiet", "/norestart", "/log", log);
+            if (status != 0 || !installed(container))
+                throw new IOException("EA installer returned Wine status " + status + ". Check EA → Last run.");
+            stage.accept("EA installed. Saving the Windows drive and closing the setup session…");
+        }, 600);
     }
 
     public static void prepareService(GuestProgramLauncherComponent.CommandRunner command,

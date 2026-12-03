@@ -80,3 +80,5 @@ a9d7732a3c3de09f0601a7fa2555093dcb49f08e2fc62a86091461f0f38393ed  syswow64/vcrun
 3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9  system32/msvcp140_2.dll
 d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066  system32/vcruntime140.dll
 HASHES
+stage "Visual C++ files verified. Closing the setup session…"
+"$WINE" wineboot --end-session --shutdown

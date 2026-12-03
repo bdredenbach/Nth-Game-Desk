@@ -5,17 +5,19 @@ set -o pipefail
 # Keep stage updates separate from the installer transcript. A first Wine process
 # can lose its pipe while the prefix starts. Retry that exit once on the same drive.
 if [ "${7:-}" != attempt ]; then
-    exec 3>&1
     : > "$6"
     status=0
-    /system/bin/sh "$0" "$@" attempt >> "$6" 2>&1 || status=$?
+    /system/bin/sh "$0" "$@" attempt || status=$?
     if [ "$status" -ne 141 ]; then exit "$status"; fi
     message="Winetricks exited with status 141. Retrying once on the same Windows drive…"
     printf '%s\n' "$message" >> "$6"
-    printf '%s\n' "$message" >&3
+    printf '%s\n' "$message"
     sleep 2
-    exec /system/bin/sh "$0" "$@" attempt >> "$6" 2>&1
+    exec /system/bin/sh "$0" "$@" attempt
 fi
+# Android mksh closes extra descriptors when it starts another shell.
+exec 3>&1
+exec >> "$6" 2>&1
 bin=$1
 export WT_TOOLS="$bin"
 export WT_WINE_DIR="$2"

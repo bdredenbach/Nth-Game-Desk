@@ -95,6 +95,34 @@ public final class EaSetup {
         }, 240);
     }
 
+    public static void prepareService(GuestProgramLauncherComponent.CommandRunner command,
+                                      Container container, File client, Consumer<String> stage)
+            throws IOException, InterruptedException, TimeoutException {
+        String service = "EABackgroundService";
+        int query = command.run("wine", "sc", "query", service);
+        stage.accept("EA background service check returned Wine status " + query + ".");
+        // Wine passes the low byte of the Win32 exit code to the Android process.
+        if (query == (1060 & 255)) {
+            File binary = new File(client.getParentFile(), service + ".exe");
+            if (!binary.isFile() || !GameWinetricks.checksum(binary).equals(
+                    "d333b9816d6c92290ea1c8ffb5223e640ac48cab46b7a38838654bfae13ed1ed")) {
+                stage.accept("EA’s background service is missing. EA will handle repair for this client version.");
+                return;
+            }
+            // ServiceInstall row in EA's 13.841 MSI: interactive own process, demand start,
+            // LocalSystem, -start argument. Leave any existing registration in EA's control.
+            String image = "\"" + WineUtils.unixToDOSPath(binary.getPath(), container) + "\" -start";
+            int create = command.run("wine", "sc", "create", service, "binPath=", image,
+                    "type=", "own", "type=", "interact", "start=", "demand");
+            stage.accept("Restoring EA’s missing service registration returned Wine status " + create + ".");
+            if (create != 0 && create != (1073 & 255)) return;
+        } else if (query != 0) return;
+        int start = command.run("wine", "sc", "start", service);
+        if (start == 0 || start == (1056 & 255))
+            stage.accept("EA background service started or was already running.");
+        else stage.accept("Starting EA’s background service returned Wine status " + start + ".");
+    }
+
     public static boolean installed(Container container) {
         return EaClient.installed(new File(container.getRootDir(), ".wine/drive_c"))!=null;
     }

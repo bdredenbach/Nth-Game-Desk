@@ -1,0 +1,40 @@
+name: Publish signed EA graphics test build
+on:
+  push:
+    branches: [release/ea-0.1.46-test]
+permissions:
+  contents: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 874a801e12da5d29da55386273b34565045abd26
+          sparse-checkout: tools/ea-device-lab
+          persist-credentials: false
+      - name: Verify the tested build and publish the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47104172875 --jq '.conclusion')" = success
+          test "$(gh api repos/$GITHUB_REPOSITORY/actions/runs/47102662277 --jq '.conclusion')" = success
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdelta3
+          curl -fsSL --retry 2 -o previous.apk https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.45/Nth-Game-Desk-0.1.45.apk
+          echo '3c187adfb3bea4c356ed010572d64865e9c805241fedca682192307cfc4bea94  previous.apk' | sha256sum -c -
+          xdelta3 -d -s previous.apk tools/ea-device-lab/candidate.vcdiff Nth-Game-Desk-0.1.46.apk
+          echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  Nth-Game-Desk-0.1.46.apk' | sha256sum -c -
+          cat > notes.md <<'NOTES'
+          Game Desk now releases imported X11 graphics buffers when their client exits. The signed APK installed over 0.1.45 on native ARM64 Android 15. The regression test verified cleanup at 480 × 480, 800 × 600, and 1024 × 768.
+
+          EA sign-in remains under investigation. With EA Desktop 13.841.0.6354 files extracted from the official MSI, WineD3D displayed the blank EA panel at both resolutions. DXVK did not display a recognized launcher window within 75 seconds. Pixel 10 testing is pending.
+
+          [Android buffer tests](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47102662277) · [Signed APK test](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47104172875)
+          NOTES
+          gh release create v0.1.46-ea-test Nth-Game-Desk-0.1.46.apk --repo "$GITHUB_REPOSITORY" --target 218ed2c85b7a552c6eb40a72f73a338a8f1e19e3 --prerelease --title '0.1.46 EA graphics test' --notes-file notes.md

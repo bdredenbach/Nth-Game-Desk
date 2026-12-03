@@ -1,0 +1,41 @@
+name: Publish Winetricks test APK
+on:
+  push:
+    branches: [feat/in-app-winetricks]
+    paths: ['.github/workflows/publish-winetricks-test.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      TESTED_SHA: 4b2829063e86860acf61bf360af34971801119af
+      EVIDENCE_RUN: '47157452890'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/winetricks
+            app/src/main/assets/winetricks
+      - name: Publish the tested APK and corresponding helper sources
+        run: |
+          set -euo pipefail
+          result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$EVIDENCE_RUN" --jq '[.head_sha,.conclusion,.name] | join(" ")')
+          test "$result" = "$TESTED_SHA success ARM64 Winetricks test"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdelta3
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.47-ea-test/Nth-Game-Desk-0.1.47.apk" -o GameDesk.apk
+          python3 tools/winetricks/test/restore.py
+          mv GameDeskUpdate.apk Nth-Game-Desk-0.1.48.apk
+          python3 tools/winetricks/source_bundle.py
+          unzip -tq Winetricks-sources.zip
+          cat > notes.md <<'NOTES'
+          Install this signed update over 0.1.47. Close the Windows session, then choose **Winetricks → Install or repair** on the Game Desk shelf. The first run downloads about 38 MiB from Microsoft and sets up the x86 and x64 Visual C++ 2015–2022 runtimes on the same Windows drive used by EA. **Winetricks → Last run** shows the result.
+
+          The ARM64 Android test checks the installed Microsoft DLLs against the original downloads and loads them in both 32-bit and 64-bit Windows programs. The release includes corresponding sources for the bundled Winetricks helpers.
+          NOTES
+          gh release create v0.1.48-winetricks-test Nth-Game-Desk-0.1.48.apk Winetricks-sources.zip --repo "$GITHUB_REPOSITORY" --target "$TESTED_SHA" --prerelease --title '0.1.48 – In-app Winetricks' --notes-file notes.md

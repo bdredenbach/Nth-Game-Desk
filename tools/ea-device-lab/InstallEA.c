@@ -16,7 +16,27 @@ static DWORD run(WCHAR *command, FILE *report, const char *label) {
 }
 int main(void) {
     WCHAR mono[] = L"msiexec.exe /i G:\\ea-lab\\wine-mono.msi /qn /norestart /L*V G:\\ea-lab\\mono.log";
-    WCHAR ea[] = L"msiexec.exe /i G:\\ea-lab\\EAapp-13.841.0.6354-16945002.msi /qn /norestart /L*V G:\\ea-lab\\setup.log";
+    /* Values supplied by EA's bootstrap manifest for this exact MSI. */
+    WCHAR ea[] =
+            L"msiexec.exe /i G:\\ea-lab\\EAapp-13.841.0.6354-16945002.msi /qn /norestart /L*V G:\\ea-lab\\setup.log"
+            L" ARPSYSTEMCOMPONENT=1"
+            L" MSIFASTINSTALL=7"
+            L" INSTALL_ROOT=\"C:\\Program Files\\Electronic Arts\\EA Desktop\""
+            L" CLIENT_VERSION=13.841.0.6354"
+            L" JUNO_CREATE_DESKTOP_SHORTCUT=1"
+            L" INSTALLER_ERROR_REPORTER_SHORTCUT_TITLE=\"EA Error Reporter\""
+            L" INSTALLER_UPDATER_SHORTCUT_TITLE=\"EA Updater\""
+            L" INSTALLER_RECOVERY_HELPER_SHORTCUT_TITLE=\"App Recovery\""
+            L" INSTALLER_ERROR_UNKNOWN=\"EA app encountered an error during the installation. Try again a bit later.\""
+            L" BUNDLE_PROVIDERKEY={9e445371-20e0-40db-99f9-e17892e6d6f1}"
+            L" PRODUCT_DISPLAY_NAME=\"EA app\""
+            L" EAX_LAUNCH_CLIENT=0"
+            L" INTREPID_ENABLE=0"
+            L" EAX_ALLOW_WINDOWS_7=1"
+            L" EAX_DISABLE_SYMLINKS=0"
+            L" EAX_DOWNLOAD_IN_PLACE_DIR=\"C:\\Program Files\\EA Games\""
+            L" EAX_BUNDLE_EXECUTABLE_NAME=EAappInstaller.exe"
+            L" EAX_RAZOR_MODE_ENABLE=0";
     FILE *report = fopen("G:\\ea-lab\\installer-status.txt","w");
     if (!report) return 1;
     DWORD monoStatus = run(mono,report,"Mono");

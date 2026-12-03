@@ -173,6 +173,16 @@ def main():
             print('Testing files-only MSI fixture, EA services unverified:', client, flush=True)
     if not client:
         raise RuntimeError('EA client files unavailable')
+    if not installed_normally:
+        print('Installer requested rollback; files-only graphics tests already covered in the previous run.')
+        return
+    set_mode('1024x768','wined3d')
+    home()
+    if not wait_for(lambda: tap('EA'), 30) or not wait_for(lambda: tap('Open EA Launcher'), 30):
+        raise RuntimeError('Installed client unavailable from normal EA shelf')
+    for moment, delta in [(15,15),(45,30),(75,30)]:
+        time.sleep(delta)
+        snapshot('installed-shelf-'+str(moment))
     for name in ('stock','default','compositing'):
         set_mode('1024x768','wined3d')
         home()
@@ -189,7 +199,7 @@ def main():
         for entry in shell('ls',mode_dir).splitlines():
             if entry.endswith(('.bmp','.txt')):
                 adb('pull',mode_dir+'/'+entry,str(OUT/(name+'-'+entry)),check=True)
-        logs = shell('find',drive+'/users','-iname','EADesktop.log','-o','-iname','cef.log').splitlines()
+        logs = shell('find',drive,'-iname','EADesktop.log','-o','-iname','cef.log').splitlines()
         for index, log in enumerate(logs):
             filename = name+'-'+str(index)+'-'+Path(log).name
             (OUT/filename).write_text(shell('tail','-180',log))

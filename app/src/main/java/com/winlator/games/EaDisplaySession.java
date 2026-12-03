@@ -29,6 +29,7 @@ public final class EaDisplaySession implements Callback<String> {
     private final Context app;
     private final LogStamp desktopLog;
     private final EaBrowserReport browserLog;
+    private final EaLaunchMonitor launchMonitor;
     private final Set<String> xErrors = new LinkedHashSet<>();
     private final Set<Window> redrawTargets = new LinkedHashSet<>();
     private boolean sawWindow;
@@ -54,6 +55,7 @@ public final class EaDisplaySession implements Callback<String> {
         this.app = app;
         desktopLog = new LogStamp(new File(drive, "users/" + RootFS.USER + "/AppData/Local/Electronic Arts/EA Desktop/Logs/EADesktop.log"));
         browserLog = new EaBrowserReport(drive);
+        launchMonitor = new EaLaunchMonitor(app, desktopLog.file, drive);
     }
 
     public static boolean isInstalledLauncher(Intent intent) {
@@ -73,6 +75,7 @@ public final class EaDisplaySession implements Callback<String> {
         EaDisplaySession session = new EaDisplaySession(activity.getApplicationContext(), drive);
         session.record("Requested software drawing with DirectComposition disabled for EA’s sign-in interface.");
         session.addDisplayTest(activity);
+        session.launchMonitor.start();
         return session;
     }
 
@@ -231,6 +234,7 @@ public final class EaDisplaySession implements Callback<String> {
 
     public synchronized void finish() {
         if (finished) return;
+        launchMonitor.stop();
         finished = true;
         notifyAll();
         if (!redrawTargets.isEmpty()) {

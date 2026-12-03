@@ -30,7 +30,7 @@ def download(url, filename, digest):
         raise ValueError(f'Unexpected checksum for {filename}')
     return data
 
-files = {name: (HERE / name).read_bytes() for name in ['start.sh', 'cabextract', 'wine', 'wineserver', 'sources.txt']}
+files = {name: (HERE / name).read_bytes() for name in ['start.sh', 'cabextract', 'wine', 'wineserver', 'sources.txt', 'COPYING-GPL-2', 'COPYING-musl']}
 for repo, package, sha, entry, target in PACKAGES:
     filename = package + '.apk'
     data = download(f'{ALPINE}{repo}/aarch64/{filename}', filename, sha)

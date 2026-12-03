@@ -190,6 +190,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private volatile EpicLaunch activeEpic;
     private EaDisplaySession eaDisplay;
     private boolean eaMesaReady;
+    private android.app.ProgressDialog winetricksProgress;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -320,6 +321,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         LastRun.fail(this, gameId, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
                         finish();
                     });
+        } else if (GameWinetricks.ID.equals(gameId)) {
+            winetricksProgress = new android.app.ProgressDialog(this);
+            winetricksProgress.setTitle("Winetricks");
+            winetricksProgress.setMessage("Preparing the Nth Games Windows drive…");
+            winetricksProgress.setIndeterminate(true);
+            winetricksProgress.setCancelable(false);
+            winetricksProgress.show();
         } else {
             preloaderDialog.show(R.string.starting_up);
         }
@@ -555,6 +563,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        if (winetricksProgress != null) winetricksProgress.dismiss();
         if (eaDisplay != null) eaDisplay.finish();
         if (epicStartup != null) {
             epicStartup.dismiss();
@@ -857,7 +866,14 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String key = getIntent().getStringExtra("nth_game_id");
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
-        guestProgramLauncherComponent.setOutputObserver(eaDisplay);
+        if (GameWinetricks.ID.equals(key)) {
+            guestProgramLauncherComponent.setOutputObserver(message -> {
+                LastRun.record(this, key, message);
+                runOnUiThread(() -> {
+                    if (winetricksProgress != null && !isFinishing() && !isDestroyed()) winetricksProgress.setMessage(message);
+                });
+            });
+        } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
             if (GameWinetricks.ID.equals(key)) {

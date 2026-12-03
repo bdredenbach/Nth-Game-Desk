@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # Run upstream Winetricks in the selected Game Desk Wine environment.
 set -eu
+exec 3>&1
 exec > "$6" 2>&1
 bin=$1
 export WT_TOOLS="$bin"
@@ -15,4 +16,21 @@ export PATH="$bin/applets:$bin:$PATH:/system/bin"
 export BOX64_NOBANNER=1 BOX64_LOG=0 WINEDEBUG=-all
 test -d "$WINEPREFIX/drive_c" && test -f "$WINEPREFIX/system.reg" || exit 2
 # --force lets Repair revisit a prefix with a previously registered runtime.
-exec "$bin/busybox" ash "$bin/winetricks" --unattended --force vcrun2022
+printf '%s\n' "Winetricks is checking the Windows drive…" >&3
+marker="$TMPDIR/winetricks-started"
+touch "$marker"
+status=0
+"$bin/busybox" ash "$bin/winetricks" --unattended --force vcrun2022 || status=$?
+# The Microsoft bootstrapper logs the full Windows result even when Wine returns a Unix exit status.
+find "$WINEPREFIX/drive_c/users" -type f -iname 'dd_vcredist*.log' -newer "$marker" ! -name '*_vcRuntime*' | while IFS= read -r file; do
+    grep -iaE 'Exit code:|Apply complete, result:' "$file" | tail -2 || true
+done
+[ "$status" -eq 0 ] || exit "$status"
+printf '%s\n' "Checking the installed Microsoft DLLs…" >&3
+cd "$WINEPREFIX/drive_c/windows"
+sha256sum -c <<'HASHES'
+97e71a3c697fb1ab3af777db39009e4602525e8c3aff0837ecc7031cba188165  syswow64/msvcp140.dll
+2a5365e03cc6e78b408dfca81537f3734bf3d7cf9cc13ae33204dfbc641dbe43  syswow64/msvcp140_2.dll
+0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9  system32/msvcp140.dll
+3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9  system32/msvcp140_2.dll
+HASHES

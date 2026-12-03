@@ -1,4 +1,39 @@
 #!/system/bin/sh
+set -eu
 unset WINESERVER WINE WINE64
-export LD_LIBRARY_PATH="$WT_GUEST_LD"
-exec "$WT_BOX64" "$WT_WINE_DIR/wine" "$@"
+guest() {
+    LD_LIBRARY_PATH="$WT_GUEST_LD" "$WT_BOX64" "$WT_WINE_DIR/wine" "$@"
+}
+case "${1:-}" in
+    vc_redist.x86.exe) arch=x86; minimum=a8; additional=a9; mincab=a10; addcab=a11 ;;
+    vc_redist.x64.exe) arch=x64; minimum=a9; additional=a10; mincab=a12; addcab=a13 ;;
+    *) export LD_LIBRARY_PATH="$WT_GUEST_LD"; exec "$WT_BOX64" "$WT_WINE_DIR/wine" "$@" ;;
+esac
+printf 'Running Microsoft Visual C++ setup (%s)…\n' "$arch" >&3
+source="$PWD/$1"
+temp="$WINEPREFIX/drive_c/windows/temp"
+win="C:\\windows\\temp"
+status=0
+guest "$@" /norestart /log "$win\\nth-vc-$arch.log" || status=$?
+printf 'Microsoft %s bootstrapper returned Wine status %s.\n' "$arch" "$status"
+# Wine's X11 driver can terminate Burn on X_UnmapWindow. In that case run its
+# original Minimum and Additional MSI packages, paired with their original CABs.
+[ "$status" -eq 1 ] || exit "$status"
+printf 'Running the Microsoft Installer packages directly (%s)…\n' "$arch" >&3
+for component in Minimum Additional; do
+    if [ "$component" = Minimum ]; then msi=$minimum; cab=$mincab; else msi=$additional; cab=$addcab; fi
+    folder="nth-vc-$arch-$component"
+    dir="$temp/$folder"
+    mkdir -p "$dir"
+    "$WT_TOOLS/cabextract" -q -d "$dir" -F "$msi" "$source"
+    "$WT_TOOLS/cabextract" -q -d "$dir" -F "$cab" "$source"
+    mv -f "$dir/$msi" "$dir/package.msi"
+    mv -f "$dir/$cab" "$dir/cab1.cab"
+    result=0
+    guest msiexec /i "$win\\$folder\\package.msi" /qn /norestart /L*v "$win\\$folder.log" || result=$?
+    printf 'Microsoft %s %s MSI returned Wine status %s.\n' "$arch" "$component" "$result"
+    if [ "$result" -ne 0 ]; then
+        tail -25 "$temp/$folder.log" || true
+        exit "$result"
+    fi
+done

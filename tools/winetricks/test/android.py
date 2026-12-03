@@ -9,6 +9,11 @@ d.OUT.mkdir(exist_ok=True)
 def save():
     d.adb('pull',d.DATA+'/files/winetricks-last.log','evidence/winetricks.log')
     d.adb('pull',d.DATA+'/shared_prefs/last-runs.xml','evidence/last-runs.xml')
+    for folder in d.shell('find',d.ROOT+'/home','-type','d','-iname','temp').splitlines():
+        if re.search(r'/xuser-\d+/\.wine/drive_c/windows/temp$',folder,re.I):
+            for name in d.shell('ls',folder).splitlines():
+                if re.fullmatch(r'nth-vc-[A-Za-z0-9-]+\.log',name):
+                    d.adb('pull',folder+'/'+name,'evidence/'+name)
     Path('evidence/ui.xml').write_bytes(d.adb('exec-out','uiautomator','dump','/dev/tty'))
     Path('evidence/device-log.txt').write_bytes(d.adb('logcat','-d','-t','600'))
     Path('evidence/result.png').write_bytes(d.adb('exec-out','screencap','-p'))

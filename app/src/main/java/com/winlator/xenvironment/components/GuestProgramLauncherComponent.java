@@ -143,7 +143,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             variables.remove("LD_LIBRARY_PATH");
         }
         java.lang.Process started = hostTool == null ? execGuestProgram(variables, guestArguments, guestOutput)
-                : ProcessHelper.start(hostTool, variables, environment.getRootFS().getRootDir(), null);
+                : ProcessHelper.start(hostTool, variables, environment.getRootFS().getRootDir(), outputObserver);
         child = started;
         new Thread(() -> waitForExit(started), "Windows process").start();
     }

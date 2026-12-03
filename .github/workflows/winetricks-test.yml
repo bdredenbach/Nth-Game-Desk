@@ -8,6 +8,12 @@ permissions:
   contents: read
 jobs:
   install:
+    strategy:
+      fail-fast: false
+      matrix:
+        prefix: [clean, previous]
+    env:
+      WT_PREFIX_TEST: ${{ matrix.prefix }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 19
     steps:
@@ -28,6 +34,10 @@ jobs:
           python3 tools/winetricks/test/restore.py
           x86_64-w64-mingw32-gcc -Os -s tools/winetricks/test/Probe.c -o probe-x64.exe
           i686-w64-mingw32-gcc -Os -s tools/winetricks/test/Probe.c -o probe-x86.exe
+          if [ "$WT_PREFIX_TEST" = previous ]; then
+            python3 tools/winetricks/test/previous.py
+            i686-w64-mingw32-gcc -Os -s tools/winetricks/test/Prime.c -ladvapi32 -o previous/prime.exe
+          fi
           for arch in x86 x64; do
             if [ "$arch" = x86 ]; then a=a10; suffix=x86; sha=0c09f2611660441084ce0df425c51c11e147e6447963c3690f97e0b25c55ed64; else a=a12; suffix=amd64; sha=cc0ff0eb1dc3f5188ae6300faef32bf5beeba4bdd6e8e445a9184072096b713b; fi
             curl -fsSL --retry 3 "https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/${sha^^}/VC_redist.$arch.exe" -o "$arch.exe"
@@ -71,6 +81,6 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: winetricks-arm64
+          name: winetricks-${{ matrix.prefix }}
           path: evidence/
           retention-days: 7

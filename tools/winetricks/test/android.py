@@ -1,7 +1,7 @@
 from pathlib import Path
 import importlib.util
 import re
-import time
+import os
 p=Path('tools/ea-window-test/android.py')
 spec=importlib.util.spec_from_file_location('device',p)
 d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
@@ -24,6 +24,28 @@ def start():
     d.adb('install','-r','-g','GameDesk.apk',check=True,timeout=120)
     d.home()
     assert d.wait_for(lambda:d.shell('ls',d.ROOT+'/.winlator/.rfs_version')==d.ROOT+'/.winlator/.rfs_version',200)
+    if os.environ.get('WT_PREFIX_TEST') == 'previous':
+        assert d.wait_for(lambda:d.tap('EA'),50)
+        def previous_config():
+            return next((item for item in d.shell('find',d.ROOT+'/home','-name','.container').splitlines()
+                         if re.search(r'/xuser-\d+/\.container$',item)),None)
+        cfg=d.wait_for(previous_config,150)
+        assert cfg
+        d.container_id=re.search(r'xuser-(\d+)',cfg).group(1)
+        uid=d.shell('stat','-c','%u:%g',d.DATA)
+        d.shell('mkdir','-p',d.FILES)
+        for name in ['prime.exe','Minimum','Additional']:
+            d.adb('push','previous/'+name,d.FILES+'/',check=True)
+        d.shell('chown','-R',uid,d.SHELF); d.shell('restorecon','-RF',d.SHELF)
+        d.start_file(d.FILES+'/prime.exe','previous-vc')
+        def registered():
+            return '14.36.32532' in d.shell('cat',d.FILES+'/previous.txt')
+        ok=d.wait_for(registered,150)
+        prev=d.shell('cat',d.FILES+'/previous.txt')
+        Path('evidence/previous.txt').write_text(prev)
+        assert ok,prev
+        print('Verified existing Microsoft x86 runtime:',prev,flush=True)
+        d.home()
     d.adb('install','-r','GameDeskUpdate.apk',check=True,timeout=120)
     d.home()
     print('Signed in-place update',d.shell('dumpsys','package',d.PKG).find('versionName=0.1.48')!=-1,flush=True)

@@ -51,6 +51,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     private final Drawable rootCursorDrawable;
     private final ArrayList<RenderableWindow> renderableWindows = new ArrayList<>();
     private boolean forceWindowsFullscreen;
+    private volatile boolean forceOpaqueWindows;
     private boolean fullscreen = false;
     private boolean toggleFullscreen = false;
     protected boolean viewportNeedsUpdate = true;
@@ -243,7 +244,7 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
         try (XLock lock = xServer.lock(XServer.Lockable.DRAWABLE_MANAGER)) {
             for (RenderableWindow window : renderableWindows) {
                 if (!window.content.isOffscreenStorage()) {
-                    renderWindowDrawable(window.content, window.rootX, window.rootY, window.transparent, window.fullscreenTransformation);
+                    renderWindowDrawable(window.content, window.rootX, window.rootY, window.transparent && !forceOpaqueWindows, window.fullscreenTransformation);
                 }
             }
         }
@@ -385,6 +386,23 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
 
     public boolean isForceWindowsFullscreen() {
         return forceWindowsFullscreen;
+    }
+
+    public boolean isForcingOpaqueWindows() {
+        return forceOpaqueWindows;
+    }
+
+    public void setForceOpaqueWindows(boolean enabled, Callback<Integer> onApplied) {
+        forceOpaqueWindows = enabled;
+        xServerView.queueEvent(() -> {
+            int count = 0;
+            for (RenderableWindow window : renderableWindows) {
+                if (window.transparent && !window.content.isOffscreenStorage()) count++;
+            }
+            final int affected = count;
+            xServerView.post(() -> onApplied.call(affected));
+        });
+        xServerView.requestRender();
     }
 
     public void setForceWindowsFullscreen(boolean forceWindowsFullscreen) {

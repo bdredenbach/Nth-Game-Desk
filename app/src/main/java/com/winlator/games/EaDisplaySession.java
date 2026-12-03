@@ -2,11 +2,17 @@ package com.winlator.games;
 
 import android.content.Context;
 import android.content.Intent;
+import android.view.Menu;
+import androidx.drawerlayout.widget.DrawerLayout;
+import com.google.android.material.navigation.NavigationView;
+import com.winlator.R;
+import com.winlator.renderer.GLRenderer;
 import com.winlator.XServerDisplayActivity;
 import com.winlator.core.EnvVars;
 import com.winlator.core.Callback;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.function.Consumer;
 import com.winlator.xserver.Window;
 import com.winlator.xenvironment.RootFS;
 import java.io.File;
@@ -59,7 +65,32 @@ public final class EaDisplaySession implements Callback<String> {
         File drive = new File(activity.getContainer().getRootDir(), ".wine/drive_c");
         EaDisplaySession session = new EaDisplaySession(activity.getApplicationContext(), drive);
         session.record("Requested software drawing with DirectComposition disabled for EA’s sign-in interface.");
+        session.addDisplayTest(activity);
         return session;
+    }
+
+    private void addDisplayTest(XServerDisplayActivity activity) {
+        NavigationView navigation = activity.findViewById(R.id.NavigationView);
+        navigation.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, "Test opaque EA windows")
+                .setIcon(R.drawable.icon_screen_effect)
+                .setOnMenuItemClickListener(item -> {
+                    if (activity.getXServerView() == null) return true;
+                    GLRenderer renderer = activity.getXServerView().getRenderer();
+                    boolean opaque = !renderer.isForcingOpaqueWindows();
+                    renderer.setForceOpaqueWindows(opaque, count -> record(opaque
+                            ? "EA opaque window test enabled · " + count + " visible layers used transparency."
+                            : "EA window transparency restored."));
+                    item.setTitle(opaque ? "Restore EA window transparency" : "Test opaque EA windows");
+                    DrawerLayout drawer = activity.findViewById(R.id.DrawerLayout);
+                    drawer.closeDrawers();
+                    return true;
+                });
+    }
+
+    public static Consumer<String> networkReporter(Context context) {
+        if (!(context instanceof XServerDisplayActivity)
+                || !isInstalledLauncher(((XServerDisplayActivity) context).getIntent())) return null;
+        return message -> LastRun.record(context, EaClient.ID, message);
     }
 
     static void configure(EnvVars overrides) {

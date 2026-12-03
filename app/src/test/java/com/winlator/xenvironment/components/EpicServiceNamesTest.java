@@ -30,12 +30,16 @@ public class EpicServiceNamesTest {
             assertTrue(entries.toString().contains(ipv6.getHostAddress() + "\t" + host + "\n"));
         }
         requested.clear();
-        int signIn = NetworkInfoUpdateComponent.resolveSignInServices(host -> {
+        NetworkInfoUpdateComponent.Lookup lookup = host -> {
             assertTrue(requested.add(host));
             if (host.startsWith("lightswitch-")) throw new UnknownHostException();
             return new InetAddress[]{ipv4};
-        }, entries);
-        assertEquals(requested.size() - 2, signIn);
+        };
+        int signIn = NetworkInfoUpdateComponent.resolveSignInServices(lookup, entries);
+        assertEquals(2, signIn);
+        assertEquals(2, requested.size());
+        int storefront = NetworkInfoUpdateComponent.resolveStorefrontServices(lookup, entries);
+        assertEquals(requested.size() - 2, signIn + storefront);
         assertTrue(entries.toString().contains("\taccounts.epicgames.com\n"));
         assertTrue(entries.toString().contains("\tlauncher.store.epicgames.com\n"));
         assertTrue(entries.toString().contains("\tlauncher-public-service-prod06.ol.epicgames.com\n"));

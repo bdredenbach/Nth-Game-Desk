@@ -2,6 +2,7 @@ package com.winlator.games;
 
 import android.content.Context;
 import android.content.Intent;
+import com.winlator.XServerDisplayActivity;
 import com.winlator.core.EnvVars;
 import com.winlator.xserver.Window;
 import java.io.File;
@@ -10,6 +11,7 @@ import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
 import org.junit.runner.RunWith;
+import org.robolectric.Robolectric;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import static org.junit.Assert.*;
@@ -37,6 +39,19 @@ public class EaDisplaySessionTest {
         assertEquals("--existing --disable-gpu --disable-direct-composition", env.get("EXTRA_EXEC_ARGS"));
         assertEquals("--disable-gpu --disable-direct-composition", env.get("QTWEBENGINE_CHROMIUM_FLAGS"));
         assertEquals("software", env.get("QT_QUICK_BACKEND"));
+    }
+
+    @Test public void networkChecksUseOnlyTheInstalledEaSession() {
+        XServerDisplayActivity display = Robolectric.buildActivity(XServerDisplayActivity.class).get();
+        display.setIntent(launch(EaClient.ID, "EAappInstaller.exe"));
+        assertNull(EaDisplaySession.networkReporter(display));
+        display.setIntent(launch("epic-client", "EpicGamesLauncher.exe"));
+        assertNull(EaDisplaySession.networkReporter(display));
+        display.setIntent(launch(EaClient.ID, "EADesktop.exe"));
+        LastRun.begin(display, EaClient.ID, "EADesktop.exe");
+        EaDisplaySession.networkReporter(display).accept("EA network test");
+        assertTrue(LastRun.read(display, EaClient.ID).contains("EA network test"));
+        assertNull(EaDisplaySession.networkReporter(display.getApplicationContext()));
     }
 
     private Window window(String cls, int width, Window parent) {

@@ -5,12 +5,15 @@ import android.net.LinkProperties;
 import android.net.Network;
 
 import com.winlator.core.FileUtils;
+import com.winlator.games.EaDisplaySession;
 import com.winlator.core.NetworkHelper;
 import com.winlator.xenvironment.EnvironmentComponent;
 
 import java.io.File;
 import java.io.IOException;
 import java.net.InetAddress;
+import java.net.SocketTimeoutException;
+import java.net.URL;
 import java.net.UnknownHostException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -23,6 +26,9 @@ import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
+import javax.net.ssl.HttpsURLConnection;
+import javax.net.ssl.SSLException;
+
 public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     // Primary and alternate DNS names in Epic's Portal/SysFiles/Engine.ini.
     private static final String[] EPIC_SERVICES = {
@@ -31,18 +37,25 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     };
     // Sign-in web views and service checks listed in Portal/SysFiles/{NamedBaseUrls.json,Engine.ini}.
     private static final String[] SIGN_IN_SERVICES = {
-            "accounts.epicgames.com", "accounts.launcher-website-prod07.ol.epicgames.com",
+            "accounts.epicgames.com", "accounts.launcher-website-prod07.ol.epicgames.com"
+    };
+    private static final String[] STOREFRONT_SERVICES = {
             "www.epicgames.com", "epicgames.com", "launcher.store.epicgames.com", "store.epicgames.com",
             "lightswitch-public-service-prod06.ol.epicgames.com", "lightswitch-public-service-prod.ak.epicgames.com",
             "launcherwaitingroom-public-service-prod06.ol.epicgames.com", "launcherwaitingroom-public-service-prod.ak.epicgames.com",
             "api.epicgames.dev"
     };
 
+    private static final String[] EA_ACCOUNT_HOSTS = {"accounts.ea.com", "signin.ea.com"};
+    private static final String LOOPBACK = "127.0.0.1\tlocalhost\n::1\tlocalhost\n";
+
     interface Lookup {
         InetAddress[] addresses(String host) throws UnknownHostException;
     }
 
     private final Consumer<String> epicReport;
+    private Consumer<String> sessionReport;
+    private boolean eaLauncher;
     private NetworkHelper networkHelper;
     private ConnectivityManager connectivity;
     private ScheduledThreadPoolExecutor resolver;
@@ -53,6 +66,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     private String localHosts;
     private String lastReport;
     private String lastSignInReport;
+    private String startupDnsResult;
 
     public NetworkInfoUpdateComponent() { this(null); }
 
@@ -69,7 +83,9 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     public synchronized void start() {
         networkHelper = new NetworkHelper(environment.getContext());
         connectivity = environment.getContext().getSystemService(ConnectivityManager.class);
-        if (epicReport != null) {
+        sessionReport = epicReport != null ? epicReport : EaDisplaySession.networkReporter(environment.getContext());
+        eaLauncher = epicReport == null && sessionReport != null;
+        if (sessionReport != null) {
             resolver = new ScheduledThreadPoolExecutor(1);
             resolver.setRemoveOnCancelPolicy(true);
         }
@@ -83,23 +99,98 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         LinkProperties link = network == null ? null : connectivity.getLinkProperties(network);
         if (localHosts != null && Objects.equals(active, network)
                 && Objects.equals(properties, link)) return;
+        boolean sameNetwork = localHosts != null && network != null && network.equals(active);
         active = network;
         properties = link;
         int current = ++generation;
-        lastSignInReport = null;
-        lastReport = null;
+        if (!sameNetwork) {
+            lastSignInReport = null;
+            lastReport = null;
+            startupDnsResult = null;
+        }
         if (refresh != null) refresh.cancel(false);
         updateIFAddrsFile(networkHelper.getIFAddresses());
-        String ip = networkHelper.getIPv4Address();
-        localHosts = epicReport == null ? (ip == null ? "127.0.0.1" : ip) + "\tlocalhost\n"
-                : "127.0.0.1\tlocalhost\n::1\tlocalhost\n";
-        writeHosts(localHosts);
+        localHosts = localEntries(sessionReport != null, networkHelper.getIPv4Address());
+        boolean wroteLocal = resolver != null && sameNetwork || writeHosts(localHosts);
         if (resolver == null) return;
+        if (eaLauncher && !sameNetwork) {
+            report(wroteLocal ? "Wine localhost uses loopback for this EA session."
+                    : "Could not write Wine’s localhost entry for EA.");
+        }
         if (network == null) {
-            report("Android has no active network for Epic’s account and launcher services.");
+            report(eaLauncher ? "Android has no active network for EA."
+                    : "Android has no active network for Epic’s account and launcher services.");
+            if (!eaLauncher) finishStartupLookup("Epic is starting without an active Android network.");
             return;
         }
-        refresh = resolver.scheduleWithFixedDelay(() -> resolveForEpic(network, current), 0, 60, TimeUnit.SECONDS);
+        if (eaLauncher) {
+            refresh = resolver.scheduleWithFixedDelay(() -> resolveForEa(network, current), 0, 60, TimeUnit.SECONDS);
+            resolver.execute(() -> checkEaHttps(network, current));
+        } else {
+            refresh = resolver.scheduleWithFixedDelay(() -> resolveForEpic(network, current), 0, 60, TimeUnit.SECONDS);
+        }
+    }
+
+    static String localEntries(boolean storefront, String ip) {
+        return storefront ? LOOPBACK : (ip == null ? "127.0.0.1" : ip) + "\tlocalhost\n";
+    }
+
+    private void resolveForEa(Network network, int current) {
+        StringBuilder entries = new StringBuilder();
+        int found = resolveEaServices(network::getAllByName, entries);
+        synchronized (this) {
+            if (!isCurrent(network, current)) return;
+            if (!writeHosts(localHosts + entries)) {
+                report("Could not write EA account hostnames to Wine.");
+                return;
+            }
+            report("Android supplied Wine with " + found + " of " + EA_ACCOUNT_HOSTS.length + " EA account hostnames.");
+        }
+    }
+
+    static int resolveEaServices(Lookup lookup, StringBuilder entries) {
+        return resolveServices(lookup, entries, EA_ACCOUNT_HOSTS);
+    }
+
+    private void checkEaHttps(Network network, int current) {
+        for (String host : EA_ACCOUNT_HOSTS) {
+            synchronized (this) {
+                if (!isCurrent(network, current)) return;
+            }
+            String result;
+            try {
+                URL url = new URL("https://" + host + "/");
+                result = checkHttps((HttpsURLConnection) network.openConnection(url));
+            } catch (IOException | SecurityException e) {
+                result = "connection unavailable";
+            }
+            synchronized (this) {
+                if (!isCurrent(network, current)) return;
+                sessionReport.accept("Android HTTPS · " + host + " · " + result);
+            }
+        }
+    }
+
+    static String checkHttps(HttpsURLConnection connection) {
+        try {
+            connection.setRequestMethod("HEAD");
+            connection.setInstanceFollowRedirects(false);
+            connection.setUseCaches(false);
+            connection.setConnectTimeout(4000);
+            connection.setReadTimeout(4000);
+            int status = connection.getResponseCode();
+            return status >= 100 ? "HTTP " + status : "no HTTP response";
+        } catch (UnknownHostException e) {
+            return "name lookup failed";
+        } catch (SSLException e) {
+            return "TLS failed";
+        } catch (SocketTimeoutException e) {
+            return "timed out";
+        } catch (IOException | SecurityException e) {
+            return "connection unavailable";
+        } finally {
+            connection.disconnect();
+        }
     }
 
     private void resolveForEpic(Network network, int current) {
@@ -109,12 +200,20 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
             if (!isCurrent(network, current)) return;
             // Publish the bootstrap addresses on the first pass before slower web-service lookups.
             // On later passes keep the complete previous snapshot until its replacement is ready.
-            if (lastSignInReport == null && !writeHosts(localHosts + entries)) {
-                report("Game Desk could not publish Android’s Epic DNS results to Wine.");
-                return;
+            if (startupDnsResult == null) writeHosts(localHosts + entries);
+        }
+        int signIn = resolveSignInServices(network::getAllByName, entries);
+        synchronized (this) {
+            if (!isCurrent(network, current)) return;
+            if (startupDnsResult == null) {
+                boolean published = writeHosts(localHosts + entries);
+                finishStartupLookup(published
+                        ? "Before Epic launch, Wine received DNS results for " + found + "/" + EPIC_SERVICES.length
+                                + " account and launcher names and " + signIn + "/" + SIGN_IN_SERVICES.length + " sign-in names."
+                        : "Game Desk could not write Epic’s startup DNS results. Continuing launch.");
             }
         }
-        int web = resolveSignInServices(network::getAllByName, entries);
+        int web = signIn + resolveStorefrontServices(network::getAllByName, entries);
         synchronized (this) {
             if (!isCurrent(network, current)) return;
             if (!writeHosts(localHosts + entries)) {
@@ -122,12 +221,35 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
                 return;
             }
             report("Android resolved " + found + " of " + EPIC_SERVICES.length + " Epic account and launcher service names for Wine.");
-            String webReport = "Android resolved " + web + " of " + SIGN_IN_SERVICES.length + " Epic sign-in and storefront names for Wine.";
+            String webReport = "Android resolved " + web + " of " + (SIGN_IN_SERVICES.length + STOREFRONT_SERVICES.length) + " Epic sign-in and storefront names for Wine.";
             if (!webReport.equals(lastSignInReport)) {
                 lastSignInReport = webReport;
-                epicReport.accept(webReport);
+                sessionReport.accept(webReport);
             }
         }
+    }
+
+    private void finishStartupLookup(String message) {
+        startupDnsResult = message;
+        notifyAll();
+    }
+
+    public void awaitEpicStartupDns() throws InterruptedException {
+        awaitEpicStartupDns(4000);
+    }
+
+    synchronized void awaitEpicStartupDns(long timeoutMs) throws InterruptedException {
+        if (epicReport == null) return;
+        long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
+        updateNetwork();
+        while (connectivity != null && startupDnsResult == null) {
+            long remaining = deadline - System.nanoTime();
+            if (remaining <= 0) break;
+            TimeUnit.NANOSECONDS.timedWait(this, remaining);
+        }
+        if (connectivity == null) throw new InterruptedException("Windows session closed");
+        epicReport.accept(startupDnsResult != null ? startupDnsResult
+                : "Epic’s startup DNS lookup is still running. Continuing launch after " + timeoutMs + " ms.");
     }
 
     private boolean isCurrent(Network network, int current) {
@@ -140,6 +262,10 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
 
     static int resolveSignInServices(Lookup lookup, StringBuilder entries) {
         return resolveServices(lookup, entries, SIGN_IN_SERVICES);
+    }
+
+    static int resolveStorefrontServices(Lookup lookup, StringBuilder entries) {
+        return resolveServices(lookup, entries, STOREFRONT_SERVICES);
     }
 
     private static int resolveServices(Lookup lookup, StringBuilder entries, String[] hosts) {
@@ -160,7 +286,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     private void report(String message) {
         if (!message.equals(lastReport)) {
             lastReport = message;
-            epicReport.accept(message);
+            sessionReport.accept(message);
         }
     }
 
@@ -181,6 +307,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         connectivity.unregisterNetworkCallback(networkChanges);
         connectivity = null;
         generation++;
+        notifyAll();
         if (resolver != null) {
             resolver.shutdownNow();
             if (localHosts != null) writeHosts(localHosts);

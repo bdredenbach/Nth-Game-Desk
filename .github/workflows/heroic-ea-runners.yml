@@ -8,6 +8,8 @@ permissions:
   contents: read
 jobs:
   signed-apk:
+    env:
+      PRESENTATION_ONLY: ${{ contains(github.event.head_commit.message, '[presentation]') }}
     strategy:
       fail-fast: false
       matrix:
@@ -38,6 +40,10 @@ jobs:
           sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 msitools xdelta3
           xdelta3 -d -s GameDesk.apk tools/ea-device-lab/candidate.vcdiff GameDeskUpdate.apk
           echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  GameDeskUpdate.apk' | sha256sum -c -
+          if [ "$PRESENTATION_ONLY" = true ]; then
+            x86_64-w64-mingw32-gcc -Os -s -mwindows tools/heroic-ea-study/FrameOwnership.c -o FrameOwnership.exe -ld3d11 -ldxguid -lgdi32
+            exit 0
+          fi
           curl -fsSL --retry 2 https://github.com/wine-mono/wine-mono/releases/download/wine-mono-10.1.0/wine-mono-10.1.0-x86.msi -o wine-mono.msi
           for arch in x86 x86_64; do
             filename="wine-gecko-2.47.4-$arch.msi"
@@ -90,6 +96,7 @@ jobs:
           path: evidence/
           retention-days: 5
   linux-proton:
+    if: "!contains(github.event.head_commit.message, '[presentation]')"
     runs-on: ubuntu-24.04
     timeout-minutes: 23
     steps:

@@ -1,6 +1,7 @@
 """Exercise the installed release on a fresh disposable Android device."""
 from pathlib import Path
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -130,7 +131,11 @@ def main():
         uid = shell('stat', '-c', '%u:%g', DATA)
         shell('chown', uid, SHELF)
     shell('mkdir', '-p', FILES)
-    for f in ('EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe', 'wine-mono.msi', 'wine-gecko-x86.msi', 'wine-gecko-x86_64.msi'):
+    presentation_only = os.environ.get('PRESENTATION_ONLY') == 'true'
+    files = ('FrameOwnership.exe',) if presentation_only else (
+        'EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe',
+        'wine-mono.msi', 'wine-gecko-x86.msi', 'wine-gecko-x86_64.msi')
+    for f in files:
         adb('push', f, FILES + '/' + f, check=True)
     shell('chown', '-R', uid, FILES)
     shell('restorecon', '-RF', SHELF)
@@ -140,6 +145,22 @@ def main():
         adb('shell', 'cat > ' + shlex.quote(path), data=json.dumps(updated).encode(), check=True)
         if json.loads(shell('cat', path))['dxwrapper'] != wrapper:
             raise RuntimeError('Could not apply container configuration')
+    if presentation_only:
+        labels = ('gdi-owner', 'gdi-worker', 'd3d-owner', 'd3d-worker')
+        for wrapper in ('wined3d', 'dxvk'):
+            set_mode('1024x768', wrapper)
+            for label in labels:
+                shell('rm', '-f', FILES + '/' + label + '.txt')
+            start_file(FILES + '/FrameOwnership.exe', 'test-' + wrapper)
+            wait_for(lambda: 'FillRect=' in shell('cat', FILES + '/gdi-owner.txt'), 45)
+            for moment, delta in [(8, 8), (28, 20)]:
+                time.sleep(delta)
+                snapshot(wrapper + '-' + str(moment))
+            for label in labels:
+                raw = shell('cat', FILES + '/' + label + '.txt')
+                print(wrapper, label, raw, flush=True)
+                (OUT / (wrapper + '-' + label + '.txt')).write_text(raw)
+        return
     set_mode('1024x768', 'wined3d')
     start_file(FILES + '/InstallEA.exe', 'ea-test-setup')
     setup_status = FILES + '/installer-status.txt'

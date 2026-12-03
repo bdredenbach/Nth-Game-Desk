@@ -1,0 +1,35 @@
+name: Android shared display buffer regression
+on:
+  push:
+    branches: [fix/ea-display-buffers]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-arm64:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    env:
+      ANDROID_SERIAL: '127.0.0.1:5555'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/display-buffer-test
+            app/src/main/java/com/winlator/xserver
+      - name: Boot a disposable ARM64 Android 15 device
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb
+          sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          mkdir -p "$RUNNER_TEMP/redroid-data"
+          sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
+          for i in $(seq 1 60); do
+            adb connect "$ANDROID_SERIAL" || true
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            sleep 2
+          done
+          exit 1
+      - name: Compare released and patched buffer lifetimes using real shared mappings
+        run: bash tools/display-buffer-test/run.sh

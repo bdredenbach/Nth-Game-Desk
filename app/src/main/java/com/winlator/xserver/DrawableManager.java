@@ -5,6 +5,8 @@ import android.util.SparseArray;
 import com.winlator.core.Callback;
 import com.winlator.renderer.Texture;
 
+import java.nio.ByteBuffer;
+
 public class DrawableManager extends XResourceManager implements XResourceManager.OnResourceLifecycleListener {
     private final XServer xServer;
     private final SparseArray<Drawable> drawables = new SparseArray<>();
@@ -23,10 +25,13 @@ public class DrawableManager extends XResourceManager implements XResourceManage
     }
 
     public Drawable createDrawable(int id, short width, short height, Visual visual) {
-        if (id == 0) return new Drawable(id, width, height, visual);
+        return createDrawable(id, width, height, visual, null);
+    }
+
+    public Drawable createDrawable(int id, short width, short height, Visual visual, ByteBuffer backing) {
         if (drawables.indexOfKey(id) >= 0) return null;
-        Drawable drawable = new Drawable(id, width, height, visual);
-        drawables.put(id, drawable);
+        Drawable drawable = new Drawable(id, width, height, visual, backing);
+        if (id != 0) drawables.put(id, drawable);
         return drawable;
     }
 

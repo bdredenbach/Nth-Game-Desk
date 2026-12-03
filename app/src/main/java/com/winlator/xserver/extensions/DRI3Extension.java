@@ -2,7 +2,6 @@ package com.winlator.xserver.extensions;
 
 import static com.winlator.xserver.XClientRequestHandler.RESPONSE_CODE_SUCCESS;
 
-import com.winlator.core.Callback;
 import com.winlator.renderer.GPUImage;
 import com.winlator.sysvshm.SysVSharedMemory;
 import com.winlator.xconnector.XConnectorEpoll;
@@ -29,11 +28,6 @@ import java.nio.ByteBuffer;
 public class DRI3Extension extends Extension {
     public static final byte MAJOR_VERSION = 1;
     public static final byte MINOR_VERSION = 0;
-    private final Callback<Drawable> onDestroyDrawableListener = (drawable) -> {
-        ByteBuffer data = drawable.getData();
-        SysVSharedMemory.unmapSHMSegment(data, data.capacity());
-    };
-
     private static abstract class ClientOpcodes {
         private static final byte QUERY_VERSION = 0;
         private static final byte OPEN = 1;
@@ -85,20 +79,14 @@ public class DRI3Extension extends Extension {
         int pixmapId = inputStream.readInt();
         int windowId = inputStream.readInt();
         int size = inputStream.readInt();
-        short width = inputStream.readShort();
+        inputStream.skip(2); // The backing width is derived from the row stride.
         short height = inputStream.readShort();
         short stride = inputStream.readShort();
         byte depth = inputStream.readByte();
         inputStream.skip(1);
 
-        Window window = xServer.windowManager.getWindow(windowId);
-        if (window == null) throw new BadWindow(windowId);
-
-        Pixmap pixmap = xServer.pixmapManager.getPixmap(pixmapId);
-        if (pixmap != null) throw new BadIdChoice(pixmapId);
-
         int fd = inputStream.getAncillaryFd();
-        pixmapFromFd(client, pixmapId, width, height, stride, 0, depth, fd, size);
+        pixmapFromFd(client, pixmapId, windowId, height, stride, 0, depth, fd, size);
     }
 
     private void bufferFromPixmap(XClient client, XInputStream inputStream, XOutputStream outputStream) throws IOException, XRequestError {
@@ -139,7 +127,7 @@ public class DRI3Extension extends Extension {
         int pixmapId = inputStream.readInt();
         int windowId = inputStream.readInt();
         inputStream.skip(4);
-        short width = inputStream.readShort();
+        inputStream.skip(2); // The backing width is derived from the row stride.
         short height = inputStream.readShort();
         int stride = inputStream.readInt();
         int offset = inputStream.readInt();
@@ -147,28 +135,31 @@ public class DRI3Extension extends Extension {
         byte depth = inputStream.readByte();
         inputStream.skip(11);
 
-        Window window = xServer.windowManager.getWindow(windowId);
-        if (window == null) throw new BadWindow(windowId);
-
-        Pixmap pixmap = xServer.pixmapManager.getPixmap(pixmapId);
-        if (pixmap != null) throw new BadIdChoice(pixmapId);
-
         int fd = inputStream.getAncillaryFd();
         long size = (long)stride * height;
-        pixmapFromFd(client, pixmapId, width, height, stride, offset, depth, fd, size);
+        pixmapFromFd(client, pixmapId, windowId, height, stride, offset, depth, fd, size);
     }
 
-    private void pixmapFromFd(XClient client, int pixmapId, short width, short height, int stride, int offset, byte depth, int fd, long size)  throws IOException, XRequestError {
+    private void pixmapFromFd(XClient client, int pixmapId, int windowId, short height, int stride, int offset, byte depth, int fd, long size)  throws IOException, XRequestError {
         try {
+            if (xServer.windowManager.getWindow(windowId) == null) throw new BadWindow(windowId);
+            if (!client.isValidResourceId(pixmapId) || xServer.drawableManager.getDrawable(pixmapId) != null)
+                throw new BadIdChoice(pixmapId);
             ByteBuffer buffer = SysVSharedMemory.mapSHMSegment(fd, size, offset, true);
             if (buffer == null) throw new BadAlloc();
 
             short totalWidth = (short)(stride / 4);
-            Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, totalWidth, height, depth);
-            drawable.setData(buffer);
+            Drawable drawable = xServer.drawableManager.createDrawable(pixmapId, totalWidth, height,
+                    xServer.pixmapManager.getVisualForDepth(depth), buffer);
             drawable.setTexture(null);
-            drawable.setOnDestroyListener(onDestroyDrawableListener);
-            xServer.pixmapManager.createPixmap(drawable);
+            // A subsequent GPU import can change drawable.getData(). We still own this mapping.
+            drawable.setOnDestroyListener(ignored -> SysVSharedMemory.unmapSHMSegment(buffer, size));
+            Pixmap pixmap = xServer.pixmapManager.createPixmap(drawable);
+            if (pixmap == null) {
+                xServer.drawableManager.removeDrawable(pixmapId);
+                throw new BadIdChoice(pixmapId);
+            }
+            client.registerAsOwnerOfResource(pixmap);
         }
         finally {
             XConnectorEpoll.closeFd(fd);

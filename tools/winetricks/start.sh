@@ -2,8 +2,20 @@
 # Run upstream Winetricks in the selected Game Desk Wine environment.
 set -eu
 set -o pipefail
-exec 3>&1
-exec > "$6" 2>&1
+# Keep stage updates separate from the installer transcript. A first Wine process
+# can lose its pipe while the prefix starts. Retry that exit once on the same drive.
+if [ "${7:-}" != attempt ]; then
+    exec 3>&1
+    : > "$6"
+    status=0
+    /system/bin/sh "$0" "$@" attempt >> "$6" 2>&1 || status=$?
+    if [ "$status" -ne 141 ]; then exit "$status"; fi
+    message="Winetricks exited with status 141. Retrying once on the same Windows drive…"
+    printf '%s\n' "$message" >> "$6"
+    printf '%s\n' "$message" >&3
+    sleep 2
+    exec /system/bin/sh "$0" "$@" attempt >> "$6" 2>&1
+fi
 bin=$1
 export WT_TOOLS="$bin"
 export WT_WINE_DIR="$2"
@@ -36,7 +48,7 @@ for arch in x86 x64; do
         printf 'Wine registry query for %s returned %s.\n' "$arch" "$query_status"
         exit "$query_status"
     fi
-    version=$(printf '%s\n' "$info" | awk '/REG_SZ/{gsub(/[^0-9.]/,"",$NF);print $NF;exit}')
+    version=$(printf '%s\n' "$info" | awk '/REG_SZ/{gsub(/[^0-9.]/,"",$NF);if (!seen++) print $NF}')
     if awk -v v="$version" 'BEGIN{split(v,a,".");exit !(a[1]+0>14 || (a[1]+0==14 && (a[2]+0>44 || (a[2]+0==44 && a[3]+0>35211))))}'; then
         printf 'Keeping the existing Microsoft %s runtime %s; the bundled recipe supplies 14.44.35211.\n' "$arch" "$version"
         exit 20

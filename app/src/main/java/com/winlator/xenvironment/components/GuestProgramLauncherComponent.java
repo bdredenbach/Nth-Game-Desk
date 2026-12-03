@@ -47,14 +47,20 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
     public interface Preparation {
-        void run(CommandRunner command) throws InterruptedException;
+        void run(CommandRunner command) throws IOException, InterruptedException, TimeoutException;
     }
 
     private Preparation preparation;
+    private int preparationTimeoutSeconds = 30;
     private Thread preparationThread;
     private java.lang.Process child;
 
     public void setPreparation(Preparation preparation) { this.preparation = preparation; }
+
+    public void setPreparation(Preparation preparation, int timeoutSeconds) {
+        this.preparation = preparation;
+        preparationTimeoutSeconds = timeoutSeconds;
+    }
 
     private Callback<String> outputObserver;
     public void setOutputObserver(Callback<String> observer) { outputObserver = observer; }
@@ -158,7 +164,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             }
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
-        } catch (IOException | RuntimeException error) {
+        } catch (IOException | TimeoutException | RuntimeException error) {
             synchronized (lock) {
                 if (preparationThread != Thread.currentThread()) return;
                 preparationThread = null;
@@ -176,7 +182,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
             child = helper = execGuestProgram(variables, arguments, null);
         }
         try {
-            if (!helper.waitFor(30, TimeUnit.SECONDS)) throw new TimeoutException();
+            if (!helper.waitFor(preparationTimeoutSeconds, TimeUnit.SECONDS)) throw new TimeoutException("Windows setup command timed out");
             return helper.exitValue();
         } finally {
             synchronized (lock) {

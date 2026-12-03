@@ -426,7 +426,7 @@ public final class GameLibraryFragment extends Fragment {
             AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext())
                     .setTitle("EA app").setNegativeButton("Cancel", null);
             if (client == null) {
-                dialog.setMessage("Install EA’s Windows app on your Nth Games drive. Keep the default folder so Game Desk can find it.")
+                dialog.setMessage("Install EA’s Windows app on your Nth Games drive. Game Desk downloads EA’s installer and any missing Wine components. A fresh setup can use about 450 MB of data.")
                         .setPositiveButton("Install EA app", (d, which) -> installEa(container));
             } else {
                 dialog.setMessage("Open the EA app to sign in and access your library.")
@@ -434,7 +434,7 @@ public final class GameLibraryFragment extends Fragment {
             }
             String last = LastRun.read(app, EaClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) ->
-                    runFileTask("Reading EA’s browser log…", () -> EaBrowserReport.withSavedLog(last, driveC(container)),
+                    runFileTask("Reading the EA logs…", () -> EaBrowserReport.withSavedLog(last, driveC(container)),
                             evidence -> showReport("EA last run", evidence)));
             dialog.show();
         });
@@ -442,7 +442,7 @@ public final class GameLibraryFragment extends Fragment {
 
     private void installEa(Container container) {
         File library = shelf(requireContext());
-        runFileTask("Downloading the Windows installer from EA…", () -> EaClient.download(library), setup -> {
+        runFileTask("Preparing EA setup and checking the required downloads…", () -> EaSetup.download(library, driveC(container)), setup -> {
             if (isResumed()) launch(EaClient.ID, container, setup, false, 0);
         });
     }

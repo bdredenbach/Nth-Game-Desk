@@ -116,6 +116,7 @@ import com.winlator.games.EpicUpdateSession;
 import com.winlator.xserver.XClient;
 import com.winlator.games.LastRun;
 import com.winlator.games.GameWinetricks;
+import com.winlator.games.EaSetup;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     // The display uses singleTask and stays alive while the user browses the shelf in PiP.
@@ -190,7 +191,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private volatile EpicLaunch activeEpic;
     private EaDisplaySession eaDisplay;
     private boolean eaMesaReady;
-    private android.app.ProgressDialog winetricksProgress;
+    private android.app.ProgressDialog setupProgress;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -321,13 +322,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         LastRun.fail(this, gameId, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
                         finish();
                     });
-        } else if (GameWinetricks.ID.equals(gameId)) {
-            winetricksProgress = new android.app.ProgressDialog(this);
-            winetricksProgress.setTitle("Winetricks");
-            winetricksProgress.setMessage("Preparing the Nth Games Windows drive…");
-            winetricksProgress.setIndeterminate(true);
-            winetricksProgress.setCancelable(false);
-            winetricksProgress.show();
+        } else if (GameWinetricks.ID.equals(gameId) || EaSetup.matches(getIntent())) {
+            setupProgress = new android.app.ProgressDialog(this);
+            setupProgress.setTitle(GameWinetricks.ID.equals(gameId) ? "Winetricks" : "EA setup");
+            setupProgress.setMessage("Preparing the Nth Games Windows drive…");
+            setupProgress.setIndeterminate(true);
+            setupProgress.setCancelable(false);
+            setupProgress.show();
         } else {
             preloaderDialog.show(R.string.starting_up);
         }
@@ -563,7 +564,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
-        if (winetricksProgress != null) winetricksProgress.dismiss();
+        if (setupProgress != null) setupProgress.dismiss();
         if (eaDisplay != null) eaDisplay.finish();
         if (epicStartup != null) {
             epicStartup.dismiss();
@@ -800,6 +801,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (GameWinetricks.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
                 guestProgramLauncherComponent.setHostTool(GameWinetricks.command(this, rootFS, container.getRootDir()));
                 stage("Running Winetricks for Visual C++ 2015–2022.");
+            } else if (EaSetup.matches(getIntent())) {
+                EaSetup.configure(guestProgramLauncherComponent, new File(getIntent().getStringExtra("exec_path")), container,
+                        message -> {
+                            stage(message);
+                            runOnUiThread(() -> { if (setupProgress != null && !isFinishing()) setupProgress.setMessage(message); });
+                        });
             } else if (epicStorefront != null) {
                 if (epicStorefront.repairServiceRun != null) {
                     epicStorefront.confirmRepairAvailable(this);
@@ -870,12 +877,26 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             guestProgramLauncherComponent.setOutputObserver(message -> {
                 LastRun.record(this, key, message);
                 runOnUiThread(() -> {
-                    if (winetricksProgress != null && !isFinishing() && !isDestroyed()) winetricksProgress.setMessage(message);
+                    if (setupProgress != null && !isFinishing() && !isDestroyed()) setupProgress.setMessage(message);
                 });
             });
         } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (EaSetup.matches(getIntent())) {
+                boolean installed = status == 0 && EaSetup.installed(container);
+                String result = installed ? "EA setup finished. Open EA Launcher from the shelf."
+                        : "EA setup did not finish (Wine status " + status + "). Open EA → Last run for installer details.";
+                if (installed) { LastRun.record(this, key, result); LastRun.clearPending(this, key); }
+                else LastRun.failAfterWindow(this, key, result);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) {
+                        android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show();
+                        finish();
+                    }
+                });
+                return;
+            }
             if (GameWinetricks.ID.equals(key)) {
                 String result;
                 if (status == 0) result = "Winetricks completed Visual C++ setup.";

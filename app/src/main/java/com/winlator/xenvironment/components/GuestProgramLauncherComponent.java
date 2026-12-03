@@ -138,6 +138,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
     private void launchProgram(EnvVars variables) throws IOException {
+        if (hostTool != null) {
+            variables.put("WT_GUEST_LD", variables.get("LD_LIBRARY_PATH"));
+            variables.remove("LD_LIBRARY_PATH");
+        }
         java.lang.Process started = hostTool == null ? execGuestProgram(variables, guestArguments, guestOutput)
                 : ProcessHelper.start(hostTool, variables, environment.getRootFS().getRootDir(), null);
         child = started;

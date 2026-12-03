@@ -15,7 +15,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 public final class GameWinetricks {
     public static final String ID = "winetricks-vcrun2022";
-    private static final String TOOL_VERSION = "f3890f6-1";
+    private static final String TOOL_VERSION = "f3890f6-2";
     private static final String CDN = "https://download.visualstudio.microsoft.com/download/pr/e9604e21-4b79-4096-a4b3-1b63d4b55b4d/";
     private static File tools(Context app) { return new File(app.getFilesDir(), "winetricks/" + TOOL_VERSION); }
     private static File cache(Context app) { return new File(app.getFilesDir(), "winetricks-cache"); }

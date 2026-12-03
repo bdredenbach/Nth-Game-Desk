@@ -1,2 +1,4 @@
 #!/system/bin/sh
+unset WINESERVER WINE WINE64
+export LD_LIBRARY_PATH="$WT_GUEST_LD"
 exec "$WT_BOX64" "$WT_WINE_DIR/wineserver" "$@"

@@ -45,7 +45,7 @@ jobs:
             mkdir -p "$arch"
             cabextract -q -d "$arch" -F "$a" "$arch.exe"
             cabextract -q -d "$arch" "$arch/$a"
-            for dll in msvcp140 msvcp140_2; do sha256sum "$arch/${dll}.dll_$suffix" | cut -d' ' -f1 > "$arch-$dll.sha256"; done
+            for dll in msvcp140 msvcp140_2 vcruntime140; do sha256sum "$arch/${dll}.dll_$suffix" | cut -d' ' -f1 > "$arch-$dll.sha256"; done
           done
       - name: Boot Android on ARM64
         run: |

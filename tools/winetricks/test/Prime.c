@@ -15,7 +15,7 @@ int main(void) {
     const wchar_t *parts[] = {L"Minimum", L"Additional"};
     for (int i = 0; i < 2; i++) {
         swprintf(command, sizeof(command)/sizeof(*command),
-                 L"msiexec /i \"%ls\\%ls\\package.msi\" /qn /norestart", folder, parts[i]);
+                 L"msiexec /i \"%ls\\%ls\\package.msi\" NOVSUI=1 MSIFASTINSTALL=7 /qn /norestart", folder, parts[i]);
         STARTUPINFOW startup = {sizeof(startup)};
         PROCESS_INFORMATION proc = {0};
         if (!CreateProcessW(NULL, command, NULL, NULL, FALSE, 0, NULL, NULL, &startup, &proc)) return 5;

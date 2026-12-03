@@ -47,6 +47,8 @@ cd "$WINEPREFIX/drive_c/windows"
 sha256sum -c <<'HASHES'
 97e71a3c697fb1ab3af777db39009e4602525e8c3aff0837ecc7031cba188165  syswow64/msvcp140.dll
 2a5365e03cc6e78b408dfca81537f3734bf3d7cf9cc13ae33204dfbc641dbe43  syswow64/msvcp140_2.dll
+a9d7732a3c3de09f0601a7fa2555093dcb49f08e2fc62a86091461f0f38393ed  syswow64/vcruntime140.dll
 0f885b509a685d2bbfa652fed26b5fb31d88fbdab0a978c641d1c7b8aa460aa9  system32/msvcp140.dll
 3ea06f0ee098b4823cb79599df3780e7f23cce52c19aac31d2a0d47efe33a5e9  system32/msvcp140_2.dll
+d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066  system32/vcruntime140.dll
 HASHES

@@ -65,7 +65,7 @@ def start():
     uid=d.shell('stat','-c','%u:%g',d.DATA);d.shell('mkdir','-p',d.FILES)
     d.shell('chown','-R',uid,d.SHELF);d.shell('restorecon','-RF',d.SHELF)
     for arch,folder in [('x86','syswow64'),('x64','system32')]:
-        for dll in ['msvcp140','msvcp140_2']:
+        for dll in ['msvcp140','msvcp140_2','vcruntime140']:
             out=d.shell('sha256sum',drive+'/windows/'+folder+'/'+dll+'.dll')
             expected=Path(arch+'-'+dll+'.sha256').read_text().strip()
             assert out.split()[0]==expected,(arch,dll,out)

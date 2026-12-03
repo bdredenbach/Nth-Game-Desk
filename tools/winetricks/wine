@@ -30,7 +30,7 @@ for component in Minimum Additional; do
     mv -f "$dir/$msi" "$dir/package.msi"
     mv -f "$dir/$cab" "$dir/cab1.cab"
     result=0
-    guest msiexec /i "$win\\$folder\\package.msi" /qn /norestart /L*v "$win\\$folder.log" || result=$?
+    guest msiexec /i "$win\\$folder\\package.msi" NOVSUI=1 MSIFASTINSTALL=7 /qn /norestart /L*v "$win\\$folder.log" || result=$?
     printf 'Microsoft %s %s MSI returned Wine status %s.\n' "$arch" "$component" "$result"
     if [ "$result" -ne 0 ]; then
         tail -25 "$temp/$folder.log" || true

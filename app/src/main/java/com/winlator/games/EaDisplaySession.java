@@ -12,6 +12,8 @@ import com.winlator.core.EnvVars;
 import com.winlator.core.Callback;
 import java.util.LinkedHashSet;
 import java.util.Set;
+import java.util.concurrent.TimeUnit;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import com.winlator.xserver.Window;
 import com.winlator.xserver.XLock;
@@ -31,7 +33,7 @@ public final class EaDisplaySession implements Callback<String> {
     private final Set<Window> redrawTargets = new LinkedHashSet<>();
     private boolean sawWindow;
     private boolean sawContent;
-    private boolean finished;
+    private volatile boolean finished;
 
     private static final class LogStamp {
         final File file;
@@ -54,7 +56,7 @@ public final class EaDisplaySession implements Callback<String> {
         browserLog = new EaBrowserReport(drive);
     }
 
-    static boolean isInstalledLauncher(Intent intent) {
+    public static boolean isInstalledLauncher(Intent intent) {
         if (!EaClient.ID.equals(intent.getStringExtra("nth_game_id"))
                 || !intent.getBooleanExtra("nth_game", false)
                 || intent.getBooleanExtra("nth_installer", false)) return false;
@@ -126,6 +128,60 @@ public final class EaDisplaySession implements Callback<String> {
                 || "EA app".equalsIgnoreCase(title) || "Sign in to your EA Account".equalsIgnoreCase(title);
     }
 
+    public synchronized boolean sawLauncherWindow() {
+        return sawWindow;
+    }
+
+    static boolean hasVisibleLauncher(Window window) {
+        if (window.getMapState() != Window.MapState.VIEWABLE) return false;
+        if (window.isRenderable()
+                && matchesWindow(window.getClassName(), window.getName(), window.getWidth(), window.getHeight())) return true;
+        for (Window child : window.getChildren()) {
+            if (hasVisibleLauncher(child)) return true;
+        }
+        return false;
+    }
+
+    public boolean wineExited(int status, XServer server) {
+        if (finished) return false;
+        record("Initial Wine process exited with status " + status + ".");
+        if (status < 0) return true;
+        try {
+            return awaitLauncherClose(() -> {
+                try (XLock lock = server.lock(XServer.Lockable.WINDOW_MANAGER)) {
+                    return hasVisibleLauncher(server.windowManager.rootWindow);
+                }
+            }, 3000, 250);
+        } catch (InterruptedException cancelled) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+    }
+
+    // Run on the guest-process waiter. A launcher can hide one window before mapping another.
+    boolean awaitLauncherClose(BooleanSupplier visible, long graceMillis, long pollMillis) throws InterruptedException {
+        long hiddenSince = System.nanoTime();
+        boolean keptOpen = false;
+        while (!finished) {
+            boolean mapped = visible.getAsBoolean();
+            long now = System.nanoTime();
+            if (mapped) {
+                hiddenSince = now;
+                if (!keptOpen) {
+                    record("Kept the Windows display open because an EA launcher window was still mapped.");
+                    keptOpen = true;
+                }
+            } else if (now - hiddenSince >= TimeUnit.MILLISECONDS.toNanos(graceMillis)) {
+                record("No EA launcher window remained mapped when Game Desk closed the Windows session.");
+                return true;
+            }
+            synchronized (this) {
+                if (!finished) wait(pollMillis);
+            }
+        }
+        return false;
+    }
+
     synchronized void requestRedraw(Window root) {
         if (finished) return;
         redrawTargets.clear();
@@ -176,6 +232,7 @@ public final class EaDisplaySession implements Callback<String> {
     public synchronized void finish() {
         if (finished) return;
         finished = true;
+        notifyAll();
         if (!redrawTargets.isEmpty()) {
             record("The session ended without fresh drawing on the EA windows asked to repaint.");
             redrawTargets.clear();

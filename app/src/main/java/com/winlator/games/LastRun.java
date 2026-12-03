@@ -29,6 +29,9 @@ public final class LastRun {
                 " · Android " + Build.VERSION.RELEASE + " · " + Os.sysconf(OsConstants._SC_PAGESIZE) +
                 "-byte pages\nRequested " + file;
         SharedPreferences saved = prefs(app);
+        if (EaClient.ID.equals(saved.getString("pending", null)) && saved.getInt("pid", -1) != Process.myPid()) {
+            takeFailure(app);
+        }
         SharedPreferences.Editor edit = saved.edit();
         if (EpicClient.ID.equals(key)) {
             String previous = saved.getString(key, "");
@@ -129,10 +132,12 @@ public final class LastRun {
         int pid = state.getInt("pid", -1);
         if (pid == Process.myPid() && !state.getBoolean("failed", false)) return null;
         if (pid != Process.myPid() && Build.VERSION.SDK_INT >= 30) {
+            boolean foundExit = false;
             try {
                 ActivityManager manager = context.getSystemService(ActivityManager.class);
                 for (ApplicationExitInfo info : manager.getHistoricalProcessExitReasons(context.getPackageName(), pid, 4)) {
                     if (info.getTimestamp() < state.getLong("started", 0) || !context.getPackageName().equals(info.getProcessName())) continue;
+                    foundExit = true;
                     record(context, key, "Android process exit · reason " + info.getReason() + " · " +
                             info.getDescription() + " · status " + info.getStatus());
                     if (Build.VERSION.SDK_INT >= 31 && info.getReason() == ApplicationExitInfo.REASON_CRASH_NATIVE) {
@@ -148,6 +153,9 @@ public final class LastRun {
                     break;
                 }
             } catch (RuntimeException ignored) {}
+            if (!foundExit && EaClient.ID.equals(key)) {
+                record(context, key, "Game Desk reopened in a new Android process. Android supplied no matching exit reason.");
+            }
         }
         if (pid != Process.myPid() && state.getBoolean("epicWindow", false))
             record(context, key, "The Android session ended after Epic mapped its launcher window.");

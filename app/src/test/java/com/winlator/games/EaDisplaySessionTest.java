@@ -12,6 +12,7 @@ import com.winlator.xserver.events.Event;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.nio.file.Files;
 import org.junit.Rule;
 import org.junit.Test;
@@ -68,6 +69,43 @@ public class EaDisplaySessionTest {
             @Override public boolean isRenderable() { return true; }
             @Override public MapState getMapState() { return MapState.VIEWABLE; }
         };
+    }
+
+    @Test public void recognizesEaBelowExplorerAndIgnoresOtherWindows() {
+        Window explorer = window("explorer.exe", 1024, null);
+        explorer.addChild(window("Other.exe", 640, explorer));
+        assertFalse(EaDisplaySession.hasVisibleLauncher(explorer));
+        explorer.addChild(window("EADesktop.exe", 480, explorer));
+        assertTrue(EaDisplaySession.hasVisibleLauncher(explorer));
+    }
+
+    @Test public void keepsDisplayThroughWindowReplacementAndCancelsOnUserExit() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        LastRun.begin(app, EaClient.ID, "EADesktop.exe");
+        EaDisplaySession session = new EaDisplaySession(app, temp.newFolder());
+        AtomicInteger polls = new AtomicInteger();
+        assertTrue(session.awaitLauncherClose(() -> {
+            int sample = polls.getAndIncrement();
+            return sample == 0 || sample == 2;
+        }, 50, 1));
+        assertTrue(polls.get() >= 4);
+        String report = LastRun.read(app, EaClient.ID);
+        assertEquals(2, report.split("Kept the Windows display open", -1).length);
+        assertTrue(report.contains("No EA launcher window remained mapped"));
+        assertFalse(session.awaitLauncherClose(() -> {
+            session.finish();
+            return false;
+        }, 3000, 250));
+    }
+
+    @Test @org.robolectric.annotation.Config(sdk = 35)
+    public void recoversEaExitEvenIfAnotherGameStartsFirst() {
+        Context app = RuntimeEnvironment.getApplication();
+        LastRun.begin(app, EaClient.ID, "EADesktop.exe");
+        app.getSharedPreferences("last-runs", Context.MODE_PRIVATE).edit().putInt("pid", 1234567).commit();
+        LastRun.begin(app, "another-game", "another.exe");
+        assertTrue(LastRun.read(app, EaClient.ID).contains("no matching exit reason"));
+        assertTrue(LastRun.isPending(app, "another-game"));
     }
 
     @Test public void reportsTheEaWindowAndChildRepaintAfterExplorerOnce() throws Exception {

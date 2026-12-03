@@ -407,7 +407,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     EpicLaunch.rememberOpenedRenderer(XServerDisplayActivity.this, getIntent());
                 } else {
                     LastRun.record(XServerDisplayActivity.this, key, "First Windows window · " + windowClass);
-                    LastRun.clearPending(XServerDisplayActivity.this, key);
+                    // Keep the launch PID until EA exits so a host crash after Explorer opened can be recovered.
+                    if (!EaDisplaySession.isInstalledLauncher(getIntent())) LastRun.clearPending(XServerDisplayActivity.this, key);
                 }
                 reportedWindow = true;
             }
@@ -665,6 +666,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     private void exitFromMenu() {
         if (activeEpic != null) stage("Windows session closed by user.\n" + activeEpic.startupDetails());
+        if (eaDisplay != null) stage("EA Windows session closed by user.");
         exit();
     }
 
@@ -842,6 +844,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (eaDisplay != null && !eaDisplay.wineExited(status, xServer)) return;
             if (epicStorefront != null && epicStorefront.repairServiceRun != null) {
                 if (epicUpdate.isCancelled()) return;
                 boolean applied = epicStorefront.updateLogs.installationSucceeded();
@@ -915,7 +918,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 } else if (deviceFailedAfterUpdate) {
                     LastRun.failAfterWindow(this, key, "Epic’s replacement window closed. Its launcher log reported a graphics-device failure." + details + memory);
                     finish();
-                } else if (LastRun.isPending(this, key)) {
+                } else if (LastRun.isPending(this, key) && (eaDisplay == null || !eaDisplay.sawLauncherWindow() || status != 0)) {
                     String result = epicStorefront == null ? "Windows runtime exited with status " + status
                             : "Epic closed before showing its launcher window (exit status " + status + ")." + details;
                     LastRun.fail(this, key, result + memory);

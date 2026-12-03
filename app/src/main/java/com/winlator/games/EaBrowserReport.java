@@ -58,6 +58,9 @@ final class EaBrowserReport {
     }
 
     static String withSavedLog(String last, File drive) {
+        String[] header = last.split("\n", 4);
+        if (header.length >= 3 && "Requested EAappInstaller.exe".equalsIgnoreCase(header[2].trim()))
+            return EaInstallReport.append(last, drive);
         if (!last.contains(CHANGED) || last.contains(CURRENT)) return last;
         File file = new File(drive, "ProgramData/EA Desktop/Logs/cef.log");
         return last + "\n\nSaved EA browser details (may include earlier launches)\n" + excerpt(file, 0);

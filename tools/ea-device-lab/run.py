@@ -114,7 +114,7 @@ def main():
         uid = shell('stat', '-c', '%u:%g', DATA)
         shell('chown', uid, SHELF)
     shell('mkdir', '-p', FILES)
-    for f in ('EAappInstaller.exe', 'InstallEA.exe'):
+    for f in ('EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe'):
         adb('push', f, FILES + '/' + f, check=True)
     shell('chown', '-R', uid, FILES)
     shell('restorecon', '-RF', SHELF)

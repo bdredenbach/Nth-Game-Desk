@@ -30,6 +30,8 @@ jobs:
           curl --fail --location --retry 2 -o GameDesk.apk https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.45/Nth-Game-Desk-0.1.45.apk
           echo '3c187adfb3bea4c356ed010572d64865e9c805241fedca682192307cfc4bea94  GameDesk.apk' | sha256sum -c -
           curl --fail --location --retry 2 -o EAappInstaller.exe https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe
+          curl --fail --location --retry 2 -o EAapp-13.841.0.6354-16945002.msi https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAapp-13.841.0.6354-16945002.msi
+          echo '0bc77b6156d724e3e7a0065e9edf96b3bbfa3186  EAapp-13.841.0.6354-16945002.msi' | sha1sum -c -
           sudo apt-get update -qq
           sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32
           x86_64-w64-mingw32-gcc -Os -s tools/ea-device-lab/InstallEA.c -o InstallEA.exe
@@ -40,13 +42,26 @@ jobs:
             sudo apt-get install -y "linux-modules-extra-$(uname -r)"
             sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
           fi
-          sudo docker run --detach --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest
+          {
+            uname -a; getconf PAGESIZE; cat /proc/filesystems | grep binder || true
+            modinfo binder_linux | head -15 || true; ls -la /dev/*binder* || true
+            docker --version
+          } | tee evidence/arm-host.txt
+          mkdir -p "$RUNNER_TEMP/redroid-data"
+          sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
           for attempt in $(seq 1 60); do
             adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            if (( attempt % 10 == 0 )); then
+              adb devices -l
+              sudo docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' ea-android
+              sudo docker exec ea-android sh -c 'getprop sys.boot_completed; getprop init.svc.adbd; getprop init.svc.zygote; getconf PAGESIZE' || true
+            fi
             sleep 3
           done
-          sudo docker logs --tail 80 ea-android
+          sudo docker logs --tail 80 ea-android || true
+          sudo docker exec ea-android logcat -d -t 450 > evidence/redroid-logcat.txt || true
+          sudo dmesg | tail -100 > evidence/redroid-kernel.txt
           exit 1
       - name: Boot Google Android emulator
         if: matrix.device == 'google-avd'
@@ -56,9 +71,16 @@ jobs:
           sdk="$ANDROID_HOME"
           echo "$sdk/platform-tools" >> "$GITHUB_PATH"
           "$sdk/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-35;google_apis;x86_64'
-          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name ea-lab --package 'system-images;android-35;google_apis;x86_64' --force
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/ea-avds"
+          mkdir -p "$ANDROID_AVD_HOME/ea-lab.avd"
+          printf 'path=%s/ea-lab.avd\ntarget=android-35\n' "$ANDROID_AVD_HOME" > "$ANDROID_AVD_HOME/ea-lab.ini"
+          printf '%s\n' 'AvdId=ea-lab' 'abi.type=x86_64' 'hw.cpu.arch=x86_64' 'image.sysdir.1=system-images/android-35/google_apis/x86_64/' 'tag.id=google_apis' 'hw.lcd.width=720' 'hw.lcd.height=1280' 'hw.lcd.density=240' 'hw.gpu.enabled=yes' > "$ANDROID_AVD_HOME/ea-lab.avd/config.ini"
+          "$sdk/platform-tools/adb" start-server
+          "$sdk/emulator/emulator" -list-avds
           "$sdk/emulator/emulator" -avd ea-lab -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 4096 -partition-size 6000 > evidence/boot.txt 2>&1 &
+          emulator_pid=$!
           for attempt in $(seq 1 90); do
+            if ! kill -0 "$emulator_pid" 2>/dev/null; then tail -50 evidence/boot.txt; exit 1; fi
             if [ "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
             sleep 3
           done

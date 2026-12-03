@@ -6,9 +6,10 @@ dest="$RUNNER_TEMP/heroic-ea"
 mkdir -p "$dest"
 root="$PWD"
 cd "$dest"
+sudo dpkg --add-architecture i386
 sudo apt-get update -qq
 curl -fsSLo umu.deb https://github.com/Open-Wine-Components/umu-launcher/releases/download/1.4.4/python3-umu-launcher_1.4.4-1_amd64_ubuntu-noble.deb
-sudo apt-get install -y -qq ./umu.deb xvfb x11-utils imagemagick mesa-vulkan-drivers libgl1-mesa-dri
+sudo apt-get install -y ./umu.deb xvfb x11-utils imagemagick mesa-vulkan-drivers libgl1-mesa-dri
 release=https://github.com/GloriousEggroll/proton-ge-custom/releases/download/GE-Proton11-16
 file=GE-Proton11-16-x86_64.tar.gz
 curl -fsSLO --retry 2 "$release/$file"

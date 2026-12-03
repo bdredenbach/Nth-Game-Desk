@@ -156,8 +156,8 @@ def main():
     installed = shell('find', drive, '-iname', 'EADesktop.exe').splitlines()
     client = next((p for p in installed if '/EA Desktop/' in p), None)
     print('Installed launcher:', client, flush=True)
-    if not client:
-        print('EA bootstrap did not install the client in this test.', flush=True)
+    if not client or 'Installer exit 0x00000000' not in shell('cat',setup_status):
+        print('EA MSI did not finish installing in this test.', flush=True)
         return
     set_mode('1024x768','wined3d')
     home()
@@ -166,6 +166,12 @@ def main():
     for moment, delta in [(15,15),(45,30),(75,30)]:
         time.sleep(delta)
         snapshot('installed-shelf-'+str(moment))
+    for filename in ('cef.log','EADesktop.log'):
+        entries=shell('find',drive,'-iname',filename).splitlines()
+        for ix,entry in enumerate(entries):
+            if entry.startswith(drive+'/'):
+                (OUT/('installed-'+str(ix)+'-'+filename)).write_text(shell('tail','-150',entry))
+    (OUT/'native-exit.txt').write_text(shell('dumpsys','activity','exit-info',PKG))
 
 
 if __name__ == '__main__':

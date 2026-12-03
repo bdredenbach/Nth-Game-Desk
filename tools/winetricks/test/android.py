@@ -48,16 +48,18 @@ def start():
         d.home()
     d.adb('install','-r','GameDeskUpdate.apk',check=True,timeout=120)
     d.home()
-    print('Signed in-place update',d.shell('dumpsys','package',d.PKG).find('versionName=0.1.48')!=-1,flush=True)
+    assert 'versionName=0.1.49' in d.shell('dumpsys','package',d.PKG)
+    print('Signed in-place update from 0.1.48 to 0.1.49',flush=True)
     assert d.wait_for(lambda:d.tap('Winetricks'),50)
     assert d.wait_for(lambda:d.tap('Install or repair'),90)
     print('Started Winetricks through the shelf.',flush=True)
     def finished():
         report = d.shell('cat',d.DATA+'/shared_prefs/last-runs.xml')
-        return 'Winetricks completed Visual C++ setup' in report or 'Winetricks exited with status' in report
+        return 'Winetricks completed Visual C++ setup' in report or 'Winetricks exited with status' in report or 'Android stopped a Winetricks' in report
     if not d.wait_for(finished,180,3): raise RuntimeError('Winetricks did not report completing')
     save()
     report=Path('evidence/last-runs.xml').read_text()
+    assert 'Checking the registered Microsoft x86 runtime' in report and 'Checking the registered Microsoft x64 runtime' in report
     if 'Winetricks completed Visual C++ setup' not in report: raise RuntimeError('Winetricks failed')
     path=next(s for s in d.shell('find',d.ROOT+'/home','-name','.container').splitlines() if re.search(r'/xuser-\d+/.container$',s))
     d.container_id=re.search(r'xuser-(\d+)',path).group(1)

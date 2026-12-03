@@ -6,7 +6,7 @@ import subprocess
 import tempfile
 base = Path('GameDesk.apk')
 meta = json.loads(Path('tools/winetricks/test/package.json').read_text())
-if hashlib.sha256(base.read_bytes()).hexdigest() != '05759844ff01634e5f6634867c8f5ff0db0b04547bbfb304baef7f6e88263efb':
+if hashlib.sha256(base.read_bytes()).hexdigest() != '3111397be479d47419f0306b275af484a40d2122caf7b434a92fd4e7ae5643f5':
     raise ValueError('Unexpected base APK')
 with tempfile.TemporaryDirectory() as d:
     thin = Path(d) / 'update.bin'

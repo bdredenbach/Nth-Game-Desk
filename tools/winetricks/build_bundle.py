@@ -3,6 +3,7 @@ import hashlib
 import io
 from pathlib import Path
 import sys
+import subprocess
 import tarfile
 import urllib.request
 from zipfile import ZipFile, ZipInfo, ZIP_DEFLATED
@@ -14,7 +15,6 @@ ASSET = HERE.parents[1] / 'app/src/main/assets/winetricks/runtime.zip'
 ALPINE = 'https://dl-cdn.alpinelinux.org/alpine/v3.22/'
 REV = 'f3890f670867b5ffbc3938726db45c0f7d16c8ba'
 PACKAGES = [
-    ('main', 'busybox-static-1.37.0-r21', '0abd6363fa000084690b08e3df5500c3ea890a641d6807666c06ad2b0fa60541', 'bin/busybox.static', 'busybox'),
     ('main', 'musl-1.2.5-r13', 'd616c430bcbe0bf452b7f6ea2669f2cad14e85644a7599f4f495115d021742ef', 'lib/ld-musl-aarch64.so.1', 'musl'),
     ('community', 'libmspack-0.11_alpha-r1', '607b0567a90e710edc264911b9736cb32676ae3ae713aa0dcd261ded3ccba37c', 'usr/lib/libmspack.so.0.1.0', 'libmspack.so.0'),
     ('community', 'cabextract-1.11-r1', '8934a63192070eecf163df6b86f4d7e500b51cdb7dc7ceccb1b4ebac292f6fc7', 'usr/bin/cabextract', 'cabextract.bin'),
@@ -31,6 +31,10 @@ def download(url, filename, digest):
     return data
 
 files = {name: (HERE / name).read_bytes() for name in ['start.sh', 'cabextract', 'wine', 'wineserver', 'sources.txt', 'COPYING-GPL-2', 'COPYING-musl']}
+shell = CACHE / 'winetricks-busybox'
+if not shell.is_file():
+    subprocess.run([sys.executable, str(HERE/'build_shell.py'), str(shell)], check=True)
+files['busybox'] = shell.read_bytes()
 for repo, package, sha, entry, target in PACKAGES:
     filename = package + '.apk'
     data = download(f'{ALPINE}{repo}/aarch64/{filename}', filename, sha)

@@ -1,6 +1,7 @@
 """Gather the corresponding sources and Alpine patches for the Winetricks release asset."""
 import concurrent.futures
 import hashlib
+import build_shell
 from pathlib import Path
 import re
 import sys
@@ -13,7 +14,6 @@ CACHE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path('.sources-cache')
 CACHE.mkdir(parents=True, exist_ok=True)
 RAW = 'https://raw.githubusercontent.com/alpinelinux/aports/'
 PACKAGES = {
-    'busybox': '25f5fb6a37f4d6e90ed7605f669d419effd6eff2/main/busybox',
     'musl': 'ddaf59b84bc6983a37d6e24d2210c2c4791642bb/main/musl',
     'cabextract': 'dcf926d126ee921df71282780cae6c160fe30783/community/cabextract',
     'libmspack': '33283848034c9885d984c8e8697c645c57324938/community/libmspack',
@@ -45,6 +45,12 @@ def collect(item):
         files[name+'/'+filename] = payload
     return files
 with ZipFile('Winetricks-sources.zip','w',ZIP_DEFLATED) as out:
+    source_name = f'busybox-{build_shell.VERSION}.tar.bz2'
+    shell_source = get(build_shell.SOURCE, CACHE/source_name)
+    if hashlib.sha256(shell_source).hexdigest() != build_shell.SHA256:
+        raise ValueError(source_name)
+    out.writestr('busybox/'+source_name,shell_source)
+    out.write(HERE/'build_shell.py','game-desk/build_shell.py')
     with concurrent.futures.ThreadPoolExecutor(4) as executor:
         for files in executor.map(collect, PACKAGES.items()):
             for name,data in files.items(): out.writestr(name,data)

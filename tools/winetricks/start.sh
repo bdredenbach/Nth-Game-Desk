@@ -14,14 +14,28 @@ export WINE_BINDIR="$WT_WINE_DIR" WINETRICKS_LATEST_VERSION_CHECK=disabled
 export WINE_BIN="$WT_WINE_DIR/wine" WINESERVER_BIN="$WT_WINE_DIR/wineserver"
 export LOGNAME=xuser USERNAME=xuser LANG=C LC_ALL=C
 export PATH="$bin/applets:$bin:$PATH:/system/bin"
+# Android has already downloaded and verified both packages. Set the upstream
+# downloader preference so its cache lookup does not require probing for wget.
+export WINETRICKS_DOWNLOADER=curl WINETRICKS_STATS_REPORT=0
 export BOX64_NOBANNER=1 BOX64_LOG=0 WINEDEBUG=-all
 test -d "$WINEPREFIX/drive_c" && test -f "$WINEPREFIX/system.reg" || exit 2
+stage() {
+    printf '%s\n' "$1" >&3
+    printf '%s\n' "$1"
+}
 # Winetricks replaces two DLLs before calling the installers. Preserve any newer
 # registered Microsoft runtime by checking both Windows registry views first.
 for arch in x86 x64; do
     if [ "$arch" = x86 ]; then view=32; else view=64; fi
     key="HKLM\\Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\$arch"
-    info=$("$WINE" reg query "$key" /v Version "/reg:$view" 2>/dev/null) || continue
+    stage "Checking the registered Microsoft $arch runtime…"
+    query_status=0
+    info=$("$WINE" reg query "$key" /v Version "/reg:$view") || query_status=$?
+    if [ "$query_status" -eq 1 ]; then continue; fi
+    if [ "$query_status" -ne 0 ]; then
+        printf 'Wine registry query for %s returned %s.\n' "$arch" "$query_status"
+        exit "$query_status"
+    fi
     version=$(printf '%s\n' "$info" | awk '/REG_SZ/{gsub(/[^0-9.]/,"",$NF);print $NF;exit}')
     if awk -v v="$version" 'BEGIN{split(v,a,".");exit !(a[1]+0>14 || (a[1]+0==14 && (a[2]+0>44 || (a[2]+0==44 && a[3]+0>35211))))}'; then
         printf 'Keeping the existing Microsoft %s runtime %s; the bundled recipe supplies 14.44.35211.\n' "$arch" "$version"
@@ -29,7 +43,7 @@ for arch in x86 x64; do
     fi
 done
 # --force lets Repair revisit a prefix with a previously registered runtime.
-printf '%s\n' "Winetricks is checking the Windows drive…" >&3
+stage "Winetricks is checking the Windows drive…"
 marker="$TMPDIR/winetricks-started"
 touch "$marker"
 status=0

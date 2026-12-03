@@ -1,6 +1,6 @@
 Winetricks f3890f670867b5ffbc3938726db45c0f7d16c8ba (LGPL-2.1-or-later). Source and license: https://github.com/Winetricks/winetricks/tree/f3890f670867b5ffbc3938726db45c0f7d16c8ba
-ARM64 helper binaries come from Alpine Linux v3.22. The exact packages, checksums and build automation are in tools/winetricks/build_bundle.py.
-BusyBox (GPL-2.0-only): https://gitlab.alpinelinux.org/alpine/aports/-/tree/25f5fb6a37f4d6e90ed7605f669d419effd6eff2/main/busybox
+The ARM64 Winetricks shell is built from BusyBox source with filesystem and text utilities. The CAB tools and musl loader come from Alpine Linux v3.22. The exact packages, checksums and build automation are in tools/winetricks/build_bundle.py.
+BusyBox (GPL-2.0-only): https://busybox.net/downloads/busybox-1.38.0.tar.bz2 (configuration and build steps in build_shell.py)
 musl (MIT): https://gitlab.alpinelinux.org/alpine/aports/-/tree/ddaf59b84bc6983a37d6e24d2210c2c4791642bb/main/musl
 cabextract (GPL-2.0-or-later): https://gitlab.alpinelinux.org/alpine/aports/-/tree/dcf926d126ee921df71282780cae6c160fe30783/community/cabextract
 libmspack (LGPL-2.1-only): https://gitlab.alpinelinux.org/alpine/aports/-/tree/33283848034c9885d984c8e8697c645c57324938/community/libmspack

@@ -1,7 +1,7 @@
 name: ARM64 Winetricks test
 on:
   push:
-    branches: [feat/in-app-winetricks]
+    branches: [fix/winetricks-android-app]
     paths: ['app/**', 'tools/winetricks/**', '.github/workflows/winetricks-test.yml']
   workflow_dispatch:
 permissions:
@@ -30,7 +30,7 @@ jobs:
           mkdir evidence
           sudo apt-get update -qq
           sudo apt-get install -y -qq adb cabextract gcc-mingw-w64-x86-64-win32 gcc-mingw-w64-i686-win32 xdelta3
-          curl -fsSL --retry 3 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.47-ea-test/Nth-Game-Desk-0.1.47.apk -o GameDesk.apk
+          curl -fsSL --retry 3 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.48-winetricks-test/Nth-Game-Desk-0.1.48.apk -o GameDesk.apk
           python3 tools/winetricks/test/restore.py
           x86_64-w64-mingw32-gcc -Os -s tools/winetricks/test/Probe.c -o probe-x64.exe
           i686-w64-mingw32-gcc -Os -s tools/winetricks/test/Probe.c -o probe-x86.exe
@@ -47,6 +47,30 @@ jobs:
             cabextract -q -d "$arch" "$arch/$a"
             for dll in msvcp140 msvcp140_2 vcruntime140; do sha256sum "$arch/${dll}.dll_$suffix" | cut -d' ' -f1 > "$arch-$dll.sha256"; done
           done
+      - name: Verify the packaged helpers under an unprivileged service account
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d /tmp/game-desk-tools.XXXXXX)
+          chmod 755 "$work"
+          for package in GameDesk GameDeskUpdate; do
+            mkdir "$work/$package"
+            unzip -p "$package.apk" assets/winetricks/runtime.zip > "$work/$package.zip"
+            unzip -p "$work/$package.zip" busybox > "$work/$package/busybox"
+            chmod 755 "$work/$package/busybox"
+          done
+          sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' /usr/bin/python3 - "$work" <<'PYTEST' | tee evidence/helper-comparison.txt
+          import subprocess, signal, sys
+          from pathlib import Path
+          for package in ('GameDesk', 'GameDeskUpdate'):
+              exe = str(Path(sys.argv[1])/package/'busybox')
+              result = subprocess.run([exe, 'awk', 'BEGIN {print 42}'], capture_output=True)
+              print(package, result.returncode, repr(result.stdout), flush=True)
+              if package == 'GameDesk':
+                  assert result.returncode == -signal.SIGSYS
+              else:
+                  assert result.returncode == 0 and result.stdout.strip() == b'42'
+                  subprocess.run([exe, 'ash', '-c', 'echo shell-ready'], check=True)
+          PYTEST
       - name: Boot Android on ARM64
         run: |
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then

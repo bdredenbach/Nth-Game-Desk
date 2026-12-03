@@ -1,0 +1,41 @@
+name: Publish verified EA test APK
+on:
+  push:
+    branches: [fix/ea-window-presentation]
+    paths: [".github/workflows/publish-ea-mesa-test.yml"]
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      TESTED_SHA: f0de6de77947439a9d720251036b11f8da32a5e8
+      EVIDENCE_RUN: '47120801170'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TESTED_SHA }}
+          persist-credentials: false
+          sparse-checkout: tools/ea-window-test
+      - name: Reconstruct the signed APK and attach the verified sign-in screen
+        run: |
+          set -euo pipefail
+          repo_url="https://github.com/$GITHUB_REPOSITORY"
+          curl --fail --silent --show-error --location --retry 2 "$repo_url/releases/download/v0.1.46-ea-test/Nth-Game-Desk-0.1.46.apk" -o base.apk
+          echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  base.apk' | sha256sum -c -
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdelta3
+          xdelta3 -d -s base.apk tools/ea-window-test/candidate.vcdiff GameDeskUpdate.apk
+          sha256sum -c tools/ea-window-test/candidate.sha256
+          mv GameDeskUpdate.apk Nth-Game-Desk-0.1.47.apk
+          gh run download "$EVIDENCE_RUN" --repo "$GITHUB_REPOSITORY" --name ea-window-upgrade --dir "$RUNNER_TEMP/evidence"
+          cp "$RUNNER_TEMP/evidence/reopen-95.png" EA-sign-in-ARM64.png
+          echo 'a1bc0ee27ec26ca10168545a039e49ee340663b5c023aaf3090b890e9b55777c  EA-sign-in-ARM64.png' | sha256sum -c -
+          cat > notes.md <<'NOTES'
+          Install this signed 0.1.47 test APK over 0.1.46. Open **EA → Open EA Launcher** from the Game Desk shelf. Your installed EA client stays on its existing Windows drive.
+
+          Game Desk uses Windows Mesa for the installed EA client's sign-in screen. The test exercised EA Desktop 13.841.0.6354 on ARM64 Android 15. The attached screenshot shows the sign-in form after reopening the launcher. Physical Pixel 10 behavior and account authentication still need verification.
+          NOTES
+          gh release create v0.1.47-ea-test Nth-Game-Desk-0.1.47.apk EA-sign-in-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TESTED_SHA" --prerelease --title "0.1.47 EA sign-in test" --notes-file notes.md

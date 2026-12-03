@@ -148,18 +148,24 @@ def main():
     if presentation_only:
         labels = ('gdi-owner', 'gdi-worker', 'd3d-owner', 'd3d-worker')
         for wrapper in ('wined3d', 'dxvk'):
-            set_mode('1024x768', wrapper)
-            for label in labels:
-                shell('rm', '-f', FILES + '/' + label + '.txt')
-            start_file(FILES + '/FrameOwnership.exe', 'test-' + wrapper)
-            wait_for(lambda: 'FillRect=' in shell('cat', FILES + '/gdi-owner.txt'), 45)
-            for moment, delta in [(8, 8), (28, 20)]:
-                time.sleep(delta)
-                snapshot(wrapper + '-' + str(moment))
-            for label in labels:
-                raw = shell('cat', FILES + '/' + label + '.txt')
-                print(wrapper, label, raw, flush=True)
-                (OUT / (wrapper + '-' + label + '.txt')).write_text(raw)
+            for index, label in enumerate(labels):
+                set_mode('1024x768', wrapper)
+                status_path = FILES + '/' + label + '.txt'
+                shell('rm', '-f', status_path)
+                adb('shell', 'cat > ' + shlex.quote(FILES + '/only-panel.txt'),
+                    data=str(index).encode(), check=True)
+                key = wrapper + '-' + label
+                start_file(FILES + '/FrameOwnership.exe', 'test-' + key)
+                def attempted():
+                    log = shell('cat', status_path)
+                    return any(word in log for word in ('FillRect=', 'present=')) or bool(
+                        re.search(r'create=(?!00000000)[0-9a-f]{8}', log))
+                wait_for(attempted, 42, 2)
+                time.sleep(6)
+                snapshot(key)
+                raw = shell('cat', status_path)
+                print(key, raw, flush=True)
+                (OUT / (key + '.txt')).write_text(raw)
         return
     set_mode('1024x768', 'wined3d')
     start_file(FILES + '/InstallEA.exe', 'ea-test-setup')

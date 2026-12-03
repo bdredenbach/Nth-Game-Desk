@@ -30,6 +30,7 @@ static DWORD WINAPI paint(void *arg) {
             int result = FillRect(dc, &rect, brush);
             GdiFlush();
             if (i == 0) { fprintf(log, "FillRect=%d size=%ldx%ld\n", result, rect.right, rect.bottom); fflush(log); }
+            if (i == 8) { fprintf(log, "drawing DC pixel=%08lx\n", (unsigned long)GetPixel(dc, 50, 50)); fflush(log); }
             ReleaseDC(panel.window, dc);
             Sleep(500);
         }
@@ -88,13 +89,21 @@ int main(int argc, char **argv) {
     cls.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH);
     cls.lpszClassName = "FrameOwnership";
     if (!RegisterClassA(&cls)) return 3;
+    int only = -1;
+    FILE *selection = fopen("G:\\ea-lab\\only-panel.txt", "r");
+    if (selection) {
+        if (fscanf(selection, "%d", &only) != 1 || only < 0 || only > 3) return 6;
+        fclose(selection);
+    }
     HWND parent = CreateWindowA(cls.lpszClassName, "Game Desk frame ownership test",
         WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, 90, 60, 650, 465, NULL, NULL, instance, NULL);
     if (!parent) return 4;
     for (int i = 0; i < 4; i++) {
+        if (only >= 0 && only != i) continue;
+        int position = only >= 0 ? 0 : i;
         panels[i].index = i;
         panels[i].window = CreateWindowA(cls.lpszClassName, "", WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS,
-            12+(i%2)*310, 12+(i/2)*198, 288, 180, parent, NULL, instance, NULL);
+            12+(position%2)*310, 12+(position/2)*198, 288, 180, parent, NULL, instance, NULL);
         if (!panels[i].window) return 5;
     }
     ShowWindow(parent, SW_SHOW);
@@ -102,6 +111,7 @@ int main(int argc, char **argv) {
     char exe[MAX_PATH];
     GetModuleFileNameA(NULL, exe, MAX_PATH);
     for (int i = 0; i < 4; i++) {
+        if (only >= 0 && only != i) continue;
         if (i % 2 == 0) {
             HANDLE thread = CreateThread(NULL, 0, paint, &panels[i], 0, NULL);
             if (thread) CloseHandle(thread);

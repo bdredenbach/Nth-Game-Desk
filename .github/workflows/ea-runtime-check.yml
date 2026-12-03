@@ -35,7 +35,9 @@ jobs:
           sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 msitools xdelta3
           xdelta3 -d -s GameDesk.apk tools/ea-device-lab/candidate.vcdiff GameDeskUpdate.apk
           echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  GameDeskUpdate.apk' | sha256sum -c -
+          curl -fsSL --retry 2 https://github.com/wine-mono/wine-mono/releases/download/wine-mono-10.1.0/wine-mono-10.1.0-x86.msi -o wine-mono.msi
           x86_64-w64-mingw32-gcc -Os -s tools/ea-device-lab/InstallEA.c -o InstallEA.exe
+          x86_64-w64-mingw32-gcc -Os -s -mwindows tools/ea-device-lab/BrowserModes.c -lgdi32 -o BrowserModes.exe
       - name: Boot Android on ARM64
         if: matrix.device == 'arm64'
         run: |

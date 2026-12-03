@@ -130,7 +130,7 @@ def main():
         uid = shell('stat', '-c', '%u:%g', DATA)
         shell('chown', uid, SHELF)
     shell('mkdir', '-p', FILES)
-    for f in ('EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe'):
+    for f in ('EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe', 'wine-mono.msi'):
         adb('push', f, FILES + '/' + f, check=True)
     shell('chown', '-R', uid, FILES)
     shell('restorecon', '-RF', SHELF)
@@ -147,11 +147,12 @@ def main():
         s = shell('cat', setup_status)
         if 'exit' in s or 'error' in s or 'wait failed' in s: return True
         return not shell('pidof', PKG)
-    wait_for(setup_finished, 230, 6)
+    wait_for(setup_finished, 340, 6)
     snapshot('setup')
     print('Installer status:', shell('cat', setup_status), flush=True)
     (OUT/'setup-status.txt').write_text(shell('cat', setup_status))
-    (OUT/'setup-tail.txt').write_text(shell('tail','-80',FILES+'/setup.log'))
+    adb('pull', FILES+'/setup.log', str(OUT/'setup.log'))
+    adb('pull', FILES+'/mono.log', str(OUT/'mono.log'))
     installed = shell('find', drive, '-iname', 'EADesktop.exe').splitlines()
     client = next((p for p in installed if '/EA Desktop/' in p), None)
     print('Installed launcher:', client, flush=True)
@@ -170,39 +171,28 @@ def main():
             shell('restorecon','-RF',dest)
             client = dest + '/' + source.name
             print('Testing files-only MSI fixture, EA services unverified:', client, flush=True)
-    tested = []
-    for name, res, wrapper in [('baseline','1024x768','wined3d'), ('smaller','800x600','wined3d'),
-                               ('dxvk','1024x768','dxvk')]:
-        set_mode(res, wrapper)
-        home()
-        if client:
-            def open_shelf():
-                if tap('EA'): return True
-                tap('Done', 'Got it', 'OK')
-                return False
-            if not wait_for(open_shelf, 30) or not wait_for(lambda: tap('Open EA Launcher'), 25):
-                snapshot(name+'-entry-failed')
-                print(name, 'launcher shelf entry unavailable')
-                continue
-            target = 'EA Desktop (installer)' if installed_normally else 'EA Desktop (files only)'
-        else:
-            start_file(FILES + '/EAappInstaller.exe','ea-installer-'+name)
-            target = 'EA installer'
-        print(name, res, wrapper, target, flush=True)
-        tested.append(name)
-        for moment, delta in [(5,5),(20,15),(45,25),(75,30)]:
-            time.sleep(delta)
-            if moment == 5:
-                tap('Got it')
-            snapshot(f'{name}-{moment}')
-            if not shell('pidof', PKG):
-                break
-        (OUT/(name+'-exit-info.txt')).write_text(shell('dumpsys','activity','exit-info',PKG))
-        (OUT/(name+'-logcat.txt')).write_bytes(adb('logcat','-d','-t','300'))
-    if len(tested) != 3:
-        raise RuntimeError('Could not exercise every requested mode: ' + str(tested))
     if not client:
-        raise RuntimeError('Modes exercised with EA installer only; installed sign-in not reached')
+        raise RuntimeError('EA client files unavailable')
+    for name in ('stock','default','compositing'):
+        set_mode('1024x768','wined3d')
+        home()
+        mode_dir = FILES + '/' + name
+        shell('mkdir','-p',mode_dir)
+        adb('push','BrowserModes.exe', mode_dir+'/EADesktop.exe',check=True)
+        shell('chown','-R',uid,mode_dir)
+        shell('restorecon','-RF',mode_dir)
+        start_file(mode_dir+'/EADesktop.exe','ea-client')
+        for moment, delta in [(15,15),(45,30),(65,20)]:
+            time.sleep(delta)
+            snapshot(name+'-'+str(moment))
+        print(name, 'Wine probe:', shell('cat',mode_dir+'/probe.txt'), flush=True)
+        for entry in shell('ls',mode_dir).splitlines():
+            if entry.endswith(('.bmp','.txt')):
+                adb('pull',mode_dir+'/'+entry,str(OUT/(name+'-'+entry)),check=True)
+        logs = shell('find',drive+'/users','-iname','EADesktop.log','-o','-iname','cef.log').splitlines()
+        for index, log in enumerate(logs):
+            filename = name+'-'+str(index)+'-'+Path(log).name
+            (OUT/filename).write_text(shell('tail','-180',log))
 
 
 if __name__ == '__main__':

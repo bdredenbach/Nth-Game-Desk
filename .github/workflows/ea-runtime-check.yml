@@ -1,0 +1,75 @@
+name: EA Android runtime check
+on:
+  push:
+    branches: [test/ea-device-runtime]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  signed-apk:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04-arm
+            device: arm64
+          - runner: ubuntu-24.04
+            device: google-avd
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 33
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/ea-device-lab
+      - name: Prepare the released APK and EA installer
+        shell: bash
+        run: |
+          set -eu
+          mkdir evidence
+          curl --fail --location --retry 2 -o GameDesk.apk https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.45/Nth-Game-Desk-0.1.45.apk
+          echo '3c187adfb3bea4c356ed010572d64865e9c805241fedca682192307cfc4bea94  GameDesk.apk' | sha256sum -c -
+          curl --fail --location --retry 2 -o EAappInstaller.exe https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAappInstaller.exe
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32
+          x86_64-w64-mingw32-gcc -Os -s tools/ea-device-lab/InstallEA.c -o InstallEA.exe
+      - name: Boot Android on ARM64
+        if: matrix.device == 'arm64'
+        run: |
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          sudo docker run --detach --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest
+          for attempt in $(seq 1 60); do
+            adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            sleep 3
+          done
+          sudo docker logs --tail 80 ea-android
+          exit 1
+      - name: Boot Google Android emulator
+        if: matrix.device == 'google-avd'
+        run: |
+          set -eu
+          sudo chmod a+rw /dev/kvm
+          sdk="$ANDROID_HOME"
+          echo "$sdk/platform-tools" >> "$GITHUB_PATH"
+          "$sdk/cmdline-tools/latest/bin/sdkmanager" 'system-images;android-35;google_apis;x86_64'
+          echo no | "$sdk/cmdline-tools/latest/bin/avdmanager" create avd --name ea-lab --package 'system-images;android-35;google_apis;x86_64' --force
+          "$sdk/emulator/emulator" -avd ea-lab -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader_indirect -memory 4096 -partition-size 6000 > evidence/boot.txt 2>&1 &
+          for attempt in $(seq 1 90); do
+            if [ "$("$sdk/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            sleep 3
+          done
+          tail -80 evidence/boot.txt
+          exit 1
+      - name: Exercise the released app
+        run: python3 -u tools/ea-device-lab/run.py
+      - name: Save test evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ea-runtime-${{ matrix.device }}
+          path: evidence/
+          retention-days: 5

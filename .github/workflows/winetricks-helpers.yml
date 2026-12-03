@@ -41,6 +41,8 @@ jobs:
                   assert result.returncode == -signal.SIGSYS
               else:
                   assert result.returncode == 0 and result.stdout.strip() == b'42'
+                  listed = subprocess.check_output([exe, '--list']).splitlines()
+                  assert {b'ash', b'awk', b'sha256sum'} <= set(listed)
                   subprocess.run([exe, 'ash', '-c', 'echo shell-ready'], check=True)
           PYTEST
           sha256sum output/busybox

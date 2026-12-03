@@ -169,6 +169,7 @@ public class PresentExtension extends Extension implements WindowManager.OnWindo
 
         Pixmap pixmap = xServer.pixmapManager.getPixmap(pixmapId);
 
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("present " + pixmapId + ">" + windowId + " off=" + xOff + "," + yOff);
         Drawable content = window.getContent();
         if (pixmap != null && content.visual.depth != pixmap.drawable.visual.depth) throw new BadMatch();
 

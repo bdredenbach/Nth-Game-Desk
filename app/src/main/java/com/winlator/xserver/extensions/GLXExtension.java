@@ -332,6 +332,7 @@ public class GLXExtension extends Extension {
     @Keep
     private boolean updateWindowContent(int drawableId, short width, short height, boolean flipY) {
         Drawable drawable = xServer.drawableManager.getDrawable(drawableId);
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("glx " + drawableId + " " + width + "x" + height);
         if (drawable == null) return true;
 
         synchronized (drawable.renderLock) {

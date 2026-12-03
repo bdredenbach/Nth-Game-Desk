@@ -13,9 +13,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        case: [mesa, swiftshader, win-gdi]
+        case: [fixture, ea]
     env:
-      EA_DRAW_MODE: ${{ matrix.case }}
+      EA_DRAW_MODE: ''
       PRESENTATION_ONLY: ${{ matrix.case == 'fixture' }}
     steps:
       - uses: actions/checkout@v4

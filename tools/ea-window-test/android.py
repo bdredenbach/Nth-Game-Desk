@@ -67,6 +67,18 @@ def snapshot(name):
     png = adb('exec-out', 'screencap', '-p')
     if png.startswith(b'\x89PNG'):
         (OUT / (name + '.png')).write_bytes(png)
+    if name.endswith(('worker', 'owner', '95')):
+        (OUT/(name+'-draw.txt')).write_bytes(adb('logcat','-d','-s','NthFrames:D','*:S'))
+        info = shell('ps','-A','-o','PID,NAME')
+        details = []
+        for line in info.splitlines():
+            cols=line.strip().split(None,1)
+            if len(cols)==2 and cols[0].isdigit() and cols[1] in ('EADesktop.exe','EACefSubProcess.exe','EABackgroundService.exe'):
+                proc='/proc/'+cols[0]
+                cmd=adb('exec-out','cat',proc+'/cmdline').split(b'\0')
+                opts=[arg.decode(errors='replace') for arg in cmd if arg.startswith((b'--type=',b'--use-angle=',b'--use-gl=',b'--disable-gpu',b'--disable-direct-composition',b'--in-process-gpu'))]
+                details.append(cols[1]+' '+shell('cat',proc+'/comm')+' '+repr(opts))
+        (OUT/(name+'-process-flags.txt')).write_text('\n'.join(details))
     report = shell('cat', DATA + '/shared_prefs/last-runs.xml')
     (OUT / (name + '-report.xml')).write_text(report)
     print(name, 'app PID', shell('pidof', PKG) or '(closed)', 'EA window detected', 'EA launcher window detected' in report, flush=True)
@@ -94,6 +106,7 @@ def main():
     adb('wait-for-device', timeout=45, check=True)
     if 'uid=0' not in shell('id'):
         raise RuntimeError('Guest root unavailable for collecting app-private test evidence')
+    shell('setprop','log.tag.NthFrames','DEBUG')
     shell('settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
     shell('input', 'keyevent', '82')
     info = {x: shell('getprop', x) for x in ('ro.build.version.release', 'ro.build.version.sdk',
@@ -155,6 +168,7 @@ def main():
                 if wrapper == 'dxvk' and label.startswith('d3d-'): continue
                 if relay and (index % 2 == 0 or (wrapper == 'dxvk' and label == 'd3d-worker')):
                     continue
+                adb('logcat','-c')
                 set_mode('1024x768', wrapper)
                 status_path = FILES + '/' + label + '.txt'
                 shell('rm', '-f', status_path)

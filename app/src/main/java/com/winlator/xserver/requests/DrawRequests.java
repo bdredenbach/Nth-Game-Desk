@@ -47,6 +47,7 @@ public abstract class DrawRequests {
             throw new UnsupportedOperationException("GC Function other than COPY is not supported.");
         }
 
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("put " + drawableId + " " + dstX + "," + dstY + " " + width + "x" + height + " gc=" + graphicsContext.getSubwindowMode());
         switch (format) {
             case BITMAP:
                 if (leftPad != 0) throw new UnsupportedOperationException("PutImage.leftPad cannot be != 0.");
@@ -80,6 +81,7 @@ public abstract class DrawRequests {
 
         Drawable drawable =  client.xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) throw new BadDrawable(drawableId);
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("get " + drawableId + " " + x + "," + y + " " + width + "x" + height);
         int visualId = client.xServer.pixmapManager.getPixmap(drawableId) == null ? drawable.visual.id : 0;
         ByteBuffer data = drawable.getImage(x, y, width, height);
         int length = data.limit();
@@ -131,6 +133,7 @@ public abstract class DrawRequests {
         Drawable dstDrawable =  client.xServer.drawableManager.getDrawable(dstDrawableId);
         if (dstDrawable == null) throw new BadDrawable(dstDrawableId);
 
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("copy " + srcDrawableId + ">" + dstDrawableId + " " + srcX + "," + srcY + ">" + dstX + "," + dstY + " " + width + "x" + height + " redirect=" + srcDrawable.isOffscreenStorage() + " pixels=" + (srcDrawable.getData()!=null));
         if (srcDrawable.isOffscreenStorage() && (srcDrawable.getData() == null || srcDrawable.isUseSharedData())) {
             dstDrawable.setData(null);
             dstDrawable.setTexture(srcDrawable.getTexture());
@@ -189,6 +192,7 @@ public abstract class DrawRequests {
             short y = inputStream.readShort();
             short width = inputStream.readShort();
             short height = inputStream.readShort();
+        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("fill " + drawableId + " " + x + "," + y + " " + width + "x" + height + " gc=" + graphicsContext.getSubwindowMode());
             drawable.fillRect(x, y, width, height, graphicsContext.getForeground());
             length -= 8;
         }

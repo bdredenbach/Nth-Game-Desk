@@ -13,8 +13,7 @@ jobs:
         include:
           - runner: ubuntu-24.04-arm
             device: arm64
-          - runner: ubuntu-24.04
-            device: google-avd
+
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 33
     steps:

@@ -56,7 +56,10 @@ def tap(*labels):
 def home():
     shell('am', 'force-stop', PKG)
     shell('am', 'start', '-W', '-n', MAIN)
-    tap('OK', 'Continue', 'Got it', 'Allow')
+    # Game Desk may offer the last session report after the harness ends a previous run.
+    for _ in range(3):
+        if not tap('Done', 'OK', 'Continue', 'Got it', 'Allow'): break
+        time.sleep(0.5)
 
 
 def snapshot(name):
@@ -90,6 +93,7 @@ def main():
     adb('wait-for-device', timeout=45, check=True)
     if 'uid=0' not in shell('id'):
         raise RuntimeError('Guest root unavailable for collecting app-private test evidence')
+    shell('settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
     shell('input', 'keyevent', '82')
     info = {x: shell('getprop', x) for x in ('ro.build.version.release', 'ro.build.version.sdk',
             'ro.product.cpu.abilist', 'ro.dalvik.vm.native.bridge', 'ro.product.model')}
@@ -160,12 +164,17 @@ def main():
             shell('restorecon','-RF',dest)
             client = dest + '/' + source.name
             print('Testing files-only MSI fixture, EA services unverified:', client, flush=True)
+    tested = []
     for name, res, wrapper in [('baseline','1024x768','wined3d'), ('smaller','800x600','wined3d'),
                                ('dxvk','1024x768','dxvk')]:
         set_mode(res, wrapper)
         home()
         if client:
-            if not wait_for(lambda: tap('EA'), 30) or not wait_for(lambda: tap('Open EA Launcher'), 25):
+            def open_shelf():
+                if tap('EA'): return True
+                tap('Done', 'Got it', 'OK')
+                return False
+            if not wait_for(open_shelf, 30) or not wait_for(lambda: tap('Open EA Launcher'), 25):
                 snapshot(name+'-entry-failed')
                 print(name, 'launcher shelf entry unavailable')
                 continue
@@ -174,13 +183,18 @@ def main():
             start_file(FILES + '/EAappInstaller.exe','ea-installer-'+name)
             target = 'EA installer'
         print(name, res, wrapper, target, flush=True)
-        for moment, delta in [(5,5),(20,15),(45,25)]:
+        tested.append(name)
+        for moment, delta in [(5,5),(20,15),(45,25),(75,30)]:
             time.sleep(delta)
+            if moment == 5:
+                tap('Got it')
             snapshot(f'{name}-{moment}')
             if not shell('pidof', PKG):
                 break
         (OUT/(name+'-exit-info.txt')).write_text(shell('dumpsys','activity','exit-info',PKG))
         (OUT/(name+'-logcat.txt')).write_bytes(adb('logcat','-d','-t','300'))
+    if len(tested) != 3:
+        raise RuntimeError('Could not exercise every requested mode: ' + str(tested))
     if not client:
         raise RuntimeError('Modes exercised with EA installer only; installed sign-in not reached')
 

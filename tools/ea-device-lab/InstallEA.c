@@ -3,7 +3,7 @@
 
 /* Run the official installer quietly on the disposable test drive. */
 int main(void) {
-    WCHAR command[] = L"\"G:\\ea-lab\\EAappInstaller.exe\" /quiet /norestart /log G:\\ea-lab\\setup.log";
+    WCHAR command[] = L"msiexec.exe /i G:\\ea-lab\\EAapp-13.841.0.6354-16945002.msi /qn /norestart /L*V G:\\ea-lab\\setup.log";
     STARTUPINFOW startup = {0};
     PROCESS_INFORMATION process = {0};
     DWORD status = 1;

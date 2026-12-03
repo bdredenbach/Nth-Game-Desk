@@ -19,6 +19,8 @@ final class EaBrowserReport {
     private static final Pattern SOURCE = Pattern.compile(
             "(?i)^\\s*\\[[^\\]\\r\\n]{0,95}?\\b(FATAL|ERROR|WARNING):(?:[a-z0-9_./\\\\-]+[/\\\\])?(CONSOLE|[a-z_][a-z0-9_]{0,70}\\.(?:cc|cpp|c|h))(?::|\\()(\\d{1,7})\\)?\\]");
     private static final Pattern NET = Pattern.compile("\\b(?:net::)?(ERR_(?:NAME_NOT_RESOLVED|INTERNET_DISCONNECTED|CONNECTION_(?:TIMED_OUT|RESET|CLOSED|REFUSED)|CERT_(?:AUTHORITY_INVALID|DATE_INVALID|COMMON_NAME_INVALID)|PROXY_CONNECTION_FAILED|SSL_PROTOCOL_ERROR))\\b");
+    private static final Pattern TLS_FAILURE = Pattern.compile(
+            "(?i)handshake failed; returned -?\\d{1,10},\\s*SSL error code (\\d{1,5}),\\s*net_error (-?\\d{1,6})\\b");
     private static final Pattern GPU_EXIT = Pattern.compile("(?i)GPU process exited unexpectedly[^\\r\\n]{0,50}?exit[_ ]code[= :]+(-?\\d{1,10})");
     private static final Pattern EGL = Pattern.compile("\\b(EGL_(?:BAD_(?:ALLOC|CONFIG|CONTEXT|DISPLAY|MATCH|NATIVE_WINDOW|SURFACE)|NOT_INITIALIZED|CONTEXT_LOST))\\b");
     private static final Pattern X_ERROR = Pattern.compile("^X Error of failed request:\\s*(Bad[A-Za-z]{1,25}|[A-Za-z]{1,15}Bad[A-Za-z]{1,25})\\b");
@@ -84,7 +86,7 @@ final class EaBrowserReport {
                     if (!x11.isEmpty()) retain(errors, x11);
                     continue;
                 }
-                String detail = classify(line);
+                String detail = classify(source.group(2), line);
                 String origin = "CONSOLE".equalsIgnoreCase(source.group(2)) ? "page console" : source.group(2);
                 String report = source.group(1).toUpperCase(Locale.ROOT) + " · " + origin + " line " + source.group(3);
                 if (!detail.isEmpty()) report += " · " + detail;
@@ -111,7 +113,11 @@ final class EaBrowserReport {
         if (bucket.size() > 8) bucket.remove(bucket.iterator().next());
     }
 
-    private static String classify(String line) {
+    private static String classify(String origin, String line) {
+        if ("ssl_client_socket_impl.cc".equalsIgnoreCase(origin)) {
+            Matcher tls = TLS_FAILURE.matcher(line);
+            if (tls.find()) return "TLS handshake failed · SSL code " + tls.group(1) + " · Chromium net_error " + tls.group(2);
+        }
         Matcher network = NET.matcher(line);
         if (network.find()) return network.group(1);
         Matcher egl = EGL.matcher(line);

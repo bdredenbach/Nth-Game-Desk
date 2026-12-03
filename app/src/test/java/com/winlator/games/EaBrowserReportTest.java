@@ -60,6 +60,17 @@ public class EaBrowserReportTest {
         assertFalse(saved.contains("PRIVATE"));
     }
 
+    @Test public void capturesOnlyTheTlsCodesFromTheSocketError() throws Exception {
+        String prefix = "[1202/185549:ERROR:ssl_client_socket_impl.cc(882)] ";
+        String raw = "handshake failed; returned -1, SSL error code 1, net_error -202";
+        Files.write(log().toPath(), (prefix + raw + " " + CREDENTIAL).getBytes(StandardCharsets.UTF_8));
+        String saved = EaBrowserReport.withSavedLog(EaBrowserReport.CHANGED, temp.getRoot());
+        assertTrue(saved.contains("TLS handshake failed · SSL code 1 · Chromium net_error -202"));
+        assertFalse(saved.contains("PRIVATE"));
+        Files.write(log().toPath(), (prefix + "other error").getBytes(StandardCharsets.UTF_8));
+        assertFalse(EaBrowserReport.withSavedLog(EaBrowserReport.CHANGED, temp.getRoot()).contains("TLS handshake failed"));
+    }
+
     @Test public void handlesMissingAndLargeFiles() throws Exception {
         String last = EaBrowserReport.CHANGED;
         assertTrue(EaBrowserReport.withSavedLog(last, temp.getRoot()).contains("could not be read"));

@@ -29,8 +29,8 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
     public static final byte MINOR_VERSION = 1;
     public enum DeviceClass {KEY_CLASS, BUTTON_CLASS, VALUATOR_CLASS}
     public enum DeviceID {ALL_DEVICES, ALL_MASTER_DEVICES, MASTER_POINTER, MASTER_KEYBOARD}
-    private static final String MASTER_POINTER_NAME = "Virtual Core Pointer";
-    private static final byte POINTER_BUTTON_COUNT = 3;
+    static final String MASTER_POINTER_NAME = "Virtual Core Pointer";
+    static final byte POINTER_BUTTON_COUNT = 3;
     private final List<XIEvent> events = new CopyOnWriteArrayList<>();
     private final Callback<XClient> onDestroyClientListener = (client) -> {
         for (int i = events.size()-1; i >= 0; i--) {
@@ -74,7 +74,7 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
 
         try (XStreamLock lock = outputStream.lock()) {
             outputStream.writeByte(RESPONSE_CODE_SUCCESS);
-            outputStream.writeByte((byte)0);
+            outputStream.writeByte(ClientOpcodes.GET_EXTENSION_VERSION);
             outputStream.writeShort(client.getSequenceNumber());
             outputStream.writeInt(0);
             outputStream.writeShort(MAJOR_VERSION);
@@ -213,6 +213,9 @@ public class XInputExtension extends Extension implements XResourceManager.OnRes
         switch (opcode) {
             case ClientOpcodes.GET_EXTENSION_VERSION:
                 getExtensionVersion(client, inputStream, outputStream);
+                break;
+            case LegacyInputDevices.LIST_INPUT_DEVICES:
+                LegacyInputDevices.list(client, outputStream);
                 break;
             case ClientOpcodes.GET_CLIENT_POINTER:
                 getClientPointer(client, inputStream, outputStream);

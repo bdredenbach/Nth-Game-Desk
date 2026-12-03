@@ -34,8 +34,8 @@ public class EaDisplaySessionTest {
         EnvVars env = new EnvVars();
         env.put("EXTRA_EXEC_ARGS", "--existing");
         EaDisplaySession.configure(env);
-        assertEquals("--existing --disable-gpu", env.get("EXTRA_EXEC_ARGS"));
-        assertEquals("--disable-gpu", env.get("QTWEBENGINE_CHROMIUM_FLAGS"));
+        assertEquals("--existing --disable-gpu --disable-direct-composition", env.get("EXTRA_EXEC_ARGS"));
+        assertEquals("--disable-gpu --disable-direct-composition", env.get("QTWEBENGINE_CHROMIUM_FLAGS"));
         assertEquals("software", env.get("QT_QUICK_BACKEND"));
     }
 

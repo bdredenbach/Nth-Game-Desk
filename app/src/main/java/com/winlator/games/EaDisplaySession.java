@@ -13,6 +13,7 @@ import java.io.File;
 
 /** Session-scoped display settings and evidence for the installed EA launcher. */
 public final class EaDisplaySession implements Callback<String> {
+    private static final String BROWSER_FLAGS = "--disable-gpu --disable-direct-composition";
     private final Context app;
     private final LogStamp desktopLog;
     private final EaBrowserReport browserLog;
@@ -57,15 +58,15 @@ public final class EaDisplaySession implements Callback<String> {
         configure(activity.getOverrideEnvVars());
         File drive = new File(activity.getContainer().getRootDir(), ".wine/drive_c");
         EaDisplaySession session = new EaDisplaySession(activity.getApplicationContext(), drive);
-        session.record("Requested software drawing for EA’s sign-in interface.");
+        session.record("Requested software drawing with DirectComposition disabled for EA’s sign-in interface.");
         return session;
     }
 
     static void configure(EnvVars overrides) {
         overrides.put("QT_QUICK_BACKEND", "software");
-        overrides.put("QTWEBENGINE_CHROMIUM_FLAGS", "--disable-gpu");
+        overrides.put("QTWEBENGINE_CHROMIUM_FLAGS", BROWSER_FLAGS);
         String previous = overrides.get("EXTRA_EXEC_ARGS");
-        overrides.put("EXTRA_EXEC_ARGS", previous.isEmpty() ? "--disable-gpu" : previous + " --disable-gpu");
+        overrides.put("EXTRA_EXEC_ARGS", previous.isEmpty() ? BROWSER_FLAGS : previous + " " + BROWSER_FLAGS);
     }
 
     static boolean matchesWindow(String cls, String title, int width, int height) {

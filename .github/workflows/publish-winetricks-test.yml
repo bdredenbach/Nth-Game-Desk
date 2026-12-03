@@ -1,7 +1,7 @@
 name: Publish Winetricks test APK
 on:
   push:
-    branches: [feat/in-app-winetricks]
+    branches: [fix/winetricks-android-app]
     paths: ['.github/workflows/publish-winetricks-test.yml']
 permissions:
   contents: write
@@ -10,8 +10,8 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     env:
-      TESTED_SHA: 4b2829063e86860acf61bf360af34971801119af
-      EVIDENCE_RUN: '47157452890'
+      TESTED_SHA: 8d2f7c75178b00d50028e0fbcb85c386d4818eb6
+      EVIDENCE_RUN: '47163345965'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -28,14 +28,14 @@ jobs:
           test "$result" = "$TESTED_SHA success ARM64 Winetricks test"
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdelta3
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.47-ea-test/Nth-Game-Desk-0.1.47.apk" -o GameDesk.apk
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.48-winetricks-test/Nth-Game-Desk-0.1.48.apk" -o GameDesk.apk
           python3 tools/winetricks/test/restore.py
-          mv GameDeskUpdate.apk Nth-Game-Desk-0.1.48.apk
+          mv GameDeskUpdate.apk Nth-Game-Desk-0.1.49.apk
           python3 tools/winetricks/source_bundle.py
           unzip -tq Winetricks-sources.zip
           cat > notes.md <<'NOTES'
-          Install this signed update over 0.1.47. Close the Windows session, then choose **Winetricks → Install or repair** on the Game Desk shelf. The first run downloads about 38 MiB from Microsoft and sets up the x86 and x64 Visual C++ 2015–2022 runtimes on the same Windows drive used by EA. **Winetricks → Last run** shows the result.
+          Install this signed update over 0.1.48 to keep your Windows drive. Close the running Windows session, then choose **Winetricks → Install or repair** on the Game Desk shelf. The update fixes the helper startup crash reported as status 159 (“Bad system call”). Valid Microsoft installer downloads already cached by Game Desk are reused.
 
-          The ARM64 Android test checks the installed Microsoft DLLs against the original downloads and loads them in both 32-bit and 64-bit Windows programs. The release includes corresponding sources for the bundled Winetricks helpers.
+          On ARM64 Android, the clean-drive and existing-drive tests both completed Visual C++ setup and loaded the Microsoft runtime in 32-bit and 64-bit Windows programs. You can check your device's result under **Winetricks → Last run**.
           NOTES
-          gh release create v0.1.48-winetricks-test Nth-Game-Desk-0.1.48.apk Winetricks-sources.zip --repo "$GITHUB_REPOSITORY" --target "$TESTED_SHA" --prerelease --title '0.1.48 – In-app Winetricks' --notes-file notes.md
+          gh release create v0.1.49-winetricks-test Nth-Game-Desk-0.1.49.apk Winetricks-sources.zip --repo "$GITHUB_REPOSITORY" --target "$TESTED_SHA" --prerelease --title '0.1.49 – Winetricks startup fix' --notes-file notes.md

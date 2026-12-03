@@ -220,18 +220,27 @@ def main():
         for sec,delta in [(20,20),(50,30),(95,45)]:
             time.sleep(delta)
             snapshot(launch+'-'+str(sec))
-        # Exercise only focus/checkbox state on the signed-out form.
-        shell('input','mouse','tap','455','500')
+        screen = OUT / (launch + '-95.png')
+        labels = subprocess.check_output(['tesseract', str(screen), 'stdout', '--psm', '11'],
+                                         stderr=subprocess.DEVNULL, text=True).lower()
+        if 'email or ea id' not in labels or 'phone number' not in labels:
+            raise RuntimeError('The expected EA sign-in controls did not render')
+
+        def touch_control(x, y):
+            # Move the external mouse first, then click through Game Desk's default touchpad.
+            shell('input', 'mouse', 'swipe', str(x - 8), str(y), str(x), str(y), '200')
+            shell('input', 'touchscreen', 'tap', str(x), str(y))
+
+        touch_control(530, 410)
+        shell('input', 'keyboard', 'text', 'framecheck47')
+        time.sleep(2)
+        snapshot(launch + '-typed')
+        touch_control(455, 500)
         time.sleep(1)
-        snapshot(launch+'-click')
-        shell('input','keyevent','61')
-        time.sleep(1)
-        snapshot(launch+'-tab')
-        # Use a dummy, unsubmitted value to verify keyboard input; no account is needed.
-        shell('input','mouse','tap','535','381')
-        shell('input','text','FRAMECHECK47')
-        time.sleep(1)
-        snapshot(launch+'-input')
+        snapshot(launch + '-checked')
+        touch_control(639, 611)
+        time.sleep(4)
+        snapshot(launch + '-phone')
     print('Driver files',shell('find',drive,'-iname','libgallium_wgl.dll'),flush=True)
     for filename in ('cef.log','EADesktop.log'):
         entries=shell('find',drive,'-iname',filename).splitlines()

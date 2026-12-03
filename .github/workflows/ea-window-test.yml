@@ -36,7 +36,7 @@ jobs:
           curl -fsSL --retry 2 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.46-ea-test/Nth-Game-Desk-0.1.46.apk -o GameDesk.apk
           echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  GameDesk.apk' | sha256sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 xdelta3
+          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 xdelta3 tesseract-ocr
           xdelta3 -d -s GameDesk.apk tools/ea-window-test/candidate.vcdiff GameDeskUpdate.apk
           sha256sum -c tools/ea-window-test/candidate.sha256
           src=comparison/tools/heroic-ea-study

@@ -820,12 +820,20 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (!enableWineDebug) envVars.put("WINEDEBUG", "-all,err+module,err+seh,err+wgl,err+opengl,warn+d3d,warn+dxgi,warn+d3d11,err+vulkan");
                 guestProgramLauncherComponent.setGuestProgram(epicStorefront.wineArguments(),
                         epicStorefront.workingDirectory, line -> epicStorefront.observeWineOutput(line, this::stage));
-            } else {
-                if (EaDisplaySession.isInstalledLauncher(getIntent())) {
-                    File client = new File(getIntent().getStringExtra("exec_path"));
-                    guestProgramLauncherComponent.setPreparation(command ->
-                            EaSetup.prepareService(command, container, client, this::stage), 60);
+            } else if (EaDisplaySession.isInstalledLauncher(getIntent())) {
+                File client = new File(getIntent().getStringExtra("exec_path"));
+                guestProgramLauncherComponent.setPreparation(command ->
+                        EaSetup.prepareService(command, container, client, this::stage), 60);
+                ArrayList<String> arguments = new ArrayList<>();
+                arguments.add("wine");
+                arguments.add(WineUtils.unixToDOSPath(client.getPath(), container));
+                if (overrideEnvVars.has("EXTRA_EXEC_ARGS")) {
+                    java.util.Collections.addAll(arguments, ProcessHelper.splitCommand(overrideEnvVars.get("EXTRA_EXEC_ARGS")));
+                    overrideEnvVars.remove("EXTRA_EXEC_ARGS");
                 }
+                stage("Opening the installed EA launcher directly.");
+                guestProgramLauncherComponent.setGuestProgram(arguments.toArray(new String[0]), client.getParentFile(), eaDisplay);
+            } else {
                 String desktopName = shortcut != null || getIntent().hasExtra("exec_path") ? "nogui" : "shell";
                 String guestExecutable = "wine explorer /desktop="+desktopName+","+xServer.screenInfo+" "+getWineStartCommand();
                 guestProgramLauncherComponent.setGuestExecutable(guestExecutable);

@@ -113,6 +113,13 @@ def run():
         return 'email or ea id' in text and 'phone number' in text
     assert d.wait_for(signin,160,6), 'EA sign-in controls did not render'
     print('EA email and phone sign-in controls rendered.',flush=True)
+    (out/'first-signin.png').write_bytes((out/'signin.png').read_bytes())
+    (out/'first-launch.xml').write_text(report())
+    d.home()
+    assert d.wait_for(lambda:d.tap('EA'),60)
+    assert d.wait_for(lambda:d.tap('Open EA Launcher'),60)
+    assert d.wait_for(signin,160,6), 'EA sign-in did not render on reopen'
+    print('EA sign-in also rendered after closing and reopening.',flush=True)
 
 try:
     run()

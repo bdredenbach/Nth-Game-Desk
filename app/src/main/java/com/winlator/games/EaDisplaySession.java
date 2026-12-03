@@ -171,7 +171,7 @@ public final class EaDisplaySession implements Callback<String> {
                 try (XLock lock = server.lock(XServer.Lockable.WINDOW_MANAGER)) {
                     return hasVisibleLauncher(server.windowManager.rootWindow);
                 }
-            }, 3000, 250);
+            }, sawLauncherWindow() ? 3000 : 25000, 250);
         } catch (InterruptedException cancelled) {
             Thread.currentThread().interrupt();
             return false;

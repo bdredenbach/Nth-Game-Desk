@@ -68,7 +68,6 @@ def snapshot(name):
     if png.startswith(b'\x89PNG'):
         (OUT / (name + '.png')).write_bytes(png)
     if name.endswith(('worker', 'owner', '95')):
-        (OUT/(name+'-draw.txt')).write_bytes(adb('logcat','-d','-s','NthFrames:D','*:S'))
         info = shell('ps','-A','-o','PID,NAME')
         details = []
         for line in info.splitlines():
@@ -106,7 +105,6 @@ def main():
     adb('wait-for-device', timeout=45, check=True)
     if 'uid=0' not in shell('id'):
         raise RuntimeError('Guest root unavailable for collecting app-private test evidence')
-    shell('setprop','log.tag.NthFrames','DEBUG')
     shell('settings', 'put', 'secure', 'immersive_mode_confirmations', 'confirmed')
     shell('input', 'keyevent', '82')
     info = {x: shell('getprop', x) for x in ('ro.build.version.release', 'ro.build.version.sdk',
@@ -119,11 +117,15 @@ def main():
     if not wait_for(lambda: shell('ls', ROOT + '/.winlator/.rfs_version') == ROOT+'/.winlator/.rfs_version', 220):
         snapshot('rootfs-failed')
         raise RuntimeError('Game Desk did not finish its first-run system install')
-    print(adb('install', '-r', 'GameDeskUpdate.apk', check=True, timeout=120).decode())
-    version = shell('dumpsys','package',PKG)
-    if 'versionName=0.1.47' not in version or shell('ls',ROOT+'/.winlator/.rfs_version') != ROOT+'/.winlator/.rfs_version':
-        raise RuntimeError('In-place update failed to preserve the Windows drive')
-    print('In-place update from 0.1.46 to 0.1.47 confirmed', flush=True)
+    def install_candidate():
+        print(adb('install', '-r', 'GameDeskUpdate.apk', check=True, timeout=120).decode())
+        version = shell('dumpsys','package',PKG)
+        if 'versionName=0.1.47' not in version or shell('ls',ROOT+'/.winlator/.rfs_version') != ROOT+'/.winlator/.rfs_version':
+            raise RuntimeError('In-place update failed to preserve the Windows drive')
+        print('In-place update from 0.1.46 to 0.1.47 confirmed', flush=True)
+    late_upgrade = os.environ.get('DELAY_UPDATE') == 'true'
+    if not late_upgrade:
+        install_candidate()
     home()
     if not wait_for(lambda: tap('EA'), 45):
         snapshot('shelf-failed')
@@ -147,7 +149,7 @@ def main():
     presentation_only = os.environ.get('PRESENTATION_ONLY') == 'true'
     files = ('FrameOwnership.exe',) if presentation_only else (
         'EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe',
-        'wine-mono.msi', 'LoginModes.exe')
+        'wine-mono.msi')
     for f in files:
         adb('push', f, FILES + '/' + f, check=True)
     shell('chown', '-R', uid, FILES)
@@ -204,39 +206,33 @@ def main():
     client = next((p for p in installed if '/EA Desktop/' in p), None)
     print('Installed launcher:', client, flush=True)
     if not client or 'Installer exit 0x00000000' not in shell('cat',setup_status):
-        print('EA MSI did not finish installing in this test.', flush=True)
-        return
-    if os.environ.get('EA_DRAW_MODE'):
-        lab_mode=os.environ['EA_DRAW_MODE']
-        set_mode('1024x768','wined3d')
-        mode_dir=FILES+'/'+lab_mode
-        shell('mkdir','-p',mode_dir)
-        shell('cp',FILES+'/LoginModes.exe',mode_dir+'/LoginModes.exe')
-        if lab_mode == 'mesa':
-            # Use our bundled Windows llvmpipe in this disposable drive only.
-            import zipfile
-            with zipfile.ZipFile('GameDeskUpdate.apk') as apk:
-                for name in ('opengl32.dll','libgallium_wgl.dll'):
-                    Path(name).write_bytes(apk.read('assets/epic-mesa/'+name))
-                    dest=client.rsplit('/',1)[0]+'/'+name
-                    adb('push',name,dest,check=True)
-                    shell('chown',uid,dest)
-            current=json.loads(shell('cat',path))
-            current['envVars']=(current.get('envVars','')+' WINEDLLOVERRIDES=opengl32=n,b').strip()
-            adb('shell','cat > '+shlex.quote(path),data=json.dumps(current).encode(),check=True)
-        shell('chown','-R',uid,mode_dir)
-        start_file(mode_dir+'/LoginModes.exe','test-ea-'+lab_mode)
-        for sec,delta in [(20,20),(50,30),(95,45)]:
-            time.sleep(delta);snapshot(lab_mode+'-'+str(sec))
-        adb('pull',mode_dir+'/windows.txt',str(OUT/'windows.txt'))
-    else:
+        raise RuntimeError('EA MSI did not finish installing in this test')
+    if late_upgrade:
+        install_candidate()
+        if not shell('stat','-c','%s',client).isdigit(): raise RuntimeError('EA install lost on update')
+    def open_shelf():
         set_mode('1024x768','wined3d')
         home()
         if not wait_for(lambda: tap('EA'), 30) or not wait_for(lambda: tap('Open EA Launcher'), 30):
             raise RuntimeError('Installed client unavailable from the shelf')
-        for moment, delta in [(15,15),(45,30),(95,50)]:
+    for launch in ('first','reopen'):
+        open_shelf()
+        for sec,delta in [(20,20),(50,30),(95,45)]:
             time.sleep(delta)
-            snapshot('installed-shelf-'+str(moment))
+            snapshot(launch+'-'+str(sec))
+        # Exercise only focus/checkbox state on the signed-out form.
+        shell('input','mouse','tap','455','500')
+        time.sleep(1)
+        snapshot(launch+'-click')
+        shell('input','keyevent','61')
+        time.sleep(1)
+        snapshot(launch+'-tab')
+        # Use a dummy, unsubmitted value to verify keyboard input; no account is needed.
+        shell('input','mouse','tap','535','381')
+        shell('input','text','FRAMECHECK47')
+        time.sleep(1)
+        snapshot(launch+'-input')
+    print('Driver files',shell('find',drive,'-iname','libgallium_wgl.dll'),flush=True)
     for filename in ('cef.log','EADesktop.log'):
         entries=shell('find',drive,'-iname',filename).splitlines()
         for ix,entry in enumerate(entries):
@@ -252,4 +248,5 @@ if __name__ == '__main__':
         main()
     finally:
         OUT.mkdir(exist_ok=True)
+        (OUT/'crash-logcat.txt').write_bytes(adb('logcat','-b','crash','-d'))
         (OUT/'last-logcat.txt').write_bytes(adb('logcat','-d','-t','800'))

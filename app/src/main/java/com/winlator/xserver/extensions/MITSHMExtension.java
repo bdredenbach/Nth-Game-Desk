@@ -91,7 +91,6 @@ public class MITSHMExtension extends Extension {
         int shmseg = inputStream.readInt();
         inputStream.skip(4);
 
-        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("shm " + drawableId + " " + dstX + "," + dstY + " " + srcWidth + "x" + srcHeight);
         Drawable drawable = xServer.drawableManager.getDrawable(drawableId);
         if (drawable == null) throw new BadDrawable(drawableId);
 

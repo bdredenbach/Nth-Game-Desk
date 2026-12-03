@@ -25,6 +25,7 @@ import java.io.File;
 
 /** Session-scoped display settings and evidence for the installed EA launcher. */
 public final class EaDisplaySession implements Callback<String> {
+    private static final String MESA_FLAGS = "--disable-gpu-compositing --disable-direct-composition";
     private static final String BROWSER_FLAGS = "--disable-gpu --disable-direct-composition";
     private final Context app;
     private final LogStamp desktopLog;
@@ -68,12 +69,16 @@ public final class EaDisplaySession implements Callback<String> {
         return "EADesktop.exe".equalsIgnoreCase(executable) || "EALauncher.exe".equalsIgnoreCase(executable);
     }
 
-    public static EaDisplaySession start(XServerDisplayActivity activity) {
+    public static EaDisplaySession start(XServerDisplayActivity activity, boolean mesaReady) {
         if (!isInstalledLauncher(activity.getIntent()) || activity.getContainer() == null) return null;
-        configure(activity.getOverrideEnvVars());
+        if (mesaReady) {
+            EnvVars overrides = activity.getOverrideEnvVars();
+            String args = overrides.get("EXTRA_EXEC_ARGS");
+            overrides.put("EXTRA_EXEC_ARGS", args.isEmpty() ? MESA_FLAGS : args + " " + MESA_FLAGS);
+        } else configure(activity.getOverrideEnvVars());
         File drive = new File(activity.getContainer().getRootDir(), ".wine/drive_c");
         EaDisplaySession session = new EaDisplaySession(activity.getApplicationContext(), drive);
-        session.record("Requested software drawing with DirectComposition disabled for EA’s sign-in interface.");
+        session.record(mesaReady ? "Using Windows Mesa for EA’s sign-in interface." : "Requested software drawing with DirectComposition disabled for EA’s sign-in interface.");
         session.addDisplayTest(activity);
         session.launchMonitor.start();
         return session;
@@ -115,6 +120,18 @@ public final class EaDisplaySession implements Callback<String> {
         if (!(context instanceof XServerDisplayActivity)
                 || !isInstalledLauncher(((XServerDisplayActivity) context).getIntent())) return null;
         return message -> LastRun.record(context, EaClient.ID, message);
+    }
+
+    public static void configureMesaEnvironment(EnvVars env) {
+        env.remove("QT_QUICK_BACKEND");
+        env.remove("QTWEBENGINE_CHROMIUM_FLAGS");
+        env.put("QT_OPENGL", "desktop");
+        env.put("QSG_RENDER_LOOP", "basic");
+        env.put("GALLIUM_DRIVER", "llvmpipe");
+        env.put("LP_NUM_THREADS", "2");
+        env.put("LIBGL_ALWAYS_SOFTWARE", "1");
+        String overrides = env.get("WINEDLLOVERRIDES");
+        env.put("WINEDLLOVERRIDES", (overrides.isEmpty() ? "" : overrides + ";") + "opengl32=n,b");
     }
 
     static void configure(EnvVars overrides) {

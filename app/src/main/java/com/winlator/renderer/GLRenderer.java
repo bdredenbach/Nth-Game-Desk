@@ -293,7 +293,6 @@ public class GLRenderer implements GLSurfaceView.Renderer, WindowManager.OnWindo
     }
 
     private void collectRenderableWindows(Window window, int x, int y) {
-        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("tree " + window.id + " parent=" + (window.getParent()==null?0:window.getParent().id) + " xy=" + x + "," + y + " " + window.getWidth() + "x" + window.getHeight() + " map=" + window.attributes.isMapped() + " renderable="+window.isRenderable() + " redirect="+(window.getContent()!=null && window.getContent().isOffscreenStorage()));
         if (!window.isRenderable()) return;
         if (window != xServer.windowManager.rootWindow && window.attributes.isViewable()) {
             Window parent = window.getParent();

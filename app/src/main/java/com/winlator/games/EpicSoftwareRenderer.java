@@ -16,7 +16,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
-/** Installs the Win64 Mesa WGL driver for an explicitly selected Epic storefront session. */
+/** Verifies the bundled Win64 Mesa WGL driver and installs local links for storefronts that use it. */
 public final class EpicSoftwareRenderer {
     private static final String[] DLL = {"opengl32.dll", "libgallium_wgl.dll"};
     private static final int[] SIZE = {139_264, 61_728_256};
@@ -112,6 +112,52 @@ public final class EpicSoftwareRenderer {
     }
 
     /** Restore owned links from previous sessions, even if an updater removed a helper executable. */
+    public static synchronized void prepareEa(File drive, File client, AssetManager assets) throws IOException {
+        File root = drive.getCanonicalFile();
+        Path selected = client.getCanonicalFile().toPath();
+        if (!selected.startsWith(root.toPath()) || !GameImport.isWin64Image(selected.toFile()))
+            throw new IOException("EA’s 64-bit launcher was not found in this Windows drive.");
+        java.util.LinkedHashSet<Path> folders = new java.util.LinkedHashSet<>();
+        folders.add(selected.getParent());
+        // EA's stable entry point can launch a separate versioned client with its own DLL search path.
+        for (String programs : new String[]{"Program Files", "Program Files (x86)"}) {
+            File install = GameImport.inside(root, programs + "/Electronic Arts/EA Desktop");
+            File[] versions = install.listFiles();
+            if (versions == null) continue;
+            for (File version : versions) {
+                if (!version.getName().matches("[0-9]+(?:\\.[0-9]+){2,3}(?:-[0-9A-Za-z._-]+)?")) continue;
+                File versionClient = GameImport.inside(root, programs + "/Electronic Arts/EA Desktop/"
+                        + version.getName() + "/EA Desktop/EADesktop.exe");
+                if (versionClient.isFile() && GameImport.isWin64Image(versionClient))
+                    folders.add(versionClient.getCanonicalFile().toPath().getParent());
+            }
+        }
+        prepare(root, assets);
+        Path store = GameImport.inside(root, STORE).toPath();
+        for (Path folder : folders) {
+            String conflict = conflictingDll(folder, store);
+            if (conflict != null) throw new IOException("This EA installation supplies its own " + conflict + ".");
+        }
+        List<Path> created = new ArrayList<>();
+        try {
+            for (Path folder : folders) for (String dll : DLL) {
+                Path link = folder.resolve(dll);
+                Path target = folder.relativize(store.resolve(dll));
+                if (!owned(link, target)) {
+                    Files.createSymbolicLink(link, target);
+                    created.add(link);
+                }
+            }
+        } catch (IOException failure) {
+            for (Path link : created) {
+                try {
+                    if (owned(link, link.getParent().relativize(store.resolve(link.getFileName())))) Files.deleteIfExists(link);
+                } catch (IOException cleanup) { failure.addSuppressed(cleanup); }
+            }
+            throw failure;
+        }
+    }
+
     public static synchronized int configure(File drive, File selectedClient) throws IOException {
         Path root = drive.getCanonicalFile().toPath();
         Path store = GameImport.inside(drive, STORE).toPath();

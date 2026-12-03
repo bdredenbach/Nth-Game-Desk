@@ -186,6 +186,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private final ScheduledExecutorService startup = Executors.newSingleThreadScheduledExecutor();
     private volatile EpicLaunch activeEpic;
     private EaDisplaySession eaDisplay;
+    private boolean eaMesaReady;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -296,7 +297,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
-            } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent()))) {
+            } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent())) || EaDisplaySession.isInstalledLauncher(getIntent())) {
                 dxwrapper = DXWrappers.WINED3D;
                 dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=gl";
             } else if (EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(getIntent()))) {
@@ -344,7 +345,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void openWindowSystem(PreloaderDialog preloaderDialog) {
-        eaDisplay = EaDisplaySession.start(this);
+        eaDisplay = EaDisplaySession.start(this, eaMesaReady);
         inputControlsManager = new InputControlsManager(this);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Initializing display and graphics");
         xServer = new XServer(this, screenInfo);
@@ -703,6 +704,15 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } catch (java.io.IOException error) {
             throw new IllegalStateException("Could not prepare Epic’s graphics libraries. " + error.getMessage(), error);
         }
+        if (EaDisplaySession.isInstalledLauncher(getIntent())) {
+            try {
+                EpicSoftwareRenderer.prepareEa(new File(container.getRootDir(), ".wine/drive_c"),
+                        new File(getIntent().getStringExtra("exec_path")), getAssets());
+                eaMesaReady = true;
+            } catch (java.io.IOException error) {
+                stage("EA will use its previous drawing mode. " + error.getMessage());
+            }
+        }
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
             applyGeneralPatches(container);
@@ -946,6 +956,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.putAll(overrideEnvVars);
             overrideEnvVars = null;
         }
+        if (eaMesaReady) EaDisplaySession.configureMesaEnvironment(envVars);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Starting Wine and Box64");
         environment.startEnvironmentComponents();
         if (isFinishing() || isDestroyed()) return;

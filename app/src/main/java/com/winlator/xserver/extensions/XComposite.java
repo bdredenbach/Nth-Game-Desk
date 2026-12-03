@@ -67,7 +67,6 @@ public class XComposite extends Extension {
         if (window.getTag("compositeRedirectParent") != null) throw new BadAccess();
 
         Window parent = window.getParent();
-        if (com.winlator.xserver.FrameTrace.ENABLED) com.winlator.xserver.FrameTrace.note("redirect " + windowId + " parent=" + parent.id + " mode=" + updateMode);
         window.setTag("compositeRedirectParent", parent);
         window.getContent().setOffscreenStorage(true);
         xServer.windowManager.triggerOnChangeWindowZOrder(window);

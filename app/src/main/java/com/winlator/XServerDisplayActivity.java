@@ -877,7 +877,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
             if (GameWinetricks.ID.equals(key)) {
-                String result = status == 0 ? "Winetricks completed Visual C++ setup." : "Winetricks exited with status " + status + ". Open Winetricks → Last run for details.";
+                String result = status == 0 ? "Winetricks completed Visual C++ setup." : status == 20 ? "A newer Visual C++ runtime is already registered. Game Desk kept it installed. Open Winetricks → Last run for the version." : "Winetricks exited with status " + status + ". Open Winetricks → Last run for details.";
                 LastRun.record(this, key, result);
                 runOnUiThread(() -> {
                     if (isFinishing() || isDestroyed()) return;

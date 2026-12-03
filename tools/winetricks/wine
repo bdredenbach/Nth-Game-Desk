@@ -9,7 +9,7 @@ case "${1:-}" in
     vc_redist.x64.exe) arch=x64; minimum=a9; additional=a10; mincab=a12; addcab=a13 ;;
     *) export LD_LIBRARY_PATH="$WT_GUEST_LD"; exec "$WT_BOX64" "$WT_WINE_DIR/wine" "$@" ;;
 esac
-printf 'Running Microsoft Visual C++ setup (%s)…\n' "$arch" >&3
+printf 'NTH_STAGE Running Microsoft Visual C++ setup (%s)…\n' "$arch"
 source="$PWD/$1"
 temp="$WINEPREFIX/drive_c/windows/temp"
 win="C:\\windows\\temp"
@@ -19,7 +19,7 @@ printf 'Microsoft %s bootstrapper returned Wine status %s.\n' "$arch" "$status"
 # Wine's X11 driver can terminate Burn on X_UnmapWindow. In that case run its
 # original Minimum and Additional MSI packages, paired with their original CABs.
 [ "$status" -eq 1 ] || exit "$status"
-printf 'Running the Microsoft Installer packages directly (%s)…\n' "$arch" >&3
+printf 'NTH_STAGE Running the Microsoft Installer packages directly (%s)…\n' "$arch"
 for component in Minimum Additional; do
     if [ "$component" = Minimum ]; then msi=$minimum; cab=$mincab; else msi=$additional; cab=$addcab; fi
     folder="nth-vc-$arch-$component"

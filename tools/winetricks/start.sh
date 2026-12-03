@@ -1,6 +1,7 @@
 #!/system/bin/sh
 # Run upstream Winetricks in the selected Game Desk Wine environment.
 set -eu
+set -o pipefail
 exec 3>&1
 exec > "$6" 2>&1
 bin=$1
@@ -15,12 +16,27 @@ export LOGNAME=xuser USERNAME=xuser LANG=C LC_ALL=C
 export PATH="$bin/applets:$bin:$PATH:/system/bin"
 export BOX64_NOBANNER=1 BOX64_LOG=0 WINEDEBUG=-all
 test -d "$WINEPREFIX/drive_c" && test -f "$WINEPREFIX/system.reg" || exit 2
+# Winetricks replaces two DLLs before calling the installers. Preserve any newer
+# registered Microsoft runtime by checking both Windows registry views first.
+for arch in x86 x64; do
+    if [ "$arch" = x86 ]; then view=32; else view=64; fi
+    key="HKLM\\Software\\Microsoft\\VisualStudio\\14.0\\VC\\Runtimes\\$arch"
+    info=$("$WINE" reg query "$key" /v Version "/reg:$view" 2>/dev/null) || continue
+    version=$(printf '%s\n' "$info" | awk '/REG_SZ/{gsub(/[^0-9.]/,"",$NF);print $NF;exit}')
+    if awk -v v="$version" 'BEGIN{split(v,a,".");exit !(a[1]+0>14 || (a[1]+0==14 && (a[2]+0>44 || (a[2]+0==44 && a[3]+0>35211))))}'; then
+        printf 'Keeping the existing Microsoft %s runtime %s; the bundled recipe supplies 14.44.35211.\n' "$arch" "$version"
+        exit 20
+    fi
+done
 # --force lets Repair revisit a prefix with a previously registered runtime.
 printf '%s\n' "Winetricks is checking the Windows drive…" >&3
 marker="$TMPDIR/winetricks-started"
 touch "$marker"
 status=0
-"$bin/busybox" ash "$bin/winetricks" --unattended --force vcrun2022 || status=$?
+"$bin/busybox" ash "$bin/winetricks" --unattended --force vcrun2022 2>&1 | while IFS= read -r line; do
+    printf '%s\n' "$line"
+    case "$line" in "NTH_STAGE "*) printf '%s\n' "${line#NTH_STAGE }" >&3 ;; esac
+done || status=$?
 # The Microsoft bootstrapper logs the full Windows result even when Wine returns a Unix exit status.
 find "$WINEPREFIX/drive_c/users" -type f -iname 'dd_vcredist*.log' -newer "$marker" ! -name '*_vcRuntime*' | while IFS= read -r file; do
     grep -iaE 'Exit code:|Apply complete, result:' "$file" | tail -2 || true

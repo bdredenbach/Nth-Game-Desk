@@ -2,7 +2,7 @@ name: ARM64 Winetricks test
 on:
   push:
     branches: [fix/winetricks-android-app]
-    paths: ['app/**', 'tools/winetricks/**', '.github/workflows/winetricks-test.yml']
+    paths: ['app/**', 'tools/winetricks/test/**', 'tools/winetricks/start.sh', 'tools/winetricks/wine', '.github/workflows/winetricks-test.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -69,6 +69,7 @@ jobs:
                   assert result.returncode == -signal.SIGSYS
               else:
                   assert result.returncode == 0 and result.stdout.strip() == b'42'
+                  assert b'ash' in subprocess.check_output([exe, '--list']).splitlines()
                   subprocess.run([exe, 'ash', '-c', 'echo shell-ready'], check=True)
           PYTEST
       - name: Boot Android on ARM64

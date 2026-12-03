@@ -45,6 +45,16 @@ def start():
         Path('evidence/previous.txt').write_text(prev)
         assert ok,prev
         print('Verified existing Microsoft x86 runtime:',prev,flush=True)
+        cache = d.DATA+'/files/winetricks-cache/vcrun2022'
+        d.shell('mkdir','-p',cache)
+        for arch in ('x86','x64'):
+            d.adb('push',arch+'.exe',cache+'/vc_redist.'+arch+'.exe',check=True)
+        d.shell('chown','-R',uid,cache.rsplit('/',1)[0])
+        d.shell('restorecon','-RF',cache.rsplit('/',1)[0])
+        def cache_ids():
+            return [d.shell('stat','-c','%i:%Y',cache+'/vc_redist.'+arch+'.exe') for arch in ('x86','x64')]
+        cached_before=cache_ids()
+        assert all(re.fullmatch(r'\d+:\d+',s) for s in cached_before)
         d.home()
     d.adb('install','-r','GameDeskUpdate.apk',check=True,timeout=120)
     d.home()
@@ -61,6 +71,9 @@ def start():
     report=Path('evidence/last-runs.xml').read_text()
     assert 'Checking the registered Microsoft x86 runtime' in report and 'Checking the registered Microsoft x64 runtime' in report
     if 'Winetricks completed Visual C++ setup' not in report: raise RuntimeError('Winetricks failed')
+    if os.environ.get('WT_PREFIX_TEST') == 'previous':
+        assert cache_ids() == cached_before, 'The update replaced an already verified installer'
+        print('Both previously cached Microsoft downloads were reused.',flush=True)
     path=next(s for s in d.shell('find',d.ROOT+'/home','-name','.container').splitlines() if re.search(r'/xuser-\d+/.container$',s))
     d.container_id=re.search(r'xuser-(\d+)',path).group(1)
     drive=path.rsplit('/',1)[0]+'/.wine/drive_c'

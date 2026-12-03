@@ -1,0 +1,2 @@
+#!/system/bin/sh
+exec "$WT_BOX64" "$WT_WINE_DIR/wineserver" "$@"

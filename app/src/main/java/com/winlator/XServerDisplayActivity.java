@@ -115,10 +115,13 @@ import com.winlator.games.EpicStartupDialog;
 import com.winlator.games.EpicUpdateSession;
 import com.winlator.xserver.XClient;
 import com.winlator.games.LastRun;
+import com.winlator.games.GameWinetricks;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     // The display uses singleTask and stays alive while the user browses the shelf in PiP.
     private static WeakReference<XServerDisplayActivity> activeDisplay = new WeakReference<>(null);
+
+    public static boolean hasActiveSession() { return activeLaunch() != null; }
 
     private static Intent activeLaunch() {
         XServerDisplayActivity display = activeDisplay.get();
@@ -785,7 +788,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
 
-            if (epicStorefront != null) {
+            if (GameWinetricks.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
+                guestProgramLauncherComponent.setHostTool(GameWinetricks.command(this, rootFS, container.getRootDir()));
+                stage("Running Winetricks for Visual C++ 2015–2022.");
+            } else if (epicStorefront != null) {
                 if (epicStorefront.repairServiceRun != null) {
                     epicStorefront.confirmRepairAvailable(this);
                     stage("Running Epic’s update installer in the foreground after service installer exit 777006.");
@@ -854,6 +860,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (GameWinetricks.ID.equals(key)) {
+                String result = status == 0 ? "Winetricks completed Visual C++ setup." : "Winetricks exited with status " + status + ". Open Winetricks → Last run for details.";
+                LastRun.record(this, key, result);
+                runOnUiThread(() -> {
+                    if (isFinishing() || isDestroyed()) return;
+                    android.widget.Toast.makeText(this, result, android.widget.Toast.LENGTH_LONG).show();
+                    finish();
+                });
+                return;
+            }
             if (eaDisplay != null && !eaDisplay.wineExited(status, xServer)) return;
             if (epicStorefront != null && epicStorefront.repairServiceRun != null) {
                 if (epicUpdate.isCancelled()) return;

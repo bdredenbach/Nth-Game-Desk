@@ -159,6 +159,7 @@ public final class GameLibraryFragment extends Fragment {
         count.setText(getResources().getQuantityString(R.plurals.imported_game_count, games.size(), games.size()));
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
+        action(shortcuts,"Winetricks",false,() -> withContainer(this::showWinetricks));
         LinearLayout stores = actions(page);
         action(stores,"Steam",false,() -> withContainer(this::showSteam));
         action(stores,"GOG",false,this::showGog);
@@ -400,6 +401,22 @@ public final class GameLibraryFragment extends Fragment {
 
     private void addEaButton(LinearLayout stores) {
         action(stores, "EA", false, () -> withContainer(this::showEa));
+    }
+
+    private void showWinetricks(Container container) {
+        Context app = requireContext().getApplicationContext();
+        AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext()).setTitle("Winetricks")
+                .setMessage("Install or repair Microsoft Visual C++ 2015–2022 (x86 and x64) on the Nth Games Windows drive used by EA. The first run downloads 38 MiB from Microsoft.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Install or repair", (d, which) -> {
+                    if (XServerDisplayActivity.hasActiveSession()) { tell("Close the current Windows session before running Winetricks."); return; }
+                    runFileTask("Preparing Winetricks and verifying Microsoft’s downloads…", () -> GameWinetricks.prepare(app),
+                            tool -> launch(GameWinetricks.ID, container, tool, false, 0));
+                });
+        String last = LastRun.read(app, GameWinetricks.ID);
+        if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) ->
+                showReport("Winetricks last run", last + "\n\n" + GameWinetricks.lastLog(app)));
+        dialog.show();
     }
 
     private void showEa(Container container) {

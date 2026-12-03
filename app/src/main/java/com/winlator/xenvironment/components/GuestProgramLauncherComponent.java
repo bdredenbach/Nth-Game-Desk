@@ -31,6 +31,8 @@ import java.util.concurrent.TimeoutException;
 
 public class GuestProgramLauncherComponent extends EnvironmentComponent {
     private String guestExecutable;
+    private String[] hostTool;
+    public void setHostTool(String[] command) { hostTool = command.clone(); }
     private String[] guestArguments;
     private File workingDirectory;
     private Callback<String> guestOutput;
@@ -136,7 +138,8 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
     private void launchProgram(EnvVars variables) throws IOException {
-        java.lang.Process started = execGuestProgram(variables, guestArguments, guestOutput);
+        java.lang.Process started = hostTool == null ? execGuestProgram(variables, guestArguments, guestOutput)
+                : ProcessHelper.start(hostTool, variables, environment.getRootFS().getRootDir(), null);
         child = started;
         new Thread(() -> waitForExit(started), "Windows process").start();
     }

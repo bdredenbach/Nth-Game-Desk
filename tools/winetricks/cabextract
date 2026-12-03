@@ -1,0 +1,2 @@
+#!/system/bin/sh
+exec "$WT_TOOLS/musl" --library-path "$WT_TOOLS" "$WT_TOOLS/cabextract.bin" "$@"

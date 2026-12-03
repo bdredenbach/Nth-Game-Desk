@@ -63,7 +63,13 @@ def snapshot(name):
     png = adb('exec-out', 'screencap', '-p')
     if png.startswith(b'\x89PNG'):
         (OUT / (name + '.png')).write_bytes(png)
-    (OUT / (name + '-report.xml')).write_text(shell('cat', DATA + '/shared_prefs/last-runs.xml'))
+    report = shell('cat', DATA + '/shared_prefs/last-runs.xml')
+    (OUT / (name + '-report.xml')).write_text(report)
+    print(name, 'app PID', shell('pidof', PKG) or '(closed)', 'EA window detected', 'EA launcher window detected' in report, flush=True)
+    if name.endswith('failed'):
+        print('Visible UI:', adb('exec-out','uiautomator','dump','/dev/tty').decode(errors='replace')[:1800])
+        print('Root install details:', shell('du','-sh',ROOT), shell('df','-h','/data'))
+
     (OUT / (name + '-memory.txt')).write_text(shell('dumpsys', 'meminfo', PKG))
     (OUT / (name + '-processes.txt')).write_text(shell('ps', '-A', '-o', 'PID,PPID,RSS,NAME'))
 
@@ -139,6 +145,21 @@ def main():
     installed = shell('find', drive, '-iname', 'EADesktop.exe').splitlines()
     client = next((p for p in installed if '/EA Desktop/' in p), None)
     print('Installed launcher:', client, flush=True)
+    installed_normally = bool(client)
+    if not client:
+        # Exercise the actual client binaries even when its bootstrap fails on a new drive.
+        extraction = Path('ea-package')
+        subprocess.run(['msiextract','-C',str(extraction),'EAapp-13.841.0.6354-16945002.msi'],
+                       stdout=subprocess.DEVNULL, check=True, timeout=90)
+        source = next((f for f in extraction.rglob('*') if f.name.lower() == 'eadesktop.exe'), None)
+        if source:
+            dest = drive + '/Program Files/Electronic Arts/EA Desktop/EA Desktop'
+            shell('mkdir','-p',dest)
+            adb('push',str(source.parent) + '/.', dest + '/', check=True, timeout=180)
+            shell('chown','-R',uid, dest)
+            shell('restorecon','-RF',dest)
+            client = dest + '/' + source.name
+            print('Testing files-only MSI fixture, EA services unverified:', client, flush=True)
     for name, res, wrapper in [('baseline','1024x768','wined3d'), ('smaller','800x600','wined3d'),
                                ('dxvk','1024x768','dxvk')]:
         set_mode(res, wrapper)
@@ -148,7 +169,7 @@ def main():
                 snapshot(name+'-entry-failed')
                 print(name, 'launcher shelf entry unavailable')
                 continue
-            target = 'EA Desktop sign-in'
+            target = 'EA Desktop (installer)' if installed_normally else 'EA Desktop (files only)'
         else:
             start_file(FILES + '/EAappInstaller.exe','ea-installer-'+name)
             target = 'EA installer'

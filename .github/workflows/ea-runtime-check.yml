@@ -33,7 +33,7 @@ jobs:
           curl --fail --location --retry 2 -o EAapp-13.841.0.6354-16945002.msi https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAapp-13.841.0.6354-16945002.msi
           echo '0bc77b6156d724e3e7a0065e9edf96b3bbfa3186  EAapp-13.841.0.6354-16945002.msi' | sha1sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32
+          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 msitools
           x86_64-w64-mingw32-gcc -Os -s tools/ea-device-lab/InstallEA.c -o InstallEA.exe
       - name: Boot Android on ARM64
         if: matrix.device == 'arm64'
@@ -49,6 +49,8 @@ jobs:
           } | tee evidence/arm-host.txt
           mkdir -p "$RUNNER_TEMP/redroid-data"
           sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
+          export ANDROID_SERIAL=127.0.0.1:5555
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
           for attempt in $(seq 1 60); do
             adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi

@@ -29,12 +29,34 @@ curl -fsSLO --retry 2 "$ea/EAapp-13.841.0.6354-16945002.msi"
 echo '9d3b76e5872ec4e2cb272c98a1f076abda7b2ae24aae4c2c267f5f2f6f7d87b1  EAappInstaller.exe' | sha256sum -c -
 echo '700bb884ebc38b5cf5fe921e6bc862a885d5c58c6be12b5d37f25a8808744d91  EAapp-13.841.0.6354-16945002.msi' | sha256sum -c -
 set +e
-timeout -k 10 300 umu-run reg add 'HKEY_CLASSES_ROOT\com.epicgames.launcher' /f > "$root/evidence/runner-init.log" 2>&1
+runner=(umu-run)
+timeout -k 10 300 "${runner[@]}" reg.exe add 'HKEY_CLASSES_ROOT\com.epicgames.launcher' /f > "$root/evidence/runner-init.log" 2>&1
 init=$?
 echo "Prefix initialization status $init"
 tail -12 "$root/evidence/runner-init.log"
+if [ "$init" != 0 ]; then
+  echo 'Testing Heroic’s direct Proton fallback in a separate prefix'
+  export STEAM_COMPAT_DATA_PATH="$dest/direct" STEAM_COMPAT_CLIENT_INSTALL_PATH="$dest/steam"
+  export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
+  mkdir -p "$STEAM_COMPAT_DATA_PATH" "$STEAM_COMPAT_CLIENT_INSTALL_PATH"
+  runner=("$PROTONPATH/proton" run)
+  timeout -k 8 120 "${runner[@]}" reg.exe add 'HKCR\com.epicgames.launcher' /f > "$root/evidence/direct-init.log" 2>&1
+  init=$?
+  echo "Direct GE-Proton prefix status $init"
+  tail -12 "$root/evidence/direct-init.log"
+fi
+if [ "$init" != 0 ]; then
+  echo 'Testing Ubuntu Wine on X11 in a separate prefix'
+  sudo apt-get install -y wine wine64 wine32:i386 || exit 1
+  export WINEPREFIX="$dest/distro-wine"
+  runner=(wine)
+  timeout -k 8 120 "${runner[@]}" reg.exe add 'HKCR\com.epicgames.launcher' /f > "$root/evidence/distro-init.log" 2>&1
+  init=$?
+  echo "Ubuntu Wine prefix status $init"
+  tail -12 "$root/evidence/distro-init.log"
+fi
 if [ "$init" != 0 ]; then exit 1; fi
-timeout -k 8 185 umu-run "$dest/EAappInstaller.exe" EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1 /quiet /norestart /log 'C:\ea-bundle.log' > "$root/evidence/setup-output.log" 2>&1 &
+timeout -k 8 185 "${runner[@]}" "$dest/EAappInstaller.exe" EAX_LAUNCH_CLIENT=0 IGNORE_INSTALLED=1 /quiet /norestart /log 'C:\ea-bundle.log' > "$root/evidence/setup-output.log" 2>&1 &
 install=$!
 sleep 32
 import -window root "$root/evidence/setup-32.png"
@@ -50,7 +72,7 @@ if [ -z "$exe" ]; then
  exit 0
 fi
 echo "Installed desktop executable: $exe"
-timeout -k 5 115 umu-run "$exe" > "$root/evidence/ea-output.log" 2>&1 &
+timeout -k 5 115 "${runner[@]}" "$exe" > "$root/evidence/ea-output.log" 2>&1 &
 for t in 20 65; do
  sleep "$t"
  xwininfo -root -tree > "$root/evidence/desktop-$t.txt"

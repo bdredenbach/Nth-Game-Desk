@@ -30,15 +30,19 @@ jobs:
           unzip -p "$work/old.zip" busybox > "$work/old/busybox"
           install -m 755 output/busybox "$work/new/busybox"
           chmod 755 "$work/old/busybox"
-          for build in old new; do
-            set +e
-            sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' "$work/$build/busybox" awk 'BEGIN { print 42 }'
-            status=$?
-            set -e
-            echo "$build awk exit status: $status" | tee -a output/regression.txt
-            if [ "$build" = old ]; then test "$status" -eq 159; else test "$status" -eq 0; fi
-          done
-          sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' "$work/new/busybox" ash -c 'echo shell-ready'
+          sudo systemd-run --quiet --wait --pipe --collect -p User=nobody -p NoNewPrivileges=yes -p 'SystemCallFilter=~@setuid' /usr/bin/python3 - "$work" <<'PYTEST' | tee output/regression.txt
+          from pathlib import Path
+          import signal, subprocess, sys
+          for build in ('old', 'new'):
+              exe = str(Path(sys.argv[1])/build/'busybox')
+              result = subprocess.run([exe, 'awk', 'BEGIN { print 42 }'], capture_output=True)
+              print(build, 'signal or status:', result.returncode, repr(result.stdout), flush=True)
+              if build == 'old':
+                  assert result.returncode == -signal.SIGSYS
+              else:
+                  assert result.returncode == 0 and result.stdout.strip() == b'42'
+                  subprocess.run([exe, 'ash', '-c', 'echo shell-ready'], check=True)
+          PYTEST
           sha256sum output/busybox
       - uses: actions/upload-artifact@v4
         with:

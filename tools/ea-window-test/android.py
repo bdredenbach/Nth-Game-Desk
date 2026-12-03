@@ -134,7 +134,7 @@ def main():
     presentation_only = os.environ.get('PRESENTATION_ONLY') == 'true'
     files = ('FrameOwnership.exe',) if presentation_only else (
         'EAappInstaller.exe', 'EAapp-13.841.0.6354-16945002.msi', 'InstallEA.exe',
-        'wine-mono.msi')
+        'wine-mono.msi', 'LoginModes.exe')
     for f in files:
         adb('push', f, FILES + '/' + f, check=True)
     shell('chown', '-R', uid, FILES)
@@ -192,17 +192,42 @@ def main():
     if not client or 'Installer exit 0x00000000' not in shell('cat',setup_status):
         print('EA MSI did not finish installing in this test.', flush=True)
         return
-    set_mode('1024x768','wined3d')
-    home()
-    if not wait_for(lambda: tap('EA'), 30) or not wait_for(lambda: tap('Open EA Launcher'), 30):
-        raise RuntimeError('Installed client unavailable from the shelf')
-    for moment, delta in [(15,15),(45,30),(95,50)]:
-        time.sleep(delta)
-        snapshot('installed-shelf-'+str(moment))
+    if os.environ.get('EA_DRAW_MODE'):
+        lab_mode=os.environ['EA_DRAW_MODE']
+        set_mode('1024x768','wined3d')
+        mode_dir=FILES+'/'+lab_mode
+        shell('mkdir','-p',mode_dir)
+        shell('cp',FILES+'/LoginModes.exe',mode_dir+'/LoginModes.exe')
+        if lab_mode == 'mesa':
+            # Use our bundled Windows llvmpipe in this disposable drive only.
+            import zipfile
+            with zipfile.ZipFile('GameDeskUpdate.apk') as apk:
+                for name in ('opengl32.dll','libgallium_wgl.dll'):
+                    Path(name).write_bytes(apk.read('assets/epic-mesa/'+name))
+                    dest=client.rsplit('/',1)[0]+'/'+name
+                    adb('push',name,dest,check=True)
+                    shell('chown',uid,dest)
+            current=json.loads(shell('cat',path))
+            current['envVars']=(current.get('envVars','')+' WINEDLLOVERRIDES=opengl32=n,b').strip()
+            adb('shell','cat > '+shlex.quote(path),data=json.dumps(current).encode(),check=True)
+        shell('chown','-R',uid,mode_dir)
+        start_file(mode_dir+'/LoginModes.exe','test-ea-'+lab_mode)
+        for sec,delta in [(20,20),(50,30),(95,45)]:
+            time.sleep(delta);snapshot(lab_mode+'-'+str(sec))
+        adb('pull',mode_dir+'/windows.txt',str(OUT/'windows.txt'))
+    else:
+        set_mode('1024x768','wined3d')
+        home()
+        if not wait_for(lambda: tap('EA'), 30) or not wait_for(lambda: tap('Open EA Launcher'), 30):
+            raise RuntimeError('Installed client unavailable from the shelf')
+        for moment, delta in [(15,15),(45,30),(95,50)]:
+            time.sleep(delta)
+            snapshot('installed-shelf-'+str(moment))
     for filename in ('cef.log','EADesktop.log'):
         entries=shell('find',drive,'-iname',filename).splitlines()
         for ix,entry in enumerate(entries):
             if entry.startswith(drive+'/'):
+                print('Log path', entry, flush=True)
                 (OUT/('installed-'+str(ix)+'-'+filename)).write_text(shell('tail','-150',entry))
     (OUT/'native-exit.txt').write_text(shell('dumpsys','activity','exit-info',PKG))
 

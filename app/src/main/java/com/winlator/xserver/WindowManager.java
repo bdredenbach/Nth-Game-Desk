@@ -195,10 +195,10 @@ public class WindowManager extends XResourceManager {
         return window;
     }
 
-    private void changeWindowGeometry(Window window, short x, short y, short width, short height) {
+    private boolean changeWindowGeometry(Window window, short x, short y, short width, short height) {
         boolean resized = window.getWidth() != width || window.getHeight() != height;
         if (resized && window.hasEventListenerFor(Event.RESIZE_REDIRECT)) {
-            window.sendEvent(Event.SUBSTRUCTURE_REDIRECT, new ResizeRequest(window, width, height));
+            window.sendEvent(Event.RESIZE_REDIRECT, new ResizeRequest(window, width, height));
             width = window.getWidth();
             height = window.getHeight();
             resized = false;
@@ -221,9 +221,7 @@ public class WindowManager extends XResourceManager {
             triggerOnUpdateWindowGeometry(window, resized);
         }
 
-        if (resized && window.isInputOutput() && window.attributes.isMapped()) {
-            window.sendEvent(new Expose(window));
-        }
+        return resized;
     }
 
     private void changeWindowZOrder(Window.StackMode stackMode, Window window, Window sibling) {
@@ -280,16 +278,31 @@ public class WindowManager extends XResourceManager {
         Window parent = window.getParent();
         boolean overrideRedirect = window.attributes.isOverrideRedirect();
         if (!parent.hasEventListenerFor(Event.SUBSTRUCTURE_REDIRECT) || overrideRedirect) {
-            changeWindowGeometry(window, x, y, width, height);
+            boolean resized = changeWindowGeometry(window, x, y, width, height);
 
             window.setBorderWidth(borderWidth);
             if (stackMode != null) changeWindowZOrder(stackMode, window, sibling);
 
-            Window previousSibling = window.previousSibling();
-            window.sendEvent(Event.STRUCTURE_NOTIFY, new ConfigureNotify(window, window, previousSibling, x, y, width, height, borderWidth, overrideRedirect));
-            parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new ConfigureNotify(parent, window, previousSibling, x, y, width, height, borderWidth, overrideRedirect));
+            notifyConfigured(window, resized);
         }
         else parent.sendEvent(Event.SUBSTRUCTURE_REDIRECT, new ConfigureRequest(parent, window, window.previousSibling(), x, y, width, height, borderWidth, stackMode, valueMask));
+    }
+
+    static void notifyConfigured(Window window, boolean resized) {
+        Window parent = window.getParent();
+        Window below = window.previousSibling();
+        short x = window.getX();
+        short y = window.getY();
+        short width = window.getWidth();
+        short height = window.getHeight();
+        short border = window.getBorderWidth();
+        boolean override = window.attributes.isOverrideRedirect();
+        window.sendEvent(Event.STRUCTURE_NOTIFY, new ConfigureNotify(window, window, below, x, y, width, height, border, override));
+        parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new ConfigureNotify(parent, window, below, x, y, width, height, border, override));
+        // The client must see the new dimensions before repainting the replacement drawable.
+        if (resized && window.isInputOutput() && window.getMapState() == Window.MapState.VIEWABLE) {
+            window.sendEvent(Event.EXPOSURE, new Expose(window));
+        }
     }
 
     public void reparentWindow(Window window, Window newParent) {

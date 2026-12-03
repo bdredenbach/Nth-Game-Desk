@@ -14,6 +14,10 @@ import java.util.LinkedHashSet;
 import java.util.Set;
 import java.util.function.Consumer;
 import com.winlator.xserver.Window;
+import com.winlator.xserver.XLock;
+import com.winlator.xserver.XServer;
+import com.winlator.xserver.events.Event;
+import com.winlator.xserver.events.Expose;
 import com.winlator.xenvironment.RootFS;
 import java.io.File;
 
@@ -24,6 +28,7 @@ public final class EaDisplaySession implements Callback<String> {
     private final LogStamp desktopLog;
     private final EaBrowserReport browserLog;
     private final Set<String> xErrors = new LinkedHashSet<>();
+    private final Set<Window> redrawTargets = new LinkedHashSet<>();
     private boolean sawWindow;
     private boolean sawContent;
     private boolean finished;
@@ -71,6 +76,20 @@ public final class EaDisplaySession implements Callback<String> {
 
     private void addDisplayTest(XServerDisplayActivity activity) {
         NavigationView navigation = activity.findViewById(R.id.NavigationView);
+        navigation.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, "Redraw EA sign-in")
+                .setIcon(R.drawable.icon_screen_effect)
+                .setOnMenuItemClickListener(item -> {
+                    XServer server = activity.getXServer();
+                    if (server == null || activity.getXServerView() == null) return true;
+                    activity.getXServerView().queueEvent(() -> {
+                        try (XLock lock = server.lock(XServer.Lockable.WINDOW_MANAGER)) {
+                            requestRedraw(server.windowManager.rootWindow);
+                        }
+                    });
+                    DrawerLayout drawer = activity.findViewById(R.id.DrawerLayout);
+                    drawer.closeDrawers();
+                    return true;
+                });
         navigation.getMenu().add(Menu.NONE, Menu.NONE, Menu.NONE, "Test opaque EA windows")
                 .setIcon(R.drawable.icon_screen_effect)
                 .setOnMenuItemClickListener(item -> {
@@ -107,8 +126,31 @@ public final class EaDisplaySession implements Callback<String> {
                 || "EA app".equalsIgnoreCase(title) || "Sign in to your EA Account".equalsIgnoreCase(title);
     }
 
+    synchronized void requestRedraw(Window root) {
+        if (finished) return;
+        redrawTargets.clear();
+        exposeEaWindows(root, false);
+        record(redrawTargets.isEmpty() ? "EA redraw found no visible EA windows listening for repaint requests."
+                : "Requested an EA redraw · windows notified: " + redrawTargets.size());
+    }
+
+    private void exposeEaWindows(Window window, boolean inEaWindow) {
+        if (!window.attributes.isMapped()) return;
+        boolean ea = inEaWindow || matchesWindow(window.getClassName(), window.getName(), window.getWidth(), window.getHeight());
+        if (ea && window.isRenderable() && window.hasEventListenerFor(Event.EXPOSURE)) {
+            redrawTargets.add(window);
+            window.sendEvent(Event.EXPOSURE, new Expose(window));
+        }
+        for (Window child : window.getChildren()) exposeEaWindows(child, ea);
+    }
+
     public synchronized void observe(Window window, boolean content) {
-        if (finished || sawContent || (!content && sawWindow)) return;
+        if (finished) return;
+        if (content && !redrawTargets.isEmpty() && redrawTargets.contains(window)) {
+            redrawTargets.clear();
+            record("An EA window received fresh drawing after the redraw request.");
+        }
+        if (sawContent || (!content && sawWindow)) return;
         for (Window candidate = window; candidate != null; candidate = candidate.getParent()) {
             if (candidate.getMapState() != Window.MapState.VIEWABLE || !candidate.isRenderable()
                     || !matchesWindow(candidate.getClassName(), candidate.getName(), candidate.getWidth(), candidate.getHeight())) continue;
@@ -134,6 +176,10 @@ public final class EaDisplaySession implements Callback<String> {
     public synchronized void finish() {
         if (finished) return;
         finished = true;
+        if (!redrawTargets.isEmpty()) {
+            record("The session ended without fresh drawing on the EA windows asked to repaint.");
+            redrawTargets.clear();
+        }
         if (!sawWindow) record("The session ended before Game Desk recognized an EA launcher window.");
         else if (!sawContent) record("Game Desk saw the EA window but did not observe a content update.");
         if (desktopLog.changed()) record("EA Desktop wrote to its launcher log during this run.");

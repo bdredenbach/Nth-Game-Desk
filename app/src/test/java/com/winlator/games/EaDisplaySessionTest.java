@@ -6,6 +6,12 @@ import com.winlator.XServerDisplayActivity;
 import com.winlator.core.EnvVars;
 import com.winlator.xserver.Window;
 import java.io.File;
+import com.winlator.core.Bitmask;
+import com.winlator.xserver.EventListener;
+import com.winlator.xserver.events.Event;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.nio.file.Files;
 import org.junit.Rule;
 import org.junit.Test;
@@ -84,6 +90,41 @@ public class EaDisplaySessionTest {
         assertEquals(2, report.split("received a content update", -1).length);
         assertFalse(report.contains("ended before"));
         assertEquals(2, report.split("X11 error · BadMatch", -1).length);
+    }
+
+    @Test public void targetsVisibleEaRepaintSubscribersAndOnlyCountsFreshDrawingOnThem() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        LastRun.begin(app, EaClient.ID, "EADesktop.exe");
+        EaDisplaySession session = new EaDisplaySession(app, temp.newFolder());
+        Window root = window("explorer.exe", 1024, null);
+        Window ea = window("EADesktop.exe", 480, root);
+        Window browser = window("", 480, ea);
+        Window hidden = window("", 480, ea);
+        Window other = window("Other.exe", 480, root);
+        root.addChild(ea);
+        root.addChild(other);
+        ea.addChild(browser);
+        ea.addChild(hidden);
+        List<Window> exposed = new ArrayList<>();
+        for (Window candidate : new Window[]{root, ea, browser, hidden, other}) {
+            candidate.attributes.setMapped(candidate != hidden);
+            if (candidate == ea) continue;
+            candidate.addEventListener(new EventListener(null, new Bitmask(Event.EXPOSURE)) {
+                @Override public void sendEvent(Event event) { exposed.add(candidate); }
+            });
+        }
+        session.observe(browser, true);
+        session.requestRedraw(root);
+        assertEquals(Collections.singletonList(browser), exposed);
+        session.observe(other, true);
+        session.observe(browser, false);
+        assertFalse(LastRun.read(app, EaClient.ID).contains("fresh drawing after"));
+        session.observe(browser, true);
+        session.observe(browser, true);
+        assertEquals(2, LastRun.read(app, EaClient.ID).split("fresh drawing after", -1).length);
+        session.requestRedraw(root);
+        session.finish();
+        assertTrue(LastRun.read(app, EaClient.ID).contains("ended without fresh drawing"));
     }
 
     @Test public void distinguishesFreshBrowserEvidenceFromOldLogs() throws Exception {

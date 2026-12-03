@@ -32,7 +32,9 @@ jobs:
           curl --fail --location --retry 2 -o EAapp-13.841.0.6354-16945002.msi https://origin-a.akamaihd.net/EA-Desktop-Client-Download/installer-releases/EAapp-13.841.0.6354-16945002.msi
           echo '0bc77b6156d724e3e7a0065e9edf96b3bbfa3186  EAapp-13.841.0.6354-16945002.msi' | sha1sum -c -
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 msitools
+          sudo apt-get install -y -qq adb gcc-mingw-w64-x86-64-win32 msitools xdelta3
+          xdelta3 -d -s GameDesk.apk tools/ea-device-lab/candidate.vcdiff GameDeskUpdate.apk
+          echo '8c0147aab164be389d8ea1de039491be7aa97e0bdab26df7175d719fc21bd35c  GameDeskUpdate.apk' | sha256sum -c -
           x86_64-w64-mingw32-gcc -Os -s tools/ea-device-lab/InstallEA.c -o InstallEA.exe
       - name: Boot Android on ARM64
         if: matrix.device == 'arm64'

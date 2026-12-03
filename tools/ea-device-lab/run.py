@@ -105,6 +105,12 @@ def main():
     if not wait_for(lambda: shell('ls', ROOT + '/.winlator/.rfs_version') == ROOT+'/.winlator/.rfs_version', 220):
         snapshot('rootfs-failed')
         raise RuntimeError('Game Desk did not finish its first-run system install')
+    print(adb('install', '-r', 'GameDeskUpdate.apk', check=True, timeout=120).decode())
+    version = shell('dumpsys','package',PKG)
+    if 'versionName=0.1.46' not in version or shell('ls',ROOT+'/.winlator/.rfs_version') != ROOT+'/.winlator/.rfs_version':
+        raise RuntimeError('In-place update failed to preserve the Windows drive')
+    print('In-place update from 0.1.45 to 0.1.46 confirmed', flush=True)
+    home()
     if not wait_for(lambda: tap('EA'), 45):
         snapshot('shelf-failed')
         raise RuntimeError('EA shelf button unavailable')

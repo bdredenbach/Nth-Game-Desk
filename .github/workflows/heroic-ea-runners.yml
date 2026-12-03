@@ -9,6 +9,7 @@ permissions:
 jobs:
   signed-apk:
     env:
+      FRAME_RELAY: ${{ contains(github.event.head_commit.message, '[relay]') }}
       PRESENTATION_ONLY: ${{ contains(github.event.head_commit.message, '[presentation]') }}
     strategy:
       fail-fast: false

@@ -5,6 +5,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
+#include <string.h>
+#include "OwnerFrame.h"
 
 typedef struct { HWND window; int index; } Panel;
 static Panel panels[4];
@@ -20,6 +22,8 @@ static DWORD WINAPI paint(void *arg) {
     GetWindowThreadProcessId(panel.window, &owner);
     fprintf(log, "owner=%lu drawer=%lu target=%p\n", owner, GetCurrentProcessId(), (void *)panel.window);
     fflush(log);
+    int relay = GetFileAttributesA("G:\\ea-lab\\relay-frames.txt") != INVALID_FILE_ATTRIBUTES && owner != GetCurrentProcessId();
+    FrameTile tile = {0};
     if (panel.index < 2) {
         COLORREF color = panel.index == 0 ? RGB(234,46,76) : RGB(29,200,93);
         HBRUSH brush = CreateSolidBrush(color);
@@ -32,6 +36,10 @@ static DWORD WINAPI paint(void *arg) {
             if (i == 0) { fprintf(log, "FillRect=%d size=%ldx%ld\n", result, rect.right, rect.bottom); fflush(log); }
             if (i == 8) { fprintf(log, "drawing DC pixel=%08lx\n", (unsigned long)GetPixel(dc, 50, 50)); fflush(log); }
             ReleaseDC(panel.window, dc);
+            if (relay && gdi_tile(brush, &tile)) {
+                int accepted = deliver_tile(panel.window, &tile);
+                if (i == 0) { fprintf(log, "frame=%06lx accepted=%d\n", tile.pixels[0] & 0xffffff, accepted); fflush(log); }
+            }
             Sleep(500);
         }
         DeleteObject(brush);
@@ -47,7 +55,7 @@ static DWORD WINAPI paint(void *arg) {
         ID3D11Device *device = NULL;
         ID3D11DeviceContext *ctx = NULL;
         IDXGISwapChain *swap = NULL;
-        ID3D11Texture2D *buffer = NULL;
+        ID3D11Texture2D *buffer = NULL, *stage = NULL;
         ID3D11RenderTargetView *view = NULL;
         HRESULT hr = D3D11CreateDeviceAndSwapChain(NULL, D3D_DRIVER_TYPE_HARDWARE, NULL, 0, NULL, 0,
             D3D11_SDK_VERSION, &desc, &swap, &device, NULL, &ctx);
@@ -57,10 +65,16 @@ static DWORD WINAPI paint(void *arg) {
         const float colors[2][4] = {{0.15f,0.32f,0.86f,1.0f},{0.93f,0.64f,0.15f,1.0f}};
         for (int i = 0; SUCCEEDED(hr) && i < 130 && IsWindow(panel.window); i++) {
             ID3D11DeviceContext_ClearRenderTargetView(ctx, view, colors[panel.index - 2]);
+            HRESULT capture = relay ? d3d_tile(device, ctx, buffer, &stage, &tile) : S_FALSE;
             hr = IDXGISwapChain_Present(swap, 0, 0);
+            if (relay) {
+                int accepted = SUCCEEDED(capture) && deliver_tile(panel.window, &tile);
+                if (i == 0) { fprintf(log, "readback=%08lx frame=%06lx accepted=%d\n", (unsigned long)capture, tile.pixels[0] & 0xffffff, accepted); fflush(log); }
+            }
             if (i == 0 || FAILED(hr)) { fprintf(log, "present=%08lx\n", (unsigned long)hr); fflush(log); }
             Sleep(500);
         }
+        if (stage) ID3D11Texture2D_Release(stage);
         if (view) ID3D11RenderTargetView_Release(view);
         if (buffer) ID3D11Texture2D_Release(buffer);
         if (swap) IDXGISwapChain_Release(swap);
@@ -72,6 +86,7 @@ static DWORD WINAPI paint(void *arg) {
 }
 
 static LRESULT CALLBACK window_proc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_COPYDATA) return show_tile(window, (const COPYDATASTRUCT *)lparam);
     if (message == WM_DESTROY && !GetParent(window)) PostQuitMessage(0);
     return DefWindowProcA(window, message, wparam, lparam);
 }

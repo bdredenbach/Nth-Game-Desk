@@ -147,8 +147,13 @@ def main():
             raise RuntimeError('Could not apply container configuration')
     if presentation_only:
         labels = ('gdi-owner', 'gdi-worker', 'd3d-owner', 'd3d-worker')
+        relay = os.environ.get('FRAME_RELAY') == 'true'
+        if relay:
+            adb('shell', 'touch ' + shlex.quote(FILES + '/relay-frames.txt'), check=True)
         for wrapper in ('wined3d', 'dxvk'):
             for index, label in enumerate(labels):
+                if relay and (index % 2 == 0 or (wrapper == 'dxvk' and label == 'd3d-worker')):
+                    continue
                 set_mode('1024x768', wrapper)
                 status_path = FILES + '/' + label + '.txt'
                 shell('rm', '-f', status_path)

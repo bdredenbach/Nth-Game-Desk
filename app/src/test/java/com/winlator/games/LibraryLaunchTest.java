@@ -258,9 +258,10 @@ public class LibraryLaunchTest {
     }
 
     @Test public void gogPickerImportsPartsAndPinnedGameRemembersSelectedExe() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        File shelf = new File(app.getFilesDir(), "game-library");
+        File drive = createContainer(app, shelf);
         MainActivity activity = home();
-        File shelf = new File(activity.getFilesDir(), "game-library");
-        File drive = createContainer(activity, shelf);
         byte[] pe = steamProgram(false);
         String installer = "setup_Adventure_2_1.0_(123).exe";
         File bin = new File(activity.getFilesDir(), "setup_Adventure_2_1.0_(123)-1.bin");
@@ -357,8 +358,9 @@ public class LibraryLaunchTest {
     }
 
     @Test public void gogDiscoversShortcutAndKeepsPinnedLaunchAfterInstallerCleanup() throws Exception {
+        Context app=RuntimeEnvironment.getApplication();
+        File shelf=new File(app.getFilesDir(),"game-library"), drive=createContainer(app,shelf);
         MainActivity activity=home();
-        File shelf=new File(activity.getFilesDir(),"game-library"), drive=createContainer(activity,shelf);
         byte[] pe=steamProgram(false);
         GameImport game=GameImport.fromGog(shelf,java.util.Collections.singletonMap("setup_Test_Game.exe",()->new ByteArrayInputStream(pe)));
         activity.getSharedPreferences("games",0).edit().putBoolean(game.folder.getName()+".setupStarted",true).apply();

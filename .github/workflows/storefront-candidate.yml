@@ -2,7 +2,7 @@ name: Verify the Battle.net-only candidate APK on ARM64 Android
 on:
   push:
     branches: [test/battle-graphics-isolation]
-    paths: ['.github/workflows/storefront-candidate.yml']
+    paths: ['.github/workflows/storefront-candidate.yml','tools/storefront-graphics/verify.py']
   workflow_dispatch:
 permissions:
   contents: read

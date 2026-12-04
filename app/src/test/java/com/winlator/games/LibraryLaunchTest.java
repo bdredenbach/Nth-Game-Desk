@@ -1014,14 +1014,52 @@ public class LibraryLaunchTest {
                     activity, "rootfs.tzst", root.getRootDir()));
             assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
                     activity, "container_pattern.tzst", container.getRootDir()));
-            File client = new File(drive, "Program Files (x86)/Battle.net/Battle.net Launcher.exe");
+            String launcher = "Program Files (x86)/Battle.net/Battle.net Launcher.exe";
+            File legacyClient = new File(drive, launcher);
+            Files.createDirectories(legacyClient.getParentFile().toPath());
+            Files.write(legacyClient.toPath(), steamProgram(false));
+            androidx.appcompat.app.AlertDialog legacy = storeDialog(activity, "Battle");
+            assertNull(legacy.getListView());
+            assertEquals("Install Battle.net", legacy.getButton(-1).getText().toString());
+            legacy.dismiss();
+
+            com.winlator.container.Container battle = new com.winlator.container.Container(2);
+            battle.setRootDir(new File(container.getRootDir().getParentFile(), "xuser-2"));
+            Files.createDirectories(battle.getRootDir().toPath());
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "container_pattern.tzst", battle.getRootDir()));
+            battle.setName("Battle.net");
+            battle.setDrives(container.getDrives());
+            battle.setGraphicsDriver(container.getGraphicsDriver());
+            battle.setDXWrapper(container.getDXWrapper());
+            battle.putExtra(BattleRuntime.DRIVE_OWNER, Integer.toString(container.id));
+            battle.saveData();
+            File client = new File(battle.getRootDir(), ".wine/drive_c/" + launcher);
             Files.createDirectories(client.getParentFile().toPath());
-            Files.write(client.toPath(), steamProgram(false));
+            Files.copy(legacyClient.toPath(), client.toPath());
+            Files.createFile(new File(battle.getRootDir(), ".wine/.nth-windows-runtimes-v1").toPath());
+
+            // Supply the installed runtime layout for the offline launch-routing test.
+            File engine = new File(app.getFilesDir(), "battle-runtime/android-1/wine-proton-10.0-4-amd64-wow64");
+            for (String path : new String[]{"bin/wine", "bin/wineserver", "lib/wine/x86_64-unix/ntdll.so", "native/libgmp.so.10"}) {
+                File file = new File(engine, path);
+                Files.createDirectories(file.getParentFile().toPath());
+                Files.createFile(file.toPath());
+                if (path.startsWith("bin/")) assertTrue(file.setExecutable(true));
+            }
             androidx.appcompat.app.AlertDialog dialog = storeDialog(activity, "Battle");
-            assertEquals("Open existing installation", dialog.getListView().getAdapter().getItem(1));
-            dialog.getListView().performItemClick(null, 1, 1);
-            shadowOf(android.os.Looper.getMainLooper()).idle();
-            Intent open = shadowOf(activity).getNextStartedActivity();
+            assertEquals("Open Battle.net", dialog.getButton(-1).getText().toString());
+            dialog.getButton(-1).performClick();
+            Intent open = null;
+            long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+            while (open == null && System.nanoTime() < deadline) {
+                shadowOf(android.os.Looper.getMainLooper()).idle();
+                open = shadowOf(activity).getNextStartedActivity();
+                if (open == null) Thread.sleep(25);
+            }
+            assertNotNull(open);
+            assertEquals(battle.id, open.getIntExtra("container_id", -1));
+            assertEquals(client.getAbsolutePath(), open.getStringExtra("exec_path"));
             assertTrue(BattleClient.isInstalledLaunch(open));
             assertTrue(runToNativeDisplay(activity, open).contains("vortek / gladio · wined3d"));
             Intent setup = new Intent(open).putExtra("exec_path", new File(drive,"Battle.net-Setup.exe").getPath());
@@ -1032,8 +1070,11 @@ public class LibraryLaunchTest {
             Intent normal = new Intent(open);
             normal.removeExtra(BattleClient.OPEN_CLIENT);
             assertFalse(BattleClient.isInstalledLaunch(normal));
+            normal.putExtra("container_id", container.id);
+            File notepad = new File(drive, "windows/system32/notepad.exe");
+            normal.putExtra("exec_path", notepad.getAbsolutePath());
             normal.putExtra("nth_game_id", "ordinary-launch");
-            LastRun.begin(activity, "ordinary-launch", client.getName());
+            LastRun.begin(activity, "ordinary-launch", notepad.getName());
             assertTrue(runToNativeDisplay(activity, normal).contains("vortek / virgl · wined3d"));
             assertEquals("vortek,virgl", new com.winlator.container.ContainerManager(activity)
                     .getContainerById(1).getGraphicsDriver());

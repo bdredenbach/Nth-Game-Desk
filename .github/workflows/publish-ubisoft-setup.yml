@@ -1,0 +1,52 @@
+name: Publish tested Ubisoft Connect update
+on:
+  push:
+    branches: [feat/ubisoft-connect]
+    paths: ['.github/workflows/publish-ubisoft-setup.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      TEST_SHA: 8bf2585f278ca0f5468486e4c63ef21f6f559c44
+      TEST_RUN: '47281230819'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/ubisoft-setup-test
+            tools/winetricks
+            app/src/main/assets/winetricks
+      - name: Publish the tested signed Android update
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success Ubisoft Connect installer on ARM64 Android"
+          changed="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TEST_SHA...$GITHUB_SHA" --jq '.files[].filename')"
+          test "$changed" = ".github/workflows/publish-ubisoft-setup.yml"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdelta3
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.53-battle-test/Nth-Game-Desk-0.1.53.apk" -o GameDesk.apk
+          xdelta3 -d -s GameDesk.apk tools/ubisoft-setup-test/update.vcdiff Update.apk
+          sha256sum -c tools/ubisoft-setup-test/update.sha256
+          mv Update.apk Nth-Game-Desk-0.1.54.apk
+          python3 tools/winetricks/source_bundle.py
+          unzip -tq Winetricks-sources.zip
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name ubisoft-setup --dir evidence
+          cp evidence/shelf.png Ubisoft-shelf.png
+          cp evidence/wizard-07.png Ubisoft-install-complete.png
+          cat > notes.md <<'NOTES'
+          Choose **Ubisoft → Install Ubisoft Connect** on the PC games shelf and follow Ubisoft’s Windows setup wizard. The download comes from Ubisoft and is approximately 251 MiB. A verified local copy is reused for setup retries. Once installed, choose **Ubisoft → Open Ubisoft Connect**.
+
+          Install this signed APK over 0.1.53 to keep your PC games and Windows drive. Upgrade, Windows installation, and relaunch were tested on ARM64 Android.
+          NOTES
+          if grep -qx 'visible' evidence/account-form.txt; then
+            echo 'The Ubisoft sign-in form appeared in the Windows session. The test stopped before entering credentials.' >> notes.md
+          else
+            echo 'The test did not confirm a usable Ubisoft sign-in form. Account access and gameplay remain unverified.' >> notes.md
+          fi
+          gh release create v0.1.54-ubisoft-test Nth-Game-Desk-0.1.54.apk Winetricks-sources.zip Ubisoft-shelf.png Ubisoft-install-complete.png --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title '0.1.54 – Ubisoft Connect installer' --notes-file notes.md

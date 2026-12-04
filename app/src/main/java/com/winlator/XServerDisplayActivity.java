@@ -110,6 +110,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.BattleClient;
+import com.winlator.games.BattleRuntime;
 import com.winlator.games.EpicLaunch;
 import com.winlator.games.EaDisplaySession;
 import com.winlator.games.EpicSoftwareRenderer;
@@ -1040,6 +1041,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             envVars.putAll(overrideEnvVars);
             overrideEnvVars = null;
         }
+        if (BattleClient.isInstalledLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
+            BattleRuntime.configure(this, container, rootFS, envVars);
+            stage("Opening Battle.net sign-in on its private Windows drive…");
+        }
         if (eaMesaReady) EaDisplaySession.configureMesaEnvironment(envVars);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Starting Wine and Box64");
         environment.startEnvironmentComponents();
@@ -1474,7 +1479,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (intent.hasExtra("exec_path")) {
                 execPath = WineUtils.unixToDOSPath(intent.getStringExtra("exec_path"), container);
 
-                if (getIntent().getBooleanExtra("nth_installer", false)) {
+                if (BattleClient.isInstalledLaunch(intent) && BattleRuntime.isPrivateDrive(container)) {
+                    File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
+                    execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
+                    execArgs = BattleRuntime.BROWSER_ARGS;
+                }
+                else if (getIntent().getBooleanExtra("nth_installer", false)) {
                     execArgs = " /i \"" + execPath + "\"";
                     execPath = "C:\\windows\\system32\\msiexec.exe";
                 }

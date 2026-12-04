@@ -986,8 +986,8 @@ public class LibraryLaunchTest {
             Files.createDirectories(client.getParentFile().toPath());
             Files.write(client.toPath(), steamProgram(false));
             androidx.appcompat.app.AlertDialog dialog = storeDialog(activity, "Battle");
-            assertEquals("Open Battle.net", dialog.getButton(-1).getText().toString());
-            dialog.getButton(-1).performClick();
+            assertEquals("Open existing installation", dialog.getListView().getAdapter().getItem(1));
+            dialog.getListView().performItemClick(null, 1, 1);
             shadowOf(android.os.Looper.getMainLooper()).idle();
             Intent open = shadowOf(activity).getNextStartedActivity();
             assertTrue(BattleClient.isInstalledLaunch(open));

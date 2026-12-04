@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [standard, browser, conservative]
+        profile: [upstream, upstream-software, interpreter]
     env:
       PROFILE: ${{ matrix.profile }}
       GAME_DESK_VERSION: 0.1.55

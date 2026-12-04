@@ -28,12 +28,21 @@ def install_trace(cfg):
     d.adb('push','wine-output',box,check=True)
     d.shell('chown',uid,box)
     d.shell('chmod','755',box)
-    extra = {'NTH_UBISOFT_TRACE_PATH':log,'WINEDEBUG':'-all,+timestamp,+process,+seh,+loaddll,err+all,warn+sync'}
+    extra = {'NTH_UBISOFT_TRACE_PATH':log,'WINEDEBUG':'-all,+timestamp,+process,err+all,warn+sync','BOX64_LOG':'1'}
     c=json.loads(d.shell('cat',cfg))
-    if mode=='browser':
+    # Keep the default entries for Wine and any unrelated process. These
+    # upstream profiles apply by Windows executable name and only for this run.
+    default=d.adb('exec-out','cat',d.ROOT+'/etc/config.box64rc')
+    assert b'[' in default, 'Base Box64 profile is missing'
+    rc=d.DATA+'/files/ubisoft-startup.box64rc'
+    profile=Path('tools/ubisoft-startup/client.box64rc').read_bytes()
+    if mode=='interpreter':
+        profile=profile.replace(b'[upc.exe]\n',b'[upc.exe]\nBOX64_DYNAREC=0\n',1)
+    d.adb('shell','cat > '+shlex.quote(rc),data=default+b'\n'+profile,check=True)
+    d.shell('chmod','644',rc)
+    extra['BOX64_RCFILE']=rc
+    if mode=='upstream-software':
         extra['WINEDLLOVERRIDES']='libglesv2=d'
-    if mode=='conservative':
-        extra.update(BOX64_MAXCPU='4',BOX64_DYNAREC_STRONGMEM='2',BOX64_DYNAREC_BIGBLOCK='0',BOX64_DYNAREC_SAFEFLAGS='2',WINEESYNC='0')
     env=dict(field.split('=',1) for field in c.get('envVars','').split() if '=' in field)
     if 'WINEDLLOVERRIDES' in extra and env.get('WINEDLLOVERRIDES'):
         extra['WINEDLLOVERRIDES']=env['WINEDLLOVERRIDES']+';'+extra['WINEDLLOVERRIDES']
@@ -60,7 +69,10 @@ def collect(drive):
     (out/'android-crashes.txt').write_bytes(d.adb('logcat','-b','crash','-d'))
     (out/'wine-tail.txt').write_text(d.shell('tail','-2500',log))
     pat='unhandled|deadlock|timed out|err:|failed to load|unsupported|exception code|invalid instruction|stack overflow|waiting on|upc.exe|uplaywebcore|UplayService'
-    (out/'wine-events.txt').write_text(d.shell('grep','-Ei',pat,log)[-320000:])
+    tail=d.adb('exec-out','tail','-c','1600000',log,timeout=30).decode(errors='replace')
+    (out/'wine-events.txt').write_text('\n'.join(l for l in tail.splitlines() if re.search(pat,l,re.I))[-320000:])
+    first=d.adb('exec-out','head','-c','1600000',log,timeout=30).decode(errors='replace')
+    (out/'cpu-profile.txt').write_text('\n'.join(l for l in (first+'\n'+tail).splitlines() if re.search(r'rcfile|rc file|Applying BOX64|upc.exe|libgles|DYNAREC_DIV0',l,re.I))[-100000:])
     patlist=['-iname','*.log','-o','-iname','settings.y*ml','-o','-iname','*.dmp']
     files=d.shell('find',drive,*patlist).splitlines()
     (out/'client-log-paths.txt').write_text('\n'.join(files))
@@ -82,7 +94,7 @@ def run():
     try:
         assert d.wait_for(lambda:d.tap('Ubisoft'),40)
         assert d.wait_for(lambda:d.tap('Open Ubisoft Connect'),40)
-        deadline=time.monotonic()+135
+        deadline=time.monotonic()+180
         first=None
         observed=False
         while time.monotonic()<deadline:

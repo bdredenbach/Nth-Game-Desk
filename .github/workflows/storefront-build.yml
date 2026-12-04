@@ -1,7 +1,7 @@
 name: Build and check isolated storefront graphics
 on:
   push:
-    branches: [fix/battle-ubisoft-rendering, fix/ubisoft-connect-startup]
+    branches: [fix/battle-ubisoft-rendering, fix/ubisoft-connect-startup, fix/battle-private-drive-setup]
     paths: ['app/**', '.github/workflows/storefront-build.yml']
   workflow_dispatch:
 permissions:

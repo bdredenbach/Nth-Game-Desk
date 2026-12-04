@@ -413,55 +413,32 @@ public final class GameLibraryFragment extends Fragment {
 
     private void showBattle(Container shared) {
         Context app = requireContext().getApplicationContext();
-        ContainerManager manager = new ContainerManager(app);
-        Container found = null;
-        for (Container candidate : manager.getContainers()) {
+        Container privateDrive = null;
+        for (Container candidate : new ContainerManager(app).getContainers()) {
             if (Integer.toString(shared.id).equals(candidate.getExtra(BattleRuntime.DRIVE_OWNER))) {
-                found = candidate;
+                privateDrive = candidate;
                 break;
             }
         }
-        final Container privateDrive = found;
-        final Container current = found != null ? found : shared;
-        runFileTask("Checking for Battle.net…", () -> BattleClient.installed(current), client -> {
+        final Container drive = privateDrive;
+        runFileTask("Checking for Battle.net…", () -> drive == null ? null : BattleClient.installed(drive), client -> {
             if (!isResumed()) return;
+            boolean installing = client == null;
+            String message = installing ? "Install Blizzard’s launcher on the Battle.net drive." : "Open Battle.net to sign in.";
+            if (drive == null || !BattleRuntime.windowsReady(drive))
+                message += " Game Desk will first set up Visual C++, Wine Gecko, and Wine Mono on that drive.";
+            if (!BattleRuntime.ready(app))
+                message += " The first launch downloads a 65 MiB compatibility package and needs 750 MiB free for that package.";
             AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext()).setTitle("Battle.net")
-                    .setNegativeButton("Cancel", null);
+                    .setMessage(message).setNegativeButton("Cancel", null)
+                    .setPositiveButton(installing ? "Install Battle.net" : "Open Battle.net", (d, which) -> {
+                        if (drive == null) createBattleDrive(shared);
+                        else startBattle(shared, drive);
+                    });
             String last = LastRun.read(app, BattleClient.ID);
-            if (privateDrive == null && client != null) {
-                String[] choices = last.isEmpty() ? new String[]{"Set up private drive for sign-in", "Open existing installation"}
-                        : new String[]{"Set up private drive for sign-in", "Open existing installation", "Last run"};
-                dialog.setItems(choices, (d, which) -> {
-                    if (which == 0) confirmBattleDrive(shared);
-                    else if (which == 1) openBattleClient(shared, client);
-                    else showReport("Battle.net last run", last);
-                }).show();
-                return;
-            }
-            if (client == null) {
-                dialog.setMessage("Install Blizzard’s launcher on its own Windows drive. The first open downloads a 65 MiB compatibility package and needs 750 MiB of free space for that package.")
-                        .setPositiveButton("Install Battle.net", (d, which) -> {
-                            if (privateDrive == null) createBattleDrive(shared);
-                            else installBattle(privateDrive);
-                        });
-            } else {
-                dialog.setMessage(BattleRuntime.ready(app) ? "Open Battle.net to sign in." :
-                                "Prepare Battle.net’s private sign-in software. The download is 65 MiB and needs 750 MiB of free space.")
-                        .setPositiveButton("Open Battle.net", (d, which) -> runFileTask("Preparing Battle.net sign-in…", () -> {
-                            BattleRuntime.prepare(app, privateDrive);
-                            return client;
-                        }, file -> openBattleClient(privateDrive, file)));
-            }
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Battle.net last run", last));
             dialog.show();
         });
-    }
-
-    private void confirmBattleDrive(Container shared) {
-        new AlertDialog.Builder(requireContext()).setTitle("Set up Battle.net")
-                .setMessage("Install the launcher on a private Windows drive. Opening it downloads a 65 MiB compatibility package and needs 750 MiB free for that package. Games already on the original Windows drive stay there.")
-                .setPositiveButton("Install Battle.net", (d, which) -> createBattleDrive(shared))
-                .setNegativeButton("Cancel", null).show();
     }
 
     private void createBattleDrive(Container shared) {
@@ -481,9 +458,33 @@ public final class GameLibraryFragment extends Fragment {
                 if (!visible()) return;
                 render();
                 if (created == null) tell("Could not create the Battle.net drive. Check available storage and try again.");
-                else installBattle(created);
+                else startBattle(shared, created);
             });
         } catch (org.json.JSONException e) { tell(e.getMessage()); }
+    }
+
+    private void startBattle(Container shared, Container drive) {
+        if (XServerDisplayActivity.hasActiveSession() && !XServerDisplayActivity.isDisplayingGame(BattleClient.ID)) {
+            tell("Close the current Windows session first.");
+            return;
+        }
+        Context app = requireContext().getApplicationContext();
+        if (!BattleRuntime.windowsReady(drive)) {
+            runFileTask("Preparing Windows runtimes for Battle.net…",
+                    () -> WindowsRuntimes.prepare(app, driveC(drive), driveC(shared)), tool -> {
+                        if (isResumed()) launch(WindowsRuntimes.BATTLE_ID, drive, tool, false, 0);
+                    });
+            return;
+        }
+        runFileTask("Preparing Battle.net…", () -> {
+            File client = BattleClient.installed(drive);
+            if (client != null) BattleRuntime.prepare(app, drive);
+            return client;
+        }, client -> {
+            if (!isResumed()) return;
+            if (client == null) installBattle(drive);
+            else openBattleClient(drive, client);
+        });
     }
 
     private void installBattle(Container container) {
@@ -723,9 +724,20 @@ public final class GameLibraryFragment extends Fragment {
         return null;
     }
     public void startFirstSetupIfNeeded() {
-        if (!isResumed() || !visible() || firstSetupAttempted || progress != null
+        if (!isResumed() || !visible() || progress != null
                 || !((MainActivity)requireActivity()).gameSystemFilesReady() || XServerDisplayActivity.hasActiveSession()) return;
         Container existing = gameContainer();
+        int resumeDrive = prefs().getInt(BattleRuntime.CONTINUE_SETUP, -1);
+        if (resumeDrive > 0) {
+            prefs().edit().remove(BattleRuntime.CONTINUE_SETUP).commit();
+            Container drive = new ContainerManager(requireContext()).getContainerById(resumeDrive);
+            if (existing != null && drive != null && Integer.toString(existing.id).equals(drive.getExtra(BattleRuntime.DRIVE_OWNER))
+                    && BattleRuntime.windowsReady(drive)) {
+                startBattle(existing, drive);
+                return;
+            }
+        }
+        if (firstSetupAttempted) return;
         if (existing != null && prefs().getInt(WindowsRuntimes.PENDING, -1) != existing.id) return;
         firstSetupAttempted = true;
         withContainer(this::startFirstSetup);

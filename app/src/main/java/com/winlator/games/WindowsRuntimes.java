@@ -16,6 +16,8 @@ import javax.net.ssl.HttpsURLConnection;
 /** Packages installed on a newly created Nth Games drive before returning to the shelf. */
 public final class WindowsRuntimes {
     public static final String ID = "nth-windows-runtimes";
+    public static final String BATTLE_ID = "nth-battle-windows-runtimes";
+    public static boolean isSetup(String id) { return ID.equals(id) || BATTLE_ID.equals(id); }
     public static final String PENDING = "pending-runtime-drive";
     static final String VC10 = "vcredist_x86.exe";
     private static final String VC10_URL = "https://download.microsoft.com/download/1/6/5/165255E7-1014-4D0A-B094-B6A430A6BFFC/";
@@ -39,9 +41,32 @@ public final class WindowsRuntimes {
     }
 
     static void downloadWine(File dir, File drive) throws IOException {
+        downloadWine(dir, drive, null);
+    }
+
+    private static void downloadWine(File dir, File drive, File previous) throws IOException {
         for (Addon a : Addon.values()) {
-            if (!a.installed(drive)) fetch(dir, a.name, a.base, a.digest);
+            if (!a.installed(drive)) fetchOrReuse(dir, previous, a.name, a.base, a.digest);
         }
+    }
+
+    private static void fetchOrReuse(File dir, File previous, String name, String base, String digest) throws IOException {
+        if (previous != null) {
+            File target = new File(dir, name);
+            File source = new File(previous, name);
+            if (target.isFile() && digest.equals(GameWinetricks.checksum(target))) return;
+            if (source.isFile()) {
+                File copy = File.createTempFile("reuse-", ".part", dir);
+                try {
+                    Files.copy(source.toPath(), copy.toPath(), StandardCopyOption.REPLACE_EXISTING);
+                    if (digest.equals(GameWinetricks.checksum(copy))) {
+                        Files.move(copy.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+                        return;
+                    }
+                } finally { copy.delete(); }
+            }
+        }
+        fetch(dir, name, base, digest);
     }
 
     static void installWine(File dir, File drive, Container container, GuestProgramLauncherComponent.CommandRunner command,
@@ -83,11 +108,16 @@ public final class WindowsRuntimes {
     private static File work(File drive) { return new File(drive, "windows/temp/nth-runtimes"); }
 
     static File prepare(Context app, File drive) throws IOException {
+        return prepare(app, drive, null);
+    }
+
+    static File prepare(Context app, File drive, File previousDrive) throws IOException {
         File tool = GameWinetricks.prepare(app);
         File dir = work(drive);
         Files.createDirectories(dir.toPath());
-        downloadWine(dir, drive);
-        fetch(dir, VC10, VC10_URL, VC10_SHA);
+        File previous = previousDrive == null ? null : work(previousDrive);
+        downloadWine(dir, drive, previous);
+        fetchOrReuse(dir, previous, VC10, VC10_URL, VC10_SHA);
         File bin = tool.getParentFile();
         ProcessBuilder extract = new ProcessBuilder(new File(bin, "musl").toString(), "--library-path", bin.toString(),
                 new File(bin, "cabextract.bin").toString(), "-q", "-F", "*vc_red.*", "-d", dir.toString(), new File(dir, VC10).toString());

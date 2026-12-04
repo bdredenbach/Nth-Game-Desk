@@ -330,11 +330,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         LastRun.fail(this, gameId, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
                         finish();
                     });
-        } else if (GameWinetricks.ID.equals(gameId) || WindowsRuntimes.ID.equals(gameId) || EaSetup.matches(getIntent())) {
+        } else if (GameWinetricks.ID.equals(gameId) || WindowsRuntimes.isSetup(gameId) || EaSetup.matches(getIntent())) {
             setupProgress = new DownloadProgressDialog(this);
-            String title = WindowsRuntimes.ID.equals(gameId) ? "Windows setup" :
+            String title = WindowsRuntimes.isSetup(gameId) ? "Windows setup" :
                     GameWinetricks.ID.equals(gameId) ? "Winetricks" : "EA setup";
-            setupProgress.showSetup(title, "Preparing the Nth Games Windows drive…");
+            setupProgress.showSetup(title, WindowsRuntimes.BATTLE_ID.equals(gameId) ? "Preparing the Battle.net Windows drive…" : "Preparing the Nth Games Windows drive…");
         } else {
             preloaderDialog.show(R.string.starting_up);
         }
@@ -813,7 +813,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (GameWinetricks.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
                 guestProgramLauncherComponent.setHostTool(GameWinetricks.command(this, rootFS, container.getRootDir()));
                 stage("Running Winetricks for Visual C++ 2015–2022.");
-            } else if (WindowsRuntimes.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
+            } else if (WindowsRuntimes.isSetup(getIntent().getStringExtra("nth_game_id"))) {
                 envVars.put("NTH_FIRST_SETUP", "1");
                 WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
             } else if (EaSetup.matches(getIntent())) {
@@ -890,7 +890,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String key = getIntent().getStringExtra("nth_game_id");
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
-        if (GameWinetricks.ID.equals(key) || WindowsRuntimes.ID.equals(key)) {
+        if (GameWinetricks.ID.equals(key) || WindowsRuntimes.isSetup(key)) {
             guestProgramLauncherComponent.setOutputObserver(message -> {
                 LastRun.record(this, key, message);
                 runOnUiThread(() -> {
@@ -900,16 +900,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
-            if (WindowsRuntimes.ID.equals(key)) {
-                String result = status == 0 ? "Windows runtimes installed on the Nth Games drive."
-                        : "Windows setup stopped. Choose Finish Windows setup on the shelf to retry.";
-                if (status == 0) {
-                    getSharedPreferences("games", MODE_PRIVATE).edit().remove(WindowsRuntimes.PENDING).commit();
+            if (WindowsRuntimes.isSetup(key)) {
+                boolean battle = WindowsRuntimes.BATTLE_ID.equals(key);
+                boolean completed = status == 0;
+                String result = battle ? "Windows runtimes installed on the Battle.net drive." : "Windows runtimes installed on the Nth Games drive.";
+                if (completed && battle) {
+                    try { BattleRuntime.completeWindowsSetup(this, container); }
+                    catch (java.io.IOException e) { completed = false; LastRun.record(this, key, e.getMessage()); }
+                }
+                if (completed) {
+                    if (!battle) getSharedPreferences("games", MODE_PRIVATE).edit().remove(WindowsRuntimes.PENDING).commit();
                     LastRun.record(this, key, result);
                     LastRun.clearPending(this, key);
-                } else LastRun.failAfterWindow(this, key, result);
+                } else LastRun.failAfterWindow(this, key, battle ? "Battle.net drive setup stopped. Choose Battle on the shelf to retry."
+                        : "Windows setup stopped. Choose Finish Windows setup on the shelf to retry.");
+                final boolean success = completed;
                 runOnUiThread(() -> {
-                    if (!isFinishing() && !isDestroyed()) { if (status == 0) exit(); else finish(); }
+                    if (!isFinishing() && !isDestroyed()) { if (success) exit(); else finish(); }
                 });
                 return;
             }

@@ -27,6 +27,22 @@ public final class BattleRuntime {
         return container != null && !container.getExtra(DRIVE_OWNER).isEmpty();
     }
 
+    public static final String CONTINUE_SETUP = "battle-drive-after-windows-setup";
+
+    private static File windowsReceipt(Container drive) {
+        return new File(drive.getRootDir(), ".wine/.nth-windows-runtimes-v1");
+    }
+
+    static boolean windowsReady(Container drive) {
+        return isPrivateDrive(drive) && windowsReceipt(drive).isFile();
+    }
+
+    public static void completeWindowsSetup(Context app, Container drive) throws IOException {
+        if (!isPrivateDrive(drive)) throw new IOException("Battle.net Windows setup requires its private drive.");
+        windowsReceipt(drive).createNewFile();
+        app.getSharedPreferences("games", Context.MODE_PRIVATE).edit().putInt(CONTINUE_SETUP, drive.id).commit();
+    }
+
     private static File engine(Context context) {
         return new File(context.getFilesDir(), "battle-runtime/android-1/" + VERSION);
     }

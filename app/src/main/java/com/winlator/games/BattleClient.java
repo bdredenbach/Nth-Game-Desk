@@ -25,6 +25,12 @@ public final class BattleClient {
 
     private BattleClient() {}
 
+    public static boolean isSetupLaunch(Intent launch) {
+        String path = launch.getStringExtra("exec_path");
+        return ID.equals(launch.getStringExtra("nth_game_id")) && launch.getBooleanExtra("nth_game", false)
+                && !launch.getBooleanExtra(OPEN_CLIENT, false) && path != null && INSTALLER.equalsIgnoreCase(new File(path).getName());
+    }
+
     public static boolean isInstalledLaunch(Intent launch) {
         String path = launch.getStringExtra("exec_path");
         return launch.getBooleanExtra(OPEN_CLIENT, false) && ID.equals(launch.getStringExtra("nth_game_id"))

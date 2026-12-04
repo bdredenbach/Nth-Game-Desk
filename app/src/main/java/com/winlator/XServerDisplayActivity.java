@@ -111,6 +111,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.BattleClient;
 import com.winlator.games.BattleRuntime;
+import com.winlator.games.BattleSetupSession;
 import com.winlator.games.UbisoftClient;
 import com.winlator.games.EpicLaunch;
 import com.winlator.games.EaDisplaySession;
@@ -197,6 +198,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private final ScheduledExecutorService startup = Executors.newSingleThreadScheduledExecutor();
     private volatile EpicLaunch activeEpic;
     private EaDisplaySession eaDisplay;
+    private BattleSetupSession battleSetup;
+    private volatile boolean battleSetupClosed;
+    private volatile int battleInstallerExit;
     private boolean eaMesaReady;
     private DownloadProgressDialog setupProgress;
     public int frameRatingWindowId = -1;
@@ -576,6 +580,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
+        battleSetupClosed = true;
         if (setupProgress != null) setupProgress.close();
         if (eaDisplay != null) eaDisplay.finish();
         if (epicStartup != null) {
@@ -697,6 +702,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     }
 
     private void exit() {
+        battleSetupClosed = true;
         if (eaDisplay != null) eaDisplay.finish();
         epicUpdate.cancel();
         if (activeEpic != null) activeEpic.recordUpdateResult(this::stage);
@@ -816,6 +822,17 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             } else if (WindowsRuntimes.isSetup(getIntent().getStringExtra("nth_game_id"))) {
                 envVars.put("NTH_FIRST_SETUP", "1");
                 WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
+            } else if (BattleClient.isSetupLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
+                battleSetup = new BattleSetupSession(container);
+                File installer = new File(getIntent().getStringExtra("exec_path"));
+                String path = WineUtils.unixToDOSPath(installer.getAbsolutePath(), container);
+                // Blizzard can leave its updater running after the first process exits.
+                guestProgramLauncherComponent.setGuestProgram(new String[]{"wineserver", "-w"}, installer.getParentFile(), null);
+                guestProgramLauncherComponent.setPreparation(command -> {
+                    battleInstallerExit = command.run("wine", path);
+                    if (battleInstallerExit != 0) stage("Blizzard’s installer process exited with status " + battleInstallerExit + ".");
+                }, Integer.MAX_VALUE);
+                stage("Starting Blizzard setup and waiting for its update agent.");
             } else if (EaSetup.matches(getIntent())) {
                 EaSetup.configure(guestProgramLauncherComponent, new File(getIntent().getStringExtra("exec_path")), container,
                         this::setupStage);
@@ -900,6 +917,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (battleSetup != null) {
+                checkBattleSetup(status != 0 ? status : battleInstallerExit);
+                return;
+            }
             if (WindowsRuntimes.isSetup(key)) {
                 boolean battle = WindowsRuntimes.BATTLE_ID.equals(key);
                 boolean completed = status == 0;
@@ -1070,6 +1091,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         audioDriver = null;
         audioDriverConfig = null;
         wincomponents = null;
+        if (battleSetup != null && !startup.isShutdown()) {
+            startup.scheduleWithFixedDelay(() -> checkBattleSetup(null), 1, 2, TimeUnit.SECONDS);
+        }
         if (epicStorefront != null && !startup.isShutdown()) {
             startup.scheduleWithFixedDelay(() -> {
                 if (!epicUpdate.isCancelled()) {
@@ -1079,6 +1103,30 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             }, 2, 3, TimeUnit.SECONDS);
         }
 
+    }
+
+    private void checkBattleSetup(Integer exitStatus) {
+        if (battleSetupClosed) return;
+        boolean ready = battleSetup.poll(container, this::stage, exitStatus != null);
+        if (!ready && exitStatus == null) return;
+        runOnUiThread(() -> {
+            if (battleSetupClosed || isFinishing() || isDestroyed()) return;
+            battleSetupClosed = true;
+            String key = getIntent().getStringExtra("nth_game_id");
+            if (ready) {
+                stage("Blizzard finished installing. Opening Battle.net on its private sign-in runtime.");
+                if (getSharedPreferences("games", MODE_PRIVATE).edit().putInt(BattleRuntime.CONTINUE_SETUP, container.id).commit()) {
+                    android.widget.Toast.makeText(this, "Installation complete. Opening Battle.net…", android.widget.Toast.LENGTH_LONG).show();
+                    exit();
+                    return;
+                }
+                LastRun.failAfterWindow(this, key, "Battle.net is installed. Choose Battle → Open Battle.net to sign in.");
+            } else {
+                LastRun.failAfterWindow(this, key, "The Windows setup session ended (status " + exitStatus
+                        + ") before Blizzard confirmed that the client was ready. Open Battle → Last run for the installer stage.");
+            }
+            finish();
+        });
     }
 
     private void setupUI() {

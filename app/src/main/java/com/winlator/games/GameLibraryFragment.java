@@ -436,7 +436,11 @@ public final class GameLibraryFragment extends Fragment {
                         else startBattle(shared, drive);
                     });
             String last = LastRun.read(app, BattleClient.ID);
-            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Battle.net last run", last));
+            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> {
+                if (drive == null) showReport("Battle.net last run", last);
+                else runFileTask("Reading Blizzard’s setup log…", () -> BattleSetupSession.previousReport(last, driveC(drive)),
+                        report -> showReport("Battle.net last run", report));
+            });
             dialog.show();
         });
     }

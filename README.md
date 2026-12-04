@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.58
+# Nth Game Desk 0.1.59
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -35,7 +35,7 @@ Choose **Battle → Install Battle.net** on the PC games shelf. Game Desk create
 
 The private drive gets Microsoft Visual C++ 2010 SP1 x86, Visual C++ 2015–2022 x86 and x64, Wine Gecko 2.47.4 for both architectures, and Wine Mono 10.1.0. Setup reuses verified installers from the main drive when available. If it stops partway, choose **Battle** again to retry. Version 0.1.58 checks the Windows Installer registrations for both Wine Mono packages on this drive. If a previous setup left the DLLs in place but missed a program registration, the next attempt repairs it using the Mono installer.
 
-Choose **Battle → Open Battle.net** after installation. Its first open downloads a verified 65 MiB Wine runtime and requires 750 MiB free for extraction. Subsequent opens reuse it. Only the installed Battle client on that drive receives the alternate Wine runtime, Gladio graphics and browser settings. The other storefronts use their configured Windows drives.
+After Blizzard finishes installing, Game Desk automatically opens the client on its private sign-in runtime. For an existing installation, choose **Battle → Open Battle.net**. **Battle → Last run** shows the latest available Blizzard setup stage and recognized error code for installer runs. The client’s first open downloads a verified 65 MiB Wine runtime and requires 750 MiB free for extraction. Subsequent opens reuse it. Only the installed Battle client on that drive receives the alternate Wine runtime, Gladio graphics and browser settings. The other storefronts use their configured Windows drives.
 
 The [fresh-install and upgrade tests on ARM64 Android 15](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47354093250) reached [Blizzard’s sign-in screen](docs/battle-android-sign-in.png) from the Battle button and verified it stayed visible for a full minute. After Battle closed, the original drive restored its configured graphics driver. Account authentication and gameplay still need a device check. [Runtime sources and build details](docs/battle-runtime.md).
 

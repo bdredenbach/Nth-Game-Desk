@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.52
+# Nth Game Desk 0.1.53
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -20,6 +20,10 @@ Choose **Options → Controller skin** for a game with a controller assigned, or
 The initial container is 1024 × 768 with WineD3D and VirGL. ZIP imports keep directory structure and companion files and offer a program picker when an archive contains multiple executables. The app retains imports and the Windows drive across launches.
 
 In the in-game drawer, **Close game** opens Android’s picture-in-picture window. Tap the window to see its controls. Expand it to resume, or use the **×** to end the session. If picture-in-picture is unavailable, the app offers to close the game or keep playing.
+
+## Battle.net
+
+Choose **Battle → Install Battle.net** on the PC games shelf to run Blizzard’s Windows setup. Game Desk caches and verifies the installer from Blizzard. After installation, choose **Battle → Open Battle.net** to launch it again.
 
 ## GOG offline installers
 

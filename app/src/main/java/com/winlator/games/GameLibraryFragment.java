@@ -164,14 +164,16 @@ public final class GameLibraryFragment extends Fragment {
         }
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
-        LinearLayout stores = actions(page);
+        LinearLayout stores = storefrontRow();
         action(stores,"Steam",false,() -> withContainer(this::showSteam));
         action(stores,"GOG",false,this::showGog);
         action(stores,"Epic",false,() -> withContainer(this::showEpic));
+        if (stores.getOrientation() == LinearLayout.HORIZONTAL
+                && getResources().getConfiguration().screenWidthDp < 400 * getResources().getConfiguration().fontScale) {
+            stores = storefrontRow();
+        }
         addEaButton(stores);
-        LinearLayout.LayoutParams storeLayout=(LinearLayout.LayoutParams)stores.getLayoutParams();
-        storeLayout.topMargin=dp(8);
-        stores.setLayoutParams(storeLayout);
+        action(stores,"Battle",false,() -> withContainer(this::showBattle));
         progressBar=null; progressText=null;
         if (progress!=null) {
             ProgressBar bar = new ProgressBar(requireContext(),null,android.R.attr.progressBarStyleHorizontal);
@@ -397,6 +399,36 @@ public final class GameLibraryFragment extends Fragment {
             } catch (IOException | RuntimeException e) {
                 main.post(()->{ progress=null; if (visible()) { render(); tell(label+"\n\n"+e.getMessage()); } });
             }
+        });
+    }
+
+    private LinearLayout storefrontRow() {
+        LinearLayout row = actions(page);
+        LinearLayout.LayoutParams layout = (LinearLayout.LayoutParams)row.getLayoutParams();
+        layout.topMargin = dp(8);
+        row.setLayoutParams(layout);
+        return row;
+    }
+
+    private void showBattle(Container container) {
+        Context app = requireContext().getApplicationContext();
+        runFileTask("Checking for Battle.net…", () -> BattleClient.installed(container), client -> {
+            if (!isResumed()) return;
+            AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext()).setTitle("Battle.net")
+                    .setNegativeButton("Cancel", null);
+            if (client == null) {
+                dialog.setMessage("Install Blizzard’s Windows launcher on the Nth Games drive. Setup needs an internet connection.")
+                        .setPositiveButton("Install Battle.net", (d, which) ->
+                                runFileTask("Preparing Blizzard’s Battle.net installer…", () -> BattleClient.installer(shelf(app)), file -> {
+                                    if (isResumed()) launch(BattleClient.ID, container, file, false, 0);
+                                }));
+            } else {
+                dialog.setMessage("Open Battle.net to sign in and access your games.")
+                        .setPositiveButton("Open Battle.net", (d, which) -> launch(BattleClient.ID, container, client, false, 0));
+            }
+            String last = LastRun.read(app, BattleClient.ID);
+            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Battle.net last run", last));
+            dialog.show();
         });
     }
 

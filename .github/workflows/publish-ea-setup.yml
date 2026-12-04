@@ -1,7 +1,7 @@
-name: Publish tested EA installer update
+name: Publish tested first-run runtime update
 on:
   push:
-    branches: [fix/ea-installer-pixel]
+    branches: [feat/first-run-windows-runtimes]
     paths: ['.github/workflows/publish-ea-setup.yml']
 permissions:
   contents: write
@@ -10,8 +10,8 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     env:
-      TEST_SHA: abe8d88d614c3c4ca0058ae79b45310e3afe2ac9
-      TEST_RUN: '47177092164'
+      TEST_SHA: d5411f70ea98ff5eb6a226f0bd22c439d6a92166
+      TEST_RUN: '47261987232'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -25,22 +25,20 @@ jobs:
       - name: Publish the tested signed Android update
         run: |
           set -eu
-          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success EA installer on ARM64 Android"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success First-run Windows setup on ARM64 Android"
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdelta3
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.49-winetricks-test/Nth-Game-Desk-0.1.49.apk" -o GameDesk.apk
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.50-ea-setup-test/Nth-Game-Desk-0.1.50.apk" -o GameDesk.apk
           xdelta3 -d -s GameDesk.apk tools/ea-setup-test/update.vcdiff Update.apk
           sha256sum -c tools/ea-setup-test/update.sha256
-          mv Update.apk Nth-Game-Desk-0.1.50.apk
+          mv Update.apk Nth-Game-Desk-0.1.51.apk
           python3 tools/winetricks/source_bundle.py
           unzip -tq Winetricks-sources.zip
-          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name ea-setup-previous --dir evidence
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name ea-setup-fresh --dir evidence
           cp evidence/signin.png EA-sign-in-ARM64.png
           cat > notes.md <<'NOTES'
-          Install 0.1.50 over 0.1.49 to keep the Nth Games drive. Choose **EA → Install EA app**. Game Desk prepares missing Wine components and runs the official EA installer. Once setup finishes, choose **EA → Open EA Launcher**. **EA → Last run** includes the installer's detailed status when setup fails.
+          A new Nth Games drive automatically installs Wine Gecko 2.47.4 (32-bit and 64-bit), Wine Mono 10.1.0, Microsoft Visual C++ 2010 SP1 x86, and Visual C++ 2015–2022 for x86 and x64. Initial setup downloads the installers from Wine and Microsoft. If setup is interrupted, choose **Finish Windows setup** on the shelf.
 
-          Game Desk checks the installed EA background service before opening the launcher. The ARM64 tests reach the EA account screen without entering credentials.
-
-          Winetricks retries a broken-pipe exit (141) once and records both attempts in the same run.
+          Install the APK over 0.1.50 to keep an existing drive. EA remains optional under **EA → Install EA app**. ARM64 Android tests cover first launch and updating a populated drive. The attached screenshot shows the EA account screen in the test environment.
           NOTES
-          gh release create v0.1.50-ea-setup-test Nth-Game-Desk-0.1.50.apk Winetricks-sources.zip EA-sign-in-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --title '0.1.50 – EA installer and Winetricks retry' --notes-file notes.md
+          gh release create v0.1.51-first-run-test Nth-Game-Desk-0.1.51.apk Winetricks-sources.zip EA-sign-in-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --title '0.1.51 – First-run Windows runtimes' --notes-file notes.md

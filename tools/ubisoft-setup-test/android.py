@@ -2,6 +2,7 @@
 import csv
 import importlib.util
 import io
+import os
 import re
 import subprocess
 import time
@@ -57,7 +58,7 @@ def prepare():
     drive_file.write_text(drive)
     d.adb('install','-r','-g','Update.apk',check=True,timeout=180)
     d.home()
-    assert report()==before and 'versionName=0.1.54' in d.shell('dumpsys','package',d.PKG)
+    assert report()==before and ('versionName='+os.environ.get('GAME_DESK_VERSION','0.1.54')) in d.shell('dumpsys','package',d.PKG)
     tree = d.adb('exec-out','uiautomator','dump','/dev/tty').decode()
     for label in ('Import game','Steam','GOG','Epic','EA','Battle','Ubisoft'):
         assert 'text="'+label+'"' in tree,label

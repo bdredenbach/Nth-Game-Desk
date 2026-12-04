@@ -103,12 +103,17 @@ def run():
     if prior:
         assert 'nth-windows-runtimes' not in report(), 'Existing drive unexpectedly reprovisioned'
     else:
-        reg=d.shell('cat',cfg.rsplit('/',1)[0]+'/.wine/system.reg')
+        prefix=cfg.rsplit('/',1)[0]+'/.wine'
+        reg='\n'.join(d.shell('cat',prefix+'/'+hive) for hive in ('system.reg','user.reg','userdef.reg'))
+        names=[line for line in reg.splitlines() if re.match(r'"(?:DisplayName|ProductName)"=',line,re.I)]
+        print('Registered products:', sorted(set(names)),flush=True)
+        # Wine records user-scope MSI installs under the current user's registry hive.
+        reg='\n'.join(names)
         for name in ('Wine Gecko (32-bit)', 'Wine Gecko (64-bit)', 'Wine Mono Runtime',
                      'Wine Mono Windows Support', 'Microsoft Visual C++ 2010  x86 Redistributable'):
             assert name.lower() in reg.lower(), 'Missing registration: '+name
         for path in ('syswow64/msvcp140.dll','system32/msvcp140.dll','syswow64/msvcr100.dll'):
-            assert d.shell('test','-s',drive+'/windows/'+path,'&&','echo','present') == 'present',path
+            assert int(d.shell('stat','-c','%s',drive+'/windows/'+path)) > 0,path
         checks=d.shell('cat',d.DATA+'/files/winetricks-last.log')
         assert checks.count(': OK') >= 6, checks[-900:]
         print('Fresh drive has VC++ 2010 x86, both VC++ 2015–2022 DLL sets, both Geckos and both Mono registrations; EA is absent.',flush=True)

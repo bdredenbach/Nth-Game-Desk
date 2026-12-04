@@ -8,7 +8,7 @@ on:
       build_run:
         description: Run containing the candidate emulator-test-apk artifact
         required: true
-        default: '47370464064'
+        default: '47418923058'
 permissions:
   contents: read
   actions: read
@@ -18,11 +18,11 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade-shared, upgrade-private]
+        scenario: [fresh, upgrade-shared, upgrade-private, retry-mono]
     env:
       SCENARIO: ${{ matrix.scenario }}
       PROFILE: candidate
-      GAME_DESK_VERSION: 0.1.57
+      GAME_DESK_VERSION: 0.1.58
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
@@ -43,7 +43,7 @@ jobs:
       - name: Wait for the candidate APK
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_RUN: ${{ inputs.build_run || '47370464064' }}
+          BUILD_RUN: ${{ inputs.build_run || '47418923058' }}
         run: |
           for attempt in $(seq 1 45); do
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '[.artifacts[] | select(.name == "emulator-test-apk" and .expired == false)] | length')
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_run || '47370464064' }}
+          run-id: ${{ inputs.build_run || '47418923058' }}
           name: emulator-test-apk
           path: candidate-apk
       - name: Prepare the source-built APK
@@ -66,17 +66,17 @@ jobs:
           sudo apt-get update -qq
           sudo apt-get install -y -qq adb tesseract-ocr python3-pil
       - uses: actions/download-artifact@v4
-        if: matrix.scenario == 'upgrade-private'
+        if: matrix.scenario == 'upgrade-private' || matrix.scenario == 'retry-mono'
         with:
           github-token: ${{ github.token }}
-          run-id: 47366669099
+          run-id: ${{ matrix.scenario == 'retry-mono' && '47405546433' || '47366669099' }}
           name: emulator-test-apk
           path: previous-private
       - name: Prepare a same-certificate Android upgrade fixture
         if: matrix.scenario != 'fresh'
         run: |
           set -eu
-          if [ "$SCENARIO" = upgrade-private ]; then
+          if [ -f previous-private/app-debug.apk ]; then
             cp previous-private/app-debug.apk old-original.apk
           else
             curl -fsSL --retry 3 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.54-ubisoft-test/Nth-Game-Desk-0.1.54.apk -o old-original.apk

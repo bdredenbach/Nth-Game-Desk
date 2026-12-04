@@ -11,6 +11,7 @@ d=u.d
 out=u.out
 scenario = os.environ['SCENARIO']
 legacy = scenario != 'fresh'
+previous_private = scenario in ('upgrade-private', 'retry-mono')
 
 
 def configs():
@@ -77,6 +78,36 @@ def verify_runtimes(drive):
     assert 'Windows runtimes installed on the Battle.net drive.' in report('nth-battle-windows-runtimes')
 
 
+def reproduce_missing_mono(drive):
+    """Leave the 0.1.57 private drive's files intact while removing its program names."""
+    prefix = drive.rsplit('/', 1)[0]
+    marker = drive + '/windows/mono/mono-2.0/bin/libmono-2.0-x86.dll'
+    assert d.shell('ls', marker) == marker
+    d.shell('am', 'force-stop', d.PKG)
+    names = (b'wine mono runtime', b'wine mono windows support')
+    removed = []
+    for hive in ('system.reg', 'user.reg'):
+        path = prefix + '/' + hive
+        data = d.adb('exec-out', 'cat', path, check=True)
+        assert data.startswith(b'WINE REGISTRY'), hive
+        lines = data.splitlines(keepends=True)
+        omitted = [line for line in lines if any(name in line.lower() for name in names)]
+        if omitted:
+            removed.extend(omitted)
+            # Overwrite the disposable test hive in place to retain its app UID and SELinux label.
+            d.adb('shell', '-T', 'cat > ' + path, data=b''.join(line for line in lines if line not in omitted), check=True)
+    for name in names:
+        assert any(b'"displayname"=' in line.lower() and name in line.lower() for line in removed), name
+    d.adb('shell', 'rm', prefix + '/.nth-windows-runtimes-v1', check=True)
+    d.home()
+    assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Open Battle.net'), 45)
+    reason = 'Windows could not verify the saved registration for Wine Mono Runtime.'
+    assert d.wait_for(lambda: reason in report('nth-battle-windows-runtimes'), 600, 4), report('nth-battle-windows-runtimes')
+    (out/'old-mono-failure.txt').write_text(report('nth-battle-windows-runtimes'))
+    assert d.shell('ls', marker) == marker
+    print('0.1.57 reproduced the Pixel registration failure with the Mono DLL present.', flush=True)
+
+
 def run():
     d.adb('root'); d.adb('connect','127.0.0.1:5555'); d.adb('wait-for-device',check=True)
     d.shell('settings','put','secure','immersive_mode_confirmations','confirmed');d.shell('input','keyevent','82')
@@ -87,17 +118,20 @@ def run():
     identifier=re.search(r'/xuser-(\d+)/',normal)[1]
     previous=None
     if legacy:
-        previous=installation(scenario == 'upgrade-private')
+        previous=installation(previous_private)
+        if scenario == 'retry-mono':
+            reproduce_missing_mono(drives(True)[0])
         original_digest=d.shell('sha256sum',previous)
         d.adb('install','-r','-g','GameDesk.apk',check=True,timeout=180)
         d.home()
         assert d.shell('sha256sum',previous)==original_digest
-    if scenario != 'upgrade-private':
+    assert 'versionName=' + os.environ['GAME_DESK_VERSION'] in d.shell('dumpsys', 'package', d.PKG)
+    if not previous_private:
         assert not drives(True)
     main_profile=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
     lib=d.ROOT+'/usr/lib/libGL.so.1.7.0'
     default_gl=d.shell('sha256sum',lib)
-    target = previous if scenario == 'upgrade-private' else installation(True)
+    target = previous if previous_private else installation(True)
     u.drive = target.split('/Program Files')[0]
     assert not target.startswith(normal+'/')
     assert d.wait_for(lambda:d.tap('Battle'),45) and d.wait_for(lambda:d.tap('Open Battle.net'),45)
@@ -111,6 +145,10 @@ def run():
     (out/'account-form.txt').write_text('visible for at least 60 seconds\n')
     assert len(drives(True)) == 1
     verify_runtimes(drives(True)[0])
+    if scenario == 'retry-mono':
+        setup = report('nth-battle-windows-runtimes')
+        assert 'Restoring Wine Mono Runtime on the Battle.net drive' in setup, setup
+        (out/'repaired-mono.txt').write_text(setup)
     assert 'private Windows drive' in report('battle-net')
     (out/'battle-session.txt').write_text(report('battle-net'))
     d.home()

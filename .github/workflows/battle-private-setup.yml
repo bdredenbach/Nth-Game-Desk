@@ -1,0 +1,133 @@
+name: Check Battle prerequisites on fresh and existing Windows drives
+on:
+  push:
+    branches: [fix/battle-private-drive-setup]
+    paths: ['.github/workflows/battle-private-setup.yml','tools/battle-setup-test/verify_private_setup.py']
+  workflow_dispatch:
+    inputs:
+      build_run:
+        description: Run containing the candidate emulator-test-apk artifact
+        required: true
+        default: '47370464064'
+permissions:
+  contents: read
+  actions: read
+jobs:
+  install:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: [fresh, upgrade-shared, upgrade-private]
+    env:
+      SCENARIO: ${{ matrix.scenario }}
+      PROFILE: candidate
+      GAME_DESK_VERSION: 0.1.57
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools/battle-setup-test
+      - uses: actions/checkout@v4
+        with:
+          ref: fbb6de26af7ae2d549d04b2b826ce288f681bb04
+          path: fixtures
+          persist-credentials: false
+          sparse-checkout: |
+            tools/storefront-graphics
+            tools/battle-engine-trial
+            tools/battle-setup-test
+            tools/ea-window-test
+      - name: Wait for the candidate APK
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD_RUN: ${{ inputs.build_run || '47370464064' }}
+        run: |
+          for attempt in $(seq 1 45); do
+            count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '[.artifacts[] | select(.name == "emulator-test-apk" and .expired == false)] | length')
+            if [ "$count" -gt 0 ]; then exit 0; fi
+            result=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN" --jq '.status')
+            if [ "$result" = completed ]; then exit 1; fi
+            sleep 20
+          done
+          exit 1
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.build_run || '47370464064' }}
+          name: emulator-test-apk
+          path: candidate-apk
+      - name: Prepare the source-built APK
+        run: |
+          mkdir -p evidence
+          mv candidate-apk/app-debug.apk GameDesk.apk
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb tesseract-ocr python3-pil
+      - uses: actions/download-artifact@v4
+        if: matrix.scenario == 'upgrade-private'
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47366669099
+          name: emulator-test-apk
+          path: previous-private
+      - name: Prepare a same-certificate Android upgrade fixture
+        if: matrix.scenario != 'fresh'
+        run: |
+          set -eu
+          if [ "$SCENARIO" = upgrade-private ]; then
+            cp previous-private/app-debug.apk old-original.apk
+          else
+            curl -fsSL --retry 3 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.54-ubisoft-test/Nth-Game-Desk-0.1.54.apk -o old-original.apk
+            echo '727aaa433fe6380c5b308de0f81c447b0d0b719bd1c77ef0a8cc4c98e24806ed  old-original.apk' | sha256sum -c -
+          fi
+          sudo apt-get install -y -qq apksigner
+          keytool -genkeypair -keystore lab.p12 -storepass android -keypass android -alias lab -keyalg RSA -dname 'CN=Ephemeral Emulator' -validity 2
+          apksigner sign --ks lab.p12 --ks-pass pass:android --out Previous.apk old-original.apk
+          mv GameDesk.apk candidate-original.apk
+          apksigner sign --ks lab.p12 --ks-pass pass:android --out GameDesk.apk candidate-original.apk
+      - name: Boot Android on ARM64
+        run: |
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          {
+            uname -a; getconf PAGESIZE; cat /proc/filesystems | grep binder || true
+            modinfo binder_linux | head -15 || true; ls -la /dev/*binder* || true
+            docker --version
+          } | tee evidence/arm-host.txt
+          mkdir -p "$RUNNER_TEMP/redroid-data"
+          sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
+          export ANDROID_SERIAL=127.0.0.1:5555
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 60); do
+            adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            if (( attempt % 10 == 0 )); then
+              adb devices -l
+              sudo docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' ea-android
+              sudo docker exec ea-android sh -c 'getprop sys.boot_completed; getprop init.svc.adbd; getprop init.svc.zygote; getconf PAGESIZE' || true
+            fi
+            sleep 3
+          done
+          sudo docker logs --tail 80 ea-android || true
+          sudo docker exec ea-android logcat -d -t 450 > evidence/redroid-logcat.txt || true
+          sudo dmesg | tail -100 > evidence/redroid-kernel.txt
+          exit 1
+      - name: Install and reopen Battle.net from the shelf
+        run: |
+          cp tools/battle-setup-test/verify_private_setup.py fixtures/tools/battle-setup-test/
+          cp GameDesk.apk fixtures/
+          if [ -f Previous.apk ]; then cp Previous.apk fixtures/; fi
+          cd fixtures
+          python3 -u tools/battle-setup-test/verify_private_setup.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: battle-app-${{ matrix.scenario }}
+          path: |
+            evidence/
+            fixtures/evidence/
+          retention-days: 7

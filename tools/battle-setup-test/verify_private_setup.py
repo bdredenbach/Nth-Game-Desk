@@ -1,0 +1,145 @@
+"""Use the public shelf to prepare Battle.net's runtime and check the other drive."""
+from pathlib import Path
+import json
+import os
+import re
+import time
+from xml.etree import ElementTree
+import engine_trial as u
+
+d=u.d
+out=u.out
+scenario = os.environ['SCENARIO']
+legacy = scenario != 'fresh'
+
+
+def configs():
+    return {p:json.loads(d.shell('cat',p)) for p in d.shell('find',d.ROOT+'/home','-name','.container').splitlines()
+            if re.search('/xuser-[0-9]+/.container$',p)}
+
+
+def drives(private):
+    return [p.rsplit('/',1)[0]+'/.wine/drive_c' for p,c in configs().items() if bool(c.get('extraData',{}).get('nthBattleOwner'))==private]
+
+
+def installation(private):
+    assert d.wait_for(lambda:d.tap('Battle'),40)
+    assert d.wait_for(lambda:d.tap('Install Battle.net'),60),'Install button'
+    assert d.wait_for(lambda:drives(private),90),'Windows drive was not created'
+    drive=drives(private)[0]
+    u.drive=drive
+    target=drive+'/Program Files (x86)/Battle.net/Battle.net Launcher.exe'
+    def complete():
+        if d.shell('ls',target)==target:
+            for f in d.shell('find',drive+'/ProgramData/Battle.net/Agent','-iname','Operations-*.log').splitlines():
+                if "OP_UPDATE for 'battle.net' completed" in d.shell('tail','-65',f):
+                    return True
+        words=u.screen('wizard-private' if private else 'wizard-original')
+        for word in reversed(words):
+            if word['text'].casefold().strip('>:.') in ('continue','next','install','ok'):
+                u.click(word)
+                break
+        return False
+    assert d.wait_for(complete,850,5),'Blizzard setup on '+drive
+    print('Installed Blizzard desktop on',drive,flush=True)
+    time.sleep(10)
+    d.home()
+    return target
+
+
+def report(key):
+    el=ElementTree.fromstring(u.report()).find("string[@name='"+key+"']")
+    return el.text if el is not None else ''
+
+
+def verify_runtimes(drive):
+    windows = drive + '/windows/'
+    paths = [
+        'syswow64/gecko/2.47.4/wine_gecko/xul.dll',
+        'system32/gecko/2.47.4/wine_gecko/xul.dll',
+        'mono/mono-2.0/bin/libmono-2.0-x86.dll',
+        'syswow64/msvcr100.dll',
+    ]
+    for system in ('syswow64', 'system32'):
+        paths += [system + '/' + dll for dll in ('msvcp140.dll', 'msvcp140_2.dll', 'vcruntime140.dll')]
+    for name in paths:
+        assert d.shell('ls',windows + name) == windows + name, name
+    registry = d.shell('cat',drive.rsplit('/',1)[0]+'/system.reg')
+    labels = [line for line in registry.splitlines() if line.startswith('"DisplayName"=') and
+              any(term in line.lower() for term in ('visual c++', 'wine mono', 'wine gecko'))]
+    (out/'installed-programs.txt').write_text('\n'.join(labels + paths) + '\n')
+    joined = '\n'.join(labels).lower()
+    for name in ('wine gecko (32-bit)', 'wine gecko (64-bit)', 'wine mono runtime', 'wine mono windows support', 'visual c++ 2010'):
+        assert name in joined, (name,labels)
+    for bits in ('x86','x64'):
+        assert any('visual c++' in line.lower() and bits in line.lower() and ('2022' in line or '14.' in line) for line in labels), (bits,labels)
+    assert d.shell('ls', drive + '/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe') != drive + '/Program Files/Electronic Arts/EA Desktop/EA Desktop/EADesktop.exe'
+    assert 'Windows runtimes installed on the Battle.net drive.' in report('nth-battle-windows-runtimes')
+
+
+def run():
+    d.adb('root'); d.adb('connect','127.0.0.1:5555'); d.adb('wait-for-device',check=True)
+    d.shell('settings','put','secure','immersive_mode_confirmations','confirmed');d.shell('input','keyevent','82')
+    d.adb('install','-g','Previous.apk' if legacy else 'GameDesk.apk',check=True,timeout=180)
+    d.home()
+    assert d.wait_for(lambda:'Windows runtimes installed on the Nth Games drive.' in u.report(),600,6)
+    normal=drives(False)[0]
+    identifier=re.search(r'/xuser-(\d+)/',normal)[1]
+    previous=None
+    if legacy:
+        previous=installation(scenario == 'upgrade-private')
+        original_digest=d.shell('sha256sum',previous)
+        d.adb('install','-r','-g','GameDesk.apk',check=True,timeout=180)
+        d.home()
+        assert d.shell('sha256sum',previous)==original_digest
+    if scenario != 'upgrade-private':
+        assert not drives(True)
+    main_profile=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
+    lib=d.ROOT+'/usr/lib/libGL.so.1.7.0'
+    default_gl=d.shell('sha256sum',lib)
+    target = previous if scenario == 'upgrade-private' else installation(True)
+    u.drive = target.split('/Program Files')[0]
+    assert not target.startswith(normal+'/')
+    assert d.wait_for(lambda:d.tap('Battle'),45) and d.wait_for(lambda:d.tap('Open Battle.net'),45)
+    def account():
+        words=' '.join(w['text'] for w in u.screen('account')).casefold()
+        if words: print('Screen:',words[:280],flush=True)
+        return ('email' in words or 'phone' in words) and ('continue' in words or 'log in' in words)
+    assert d.wait_for(account,360,5),'Verified account form did not appear'
+    time.sleep(60)
+    assert account(),'The account form disappeared'
+    (out/'account-form.txt').write_text('visible for at least 60 seconds\n')
+    assert len(drives(True)) == 1
+    verify_runtimes(drives(True)[0])
+    assert 'private Windows drive' in report('battle-net')
+    (out/'battle-session.txt').write_text(report('battle-net'))
+    d.home()
+    d.shell('am','start','-W','-n',d.DISPLAY,'--ei','container_id',identifier,'--es','exec_path',normal+'/windows/system32/notepad.exe','--es','nth_game_id','fixture-notepad','--ez','nth_game','true')
+    assert d.wait_for(lambda:'First Windows window' in report('fixture-notepad') or 'notepad.exe' in d.shell('ps','-A','-o','NAME').lower(),60)
+    assert default_gl==d.shell('sha256sum',lib)
+    assert 'vortek / virgl · wined3d' in report('fixture-notepad')
+    saved=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
+    for k in ['graphicsDriver','dxwrapper','envVars']:
+        assert main_profile.get(k)==saved.get(k), k
+    if previous: assert d.shell('sha256sum',previous)==original_digest
+    print('Shared Windows drive and ordinary launch verified.',flush=True)
+    if not legacy:
+        import sys
+        import importlib.util
+        sys.path.insert(0,'tools/storefront-graphics')
+        spec=importlib.util.spec_from_file_location('shelfchecks','tools/storefront-graphics/verify.py')
+        checks=importlib.util.module_from_spec(spec)
+        checks_path={k:main_profile.get(k) for k in ('graphicsDriver','graphicsDriverConfig','dxwrapper','dxwrapperConfig')}
+        def saved_profile():
+            data=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
+            return {k:data.get(k) for k in checks_path}
+        spec.loader.exec_module(checks)
+        checks.other_shelves(d,saved_profile,lambda:d.shell('sha256sum',lib),default_gl,checks_path,report,out)
+
+
+try:
+    run()
+finally:
+    u.logs()
+    (out/'drive-settings.json').write_text(json.dumps(configs(),indent=2))
+    (out/'last.png').write_bytes(d.adb('exec-out','screencap','-p'))

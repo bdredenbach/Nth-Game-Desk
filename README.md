@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.56
+# Nth Game Desk 0.1.57
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -31,7 +31,9 @@ Fresh-install and upgrade tests on ARM64 Android 15 opened the Ubisoft sign-in f
 
 ## Battle.net
 
-Choose **Battle → Install Battle.net** on the PC games shelf and follow Blizzard’s installer. Game Desk creates a Windows drive for Battle.net. If Blizzard is already installed on the original Nth Games drive, the Battle menu offers **Set up private drive for sign-in** and **Open existing installation**. Setting up the private drive installs a separate copy of the launcher.
+Choose **Battle → Install Battle.net** on the PC games shelf. Game Desk creates Battle’s own Windows drive, installs the Windows prerequisites, and continues into Blizzard’s setup wizard. If Battle is already installed on its private drive, choose **Battle → Open Battle.net**. On the first open after updating, Game Desk adds the prerequisites there and continues into the existing launcher. If an older installation is on the main drive, the Battle button installs a new copy on the private drive. Existing games and files on the main drive stay in place.
+
+The private drive gets Microsoft Visual C++ 2010 SP1 x86, Visual C++ 2015–2022 x86 and x64, Wine Gecko 2.47.4 for both architectures, and Wine Mono 10.1.0. Setup reuses verified installers from the main drive when available. If it stops partway, choose **Battle** again to retry.
 
 Choose **Battle → Open Battle.net** after installation. Its first open downloads a verified 65 MiB Wine runtime and requires 750 MiB free for extraction. Subsequent opens reuse it. Only the installed Battle client on that drive receives the alternate Wine runtime, Gladio graphics and browser settings. The other storefronts use their configured Windows drives.
 

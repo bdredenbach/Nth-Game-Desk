@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import time
+from PIL import Image
 
 spec = importlib.util.spec_from_file_location('device', 'tools/ea-window-test/android.py')
 d = importlib.util.module_from_spec(spec)
@@ -19,9 +20,24 @@ drive = None
 def screen(name):
     png = d.adb('exec-out', 'screencap', '-p')
     (out/(name+'.png')).write_bytes(png)
-    tsv = subprocess.check_output(['tesseract','stdin','stdout','--psm','11','tsv'],
-                                  input=png, stderr=subprocess.DEVNULL).decode()
-    return [w for w in csv.DictReader(io.StringIO(tsv), delimiter='\t') if w['text'].strip()]
+    def words(data):
+        tsv = subprocess.check_output(['tesseract','stdin','stdout','--psm','11','tsv'],
+                                      input=data, stderr=subprocess.DEVNULL).decode()
+        return [w for w in csv.DictReader(io.StringIO(tsv), delimiter='\t') if w['text'].strip()]
+
+    labels = words(png)
+    # Blizzard draws white lettering on bright blue. Isolate the lettering so the
+    # language and install buttons are recognized along with the surrounding dialog.
+    img = Image.open(io.BytesIO(png)).convert('L').point(lambda p: 0 if p > 150 else 255)
+    upscaled = img.resize((img.width*2, img.height*2))
+    encoded = io.BytesIO()
+    upscaled.save(encoded, 'PNG')
+    for word in words(encoded.getvalue()):
+        if word['text'].casefold().strip('>:.') in ('continue','next','install','ok'):
+            for key in ('left','top','width','height'):
+                word[key] = int(word[key])//2
+            labels.append(word)
+    return labels
 
 
 def click(word):

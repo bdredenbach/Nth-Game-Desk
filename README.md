@@ -1,10 +1,10 @@
-# Nth Game Desk 0.1.30
+# Nth Game Desk 0.1.51
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
 ## Play on Android
 
-1. Install the APK. When updating an earlier build, choose **Update** to keep the imported games. On a first installation, allow system file setup to finish.
+1. Install the APK. When updating an earlier build, choose **Update** to keep the imported games. On a first installation, let Game Desk prepare the Nth Games Windows drive. It downloads about 232 MiB for Microsoft Visual C++ 2010 SP1 x86, Visual C++ 2015–2022 x86 and x64, Wine Gecko 2.47.4 for both architectures, and Wine Mono 10.1.0. If setup is interrupted, tap **Finish Windows setup** on the shelf. To install EA afterward, choose **EA → Install EA app**.
 2. Tap **Import game** and select an EXE, MSI, or ZIP. Use a ZIP when a game needs sibling files. The original game files remain on your device.
 3. For **.kkrieger**, select the supplied ZIP and tap **Play**. The left stick moves, the right trackpad aims, **FIRE** shoots, **JUMP** jumps, and **1–5** select weapons.
 4. For **The Spirit Engine 2**, import the MSI and tap **Install**. Move the pointer with one finger and tap to click through the wizard. Use its default installation folder for automatic discovery. Return to PC games and tap **Play**. For a custom location, use **Options → Choose installed EXE**. Its adventure layout supports movement, both mouse buttons, and party hotkeys.

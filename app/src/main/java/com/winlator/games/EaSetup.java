@@ -38,8 +38,18 @@ public final class EaSetup {
         String log="C:\\windows\\temp\\EA_app_setup.log";
         // Let Wine persist its registry and stop installer-owned processes while X is still available.
         launcher.setGuestProgram(new String[]{"wine", "wineboot", "--end-session", "--shutdown"}, dir, null);
+        launcher.setPreparationOutput(line -> {
+            String error = EaBrowserReport.xError(line);
+            if (!error.isEmpty()) stage.accept(error);
+        });
         launcher.setPreparation(command -> {
             WindowsRuntimes.installWine(dir, drive, container, command, stage);
+            // A pre-provisioned drive can go straight from a cold Wine session to EA.
+            // Bring up the same Installer service EA's bootstrapper uses to apply its MSI.
+            stage.accept("Starting the Windows Installer service for EA…");
+            int service = command.run("wine", "sc", "start", "msiserver");
+            if (service != 0 && service != (1056 & 255))
+                stage.accept("Windows Installer service start returned " + service + ".");
             stage.accept("Running EA’s installer on the Nth Games drive…");
             int status = command.run("wine", WineUtils.unixToDOSPath(exe.getPath(), container), "EAX_LAUNCH_CLIENT=0",
                     "IGNORE_INSTALLED=1", "/quiet", "/norestart", "/log", log);

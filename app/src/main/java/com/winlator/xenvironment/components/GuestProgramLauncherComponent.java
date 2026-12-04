@@ -51,6 +51,10 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
     }
 
     private Preparation preparation;
+    private Callback<String> preparationOutput;
+
+    public void setPreparationOutput(Callback<String> output) { preparationOutput = output; }
+
     private int preparationTimeoutSeconds = 30;
     private Thread preparationThread;
     private java.lang.Process child;
@@ -179,7 +183,7 @@ public class GuestProgramLauncherComponent extends EnvironmentComponent {
         java.lang.Process helper;
         synchronized (lock) {
             if (preparationThread != Thread.currentThread()) throw new InterruptedException();
-            child = helper = execGuestProgram(variables, arguments, null);
+            child = helper = execGuestProgram(variables, arguments, preparationOutput);
         }
         try {
             if (!helper.waitFor(preparationTimeoutSeconds, TimeUnit.SECONDS)) throw new TimeoutException("Windows setup command timed out");

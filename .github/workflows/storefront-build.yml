@@ -38,7 +38,7 @@ jobs:
           --tests '*LibraryLaunchTest.battleRendererBelongsOnlyToOpenBattleAndRestoresTheNextLaunch'
           --tests '*LibraryLaunchTest.epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl'
           --tests '*LibraryLaunchTest.steamMenuOffersInstallThenOpensInstalledClientInSameDrive'
-          --tests '*LibraryLaunchTest.*Gog*'
+          --tests '*LibraryLaunchTest.gog*'
           --tests '*EaDisplaySessionTest'
       - uses: actions/upload-artifact@v4
         if: always()

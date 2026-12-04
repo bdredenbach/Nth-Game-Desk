@@ -998,6 +998,8 @@ public class LibraryLaunchTest {
             Intent normal = new Intent(open);
             normal.removeExtra(BattleClient.OPEN_CLIENT);
             assertFalse(BattleClient.isInstalledLaunch(normal));
+            normal.putExtra("nth_game_id", "ordinary-launch");
+            LastRun.begin(activity, "ordinary-launch", client.getName());
             assertTrue(runToNativeDisplay(activity, normal).contains("vortek / virgl · wined3d"));
             assertEquals("vortek,virgl", new com.winlator.container.ContainerManager(activity)
                     .getContainerById(1).getGraphicsDriver());

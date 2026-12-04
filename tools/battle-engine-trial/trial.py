@@ -1,0 +1,51 @@
+"""Probe a separate Wine build on a copy of the disposable Battle.net prefix."""
+import hashlib
+import json
+import re
+import shlex
+import subprocess
+from pathlib import Path
+
+
+def configure(d,cfg,drive,mode):
+    original=d.adb('exec-out','cat',cfg)
+    data=json.loads(original)
+    src=drive.rsplit('/drive_c',1)[0]
+    base=d.DATA+'/files/battle-engine-test'
+    prefix=base+'/prefix'
+    engine=base+'/wine-proton-10.0-4-amd64-wow64'
+    archive='wine-proton-10.0-4-amd64-wow64.tar.xz'
+    subprocess.run(['curl','-fsSL','--retry','3','https://github.com/Kron4ek/Wine-Builds/releases/download/proton-10.0-4/'+archive,'-o',archive],check=True)
+    assert hashlib.sha256(Path(archive).read_bytes()).hexdigest()=='aa841c5041b3818e11ef8fa69b0199e42329c1dc6def5f82e8193bed67e147f0'
+    subprocess.run(['tar','-xJf',archive],check=True)
+    with open('engine.tar.gz','wb') as out:
+        subprocess.run(['tar','czf','-',engine.split('/')[-1]],stdout=out,check=True)
+    d.shell('mkdir','-p',base)
+    d.adb('push','engine.tar.gz','/data/local/tmp/battle-engine.tar.gz',check=True,timeout=150)
+    d.adb('shell','tar -xzf /data/local/tmp/battle-engine.tar.gz -C '+base,check=True,timeout=180)
+    d.adb('shell','cp -a '+shlex.quote(src)+' '+shlex.quote(prefix),check=True,timeout=180)
+    uid=d.shell('stat','-c','%u:%g',src)
+    assert re.fullmatch(r'\d+:\d+',uid)
+    d.adb('shell','chown -R '+uid+' '+base,check=True,timeout=120)
+    binary=engine+'/bin/wine'
+    assert d.shell('ls',binary)==binary
+    data['graphicsDriver']='vortek,gladio'
+    data['dxwrapper']='wined3d'
+    data['dxwrapperConfig']='renderer=gl'
+    options=dict(WINEPREFIX=prefix,WINELOADER=binary,WINESERVER=engine+'/bin/wineserver',
+                 PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
+                 BOX64_PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
+                 WINE_SIMULATE_WRITECOPY='1', WINEFSYNC='0',WINEESYNC='0',WINEDEBUG='-all,err+module')
+    data['envVars']=(data.get('envVars','')+' '+' '.join(k+'='+v for k,v in options.items())).strip()
+    d.adb('shell','cat > '+shlex.quote(cfg),data=json.dumps(data).encode(),check=True)
+    print('Prepared a separate runtime and private prefix. Original drive:',src,flush=True)
+    return original
+
+
+def extra(d,drive,dest):
+    base=d.DATA+'/files/battle-engine-test'
+    logdir=base+'/prefix/drive_c/users/xuser/AppData/Local/Battle.net/Logs'
+    for f in d.shell('find',logdir,'-type','f','-name','*.log').splitlines():
+        if f.startswith(logdir+'/'): (dest/f.rsplit('/',1)[-1]).write_text(d.shell('tail','-180',f))
+    (dest/'app-exit.txt').write_text(d.shell('dumpsys','activity','exit-info',d.PKG))
+    (dest/'crashes.txt').write_bytes(d.adb('logcat','-b','crash','-d'))

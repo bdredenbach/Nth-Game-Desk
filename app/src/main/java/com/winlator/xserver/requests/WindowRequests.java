@@ -150,7 +150,13 @@ public abstract class WindowRequests {
     public static void unmapWindow(XClient client, XInputStream inputStream, XOutputStream outputStream) throws XRequestError {
         int windowId = inputStream.readInt();
         Window window = client.xServer.windowManager.getWindow(windowId);
-        if (window == null) throw new BadWindow(windowId);
+        if (window == null) {
+            // EA's bootstrapper closes windows across multiple X connections. Its
+            // Wine thread can still send UnmapWindow after another client destroys
+            // that same window. The requested unmapping is already complete.
+            if (client.xServer.windowManager.wasRecentlyDestroyed(windowId)) return;
+            throw new BadWindow(windowId);
+        }
         client.xServer.windowManager.unmapWindow(window);
     }
 

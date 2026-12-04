@@ -18,6 +18,7 @@ import com.winlator.xserver.events.MapRequest;
 import com.winlator.xserver.events.ResizeRequest;
 import com.winlator.xserver.events.UnmapNotify;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -53,6 +54,14 @@ public class WindowManager extends XResourceManager {
         rootWindow = new Window(id, drawable, 0, 0, screenInfo.width, screenInfo.height, null);
         rootWindow.attributes.setMapped(true);
         windows.put(id, rootWindow);
+    }
+
+    private ArrayDeque<Integer> recentlyDestroyed;
+
+    public void allowLateInstallerUnmaps() { recentlyDestroyed = new ArrayDeque<>(); }
+
+    public boolean wasRecentlyDestroyed(int id) {
+        return recentlyDestroyed != null && recentlyDestroyed.contains(id);
     }
 
     public Window getWindow(int id) {
@@ -92,6 +101,10 @@ public class WindowManager extends XResourceManager {
         window.sendEvent(Event.STRUCTURE_NOTIFY, new DestroyNotify(window, window));
         parent.sendEvent(Event.SUBSTRUCTURE_NOTIFY, new DestroyNotify(parent, window));
         windows.remove(window.id);
+        if (recentlyDestroyed != null) {
+            if (recentlyDestroyed.size() == 256) recentlyDestroyed.removeFirst();
+            recentlyDestroyed.addLast(window.id);
+        }
         if (window.isInputOutput()) drawableManager.removeDrawable(window.getContent().id);
         triggerOnFreeResourceListener(window);
         if (window == focusedWindow) revertFocus();
@@ -189,6 +202,7 @@ public class WindowManager extends XResourceManager {
         final Window window = new Window(id, drawable, x, y, width, height, client);
         window.attributes.setWindowClass(windowClass);
         if (drawable != null) drawable.setOnDrawListener(() -> triggerOnUpdateWindowContent(window));
+        if (recentlyDestroyed != null) recentlyDestroyed.remove(Integer.valueOf(id));
         windows.put(id, window);
         parent.addChild(window);
         triggerOnCreateResourceListener(window);

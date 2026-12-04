@@ -362,6 +362,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         inputControlsManager = new InputControlsManager(this);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Initializing display and graphics");
         xServer = new XServer(this, screenInfo);
+        if (EaSetup.matches(getIntent())) xServer.windowManager.allowLateInstallerUnmaps();
         xServer.setWinHandler(winHandler);
         final boolean storefront = EpicLaunch.isStorefront(getIntent());
         final int modernTitle = storefront ? Atom.internAtom("_NET_WM_NAME") : -1;

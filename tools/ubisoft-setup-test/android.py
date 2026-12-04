@@ -7,7 +7,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 spec = importlib.util.spec_from_file_location('device', 'tools/ea-window-test/android.py')
 d = importlib.util.module_from_spec(spec)
@@ -39,9 +39,7 @@ def words(png):
     return [w for w in csv.DictReader(io.StringIO(raw), delimiter='\t') if w['text'].strip()]
 
 
-def click(w):
-    x = (int(w['left']) + int(w['width'])//2)//2
-    y = (int(w['top']) + int(w['height'])//2)//2
+def click(x, y):
     d.shell('input','mouse','swipe',str(x-8),str(y),str(x),str(y),'200')
     d.shell('input','touchscreen','tap',str(x),str(y))
 
@@ -92,17 +90,24 @@ def install():
         if exists and (finished or ('ubisoftconnectinstaller.exe' not in processes and
                                     d.shell('ls',folder+'/upc.exe') == folder+'/upc.exe')):
             return True
-        # Use the visible Windows wizard controls in the disposable test drive.
-        actions = {'next','agree','accept','install','finish','ok','close'}
-        for w in reversed(labels):
-            label = w['text'].casefold().strip('<>«»:._|[]() ')
-            if label in actions:
-                click(w)
-                if label == 'finish' and exists:
-                    finished = True
-                break
-        else:
-            if 'installer language' in simple or 'select a language' in simple:
+        # The main NSIS pages share a bottom action row. Text such as "I Accept"
+        # also appears inside the agreement, where clicking it does nothing.
+        im = Image.open(io.BytesIO(png)).convert('L')
+        box = im.point(lambda p: 255 if p>110 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
+        if box:
+            left, top, right, bottom = box
+            footer = [w for w in labels if int(w['top'])//2 > bottom - (right-left)*.075]
+            for w in reversed(footer):
+                label = w['text'].casefold().strip('<>«»:._|[]() ')
+                if label in {'next','agree','accept','install','finish','ok','close'}:
+                    click((int(w['left'])+int(w['width'])//2)//2,
+                          (int(w['top'])+int(w['height'])//2)//2)
+                    finished = label=='finish' and exists
+                    return False
+            # Standard MUI page with a primary action immediately to the left of Cancel.
+            if any(s in simple for s in ('license agreement','install location','destination folder','completing','installation complete')):
+                click(round(right - .277*(right-left)), round(bottom - .046*(right-left)))
+            elif 'anguage' in simple:
                 d.shell('input','keyevent','KEYCODE_ENTER')
         return False
     assert d.wait_for(step,275,3), 'Ubisoft wizard did not finish installing its client'

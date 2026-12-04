@@ -968,6 +968,38 @@ public class LibraryLaunchTest {
         assertFalse(report, report.contains("private.example"));
     }
 
+    @Test @Config(sdk=35) public void ubisoftCpuProfileBelongsOnlyToTheInstalledClient() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        File shelf = new File(app.getFilesDir(), "game-library");
+        File drive = createContainer(app, shelf);
+        File client = new File(drive, "Program Files (x86)/Ubisoft/Ubisoft Game Launcher/UbisoftConnect.exe");
+        Files.createDirectories(client.getParentFile().toPath());
+        Files.write(client.toPath(), steamProgram(false));
+        MainActivity activity = home();
+        androidx.appcompat.app.AlertDialog dialog = storeDialog(activity, "Ubisoft");
+        assertEquals("Open Ubisoft Connect", dialog.getButton(-1).getText().toString());
+        dialog.getButton(-1).performClick();
+        Intent launch = null;
+        long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(10);
+        while (launch == null && System.nanoTime() < deadline) {
+            shadowOf(android.os.Looper.getMainLooper()).idle();
+            launch = shadowOf(activity).getNextStartedActivity();
+            if (launch == null) Thread.sleep(25);
+        }
+        assertNotNull(launch);
+        assertTrue(UbisoftClient.isInstalledLaunch(launch));
+        String config = new String(Files.readAllBytes(UbisoftClient.cpuProfile(app).toPath()), "UTF-8");
+        assertTrue(config.contains("[upc.exe]") && config.contains("BOX64_DYNAREC_DIV0=1"));
+        assertTrue(config.contains("[UplayWebCore.exe]"));
+        for (String id : new String[]{BattleClient.ID, SteamClient.REPORT_ID, EpicClient.ID, EaClient.ID, "gog-test"})
+            assertFalse(UbisoftClient.isInstalledLaunch(new Intent(launch).putExtra("nth_game_id", id)));
+        assertFalse(UbisoftClient.isInstalledLaunch(new Intent(launch).putExtra("nth_installer", true)));
+        assertFalse(UbisoftClient.isInstalledLaunch(new Intent(launch).putExtra("exec_path", "UbisoftConnectInstaller.exe")));
+        Intent ordinary = new Intent(launch);
+        ordinary.removeExtra(UbisoftClient.OPEN_CLIENT);
+        assertFalse(UbisoftClient.isInstalledLaunch(ordinary));
+    }
+
     @Test @Config(sdk=35) public void battleRendererBelongsOnlyToOpenBattleAndRestoresTheNextLaunch() throws Exception {
         Context app = RuntimeEnvironment.getApplication();
         File drive = createContainer(app, new File(app.getFilesDir(), "game-library"));

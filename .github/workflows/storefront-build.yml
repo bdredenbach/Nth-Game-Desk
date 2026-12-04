@@ -1,7 +1,7 @@
 name: Build and check isolated storefront graphics
 on:
   push:
-    branches: [fix/battle-ubisoft-rendering]
+    branches: [fix/battle-ubisoft-rendering, fix/ubisoft-connect-startup]
     paths: ['app/**', '.github/workflows/storefront-build.yml']
   workflow_dispatch:
 permissions:
@@ -39,6 +39,7 @@ jobs:
           --tests '*LibraryLaunchTest.epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl'
           --tests '*LibraryLaunchTest.steamMenuOffersInstallThenOpensInstalledClientInSameDrive'
           --tests '*LibraryLaunchTest.gog*'
+          --tests '*LibraryLaunchTest.ubisoftCpuProfileBelongsOnlyToTheInstalledClient'
           --tests '*EaDisplaySessionTest'
       - uses: actions/upload-artifact@v4
         if: always()

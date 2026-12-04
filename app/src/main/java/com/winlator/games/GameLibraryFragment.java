@@ -511,7 +511,11 @@ public final class GameLibraryFragment extends Fragment {
                                 }));
             } else {
                 dialog.setMessage("Open the Ubisoft Connect desktop app on the Nth Games drive.")
-                        .setPositiveButton("Open Ubisoft Connect", (d, which) -> launch(UbisoftClient.ID, container, client, false, 0));
+                        .setPositiveButton("Open Ubisoft Connect", (d, which) -> runFileTask("Preparing Ubisoft Connect…", () -> {
+                            UbisoftClient.prepareCpuProfile(app);
+                            return client;
+                        }, file -> XServerDisplayActivity.startOrResume(requireActivity(),
+                                launchIntent(UbisoftClient.ID, container, file, false, 0).putExtra(UbisoftClient.OPEN_CLIENT, true))));
             }
             String last = LastRun.read(app, UbisoftClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Ubisoft Connect last run", last));

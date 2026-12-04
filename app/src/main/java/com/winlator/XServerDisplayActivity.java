@@ -111,6 +111,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.BattleClient;
 import com.winlator.games.BattleRuntime;
+import com.winlator.games.UbisoftClient;
 import com.winlator.games.EpicLaunch;
 import com.winlator.games.EaDisplaySession;
 import com.winlator.games.EpicSoftwareRenderer;
@@ -143,6 +144,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (activeLaunch != null) {
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
+                    || UbisoftClient.isInstalledLaunch(activeLaunch) != UbisoftClient.isInstalledLaunch(launch)
                     || BattleClient.isInstalledLaunch(activeLaunch) != BattleClient.isInstalledLaunch(launch)
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
                     || activeLaunch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false) != launch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false)
@@ -1044,6 +1046,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (BattleClient.isInstalledLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
             BattleRuntime.configure(this, container, rootFS, envVars);
             stage("Opening Battle.net sign-in on its private Windows drive…");
+        }
+        if (UbisoftClient.isInstalledLaunch(getIntent())) {
+            envVars.put("BOX64_RCFILE", UbisoftClient.cpuProfile(this).getAbsolutePath());
+            stage("Using Ubisoft Connect’s Box64 settings for this session…");
         }
         if (eaMesaReady) EaDisplaySession.configureMesaEnvironment(envVars);
         com.winlator.games.LastRun.record(this, getIntent().getStringExtra("nth_game_id"), "Starting Wine and Box64");

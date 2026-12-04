@@ -28,7 +28,7 @@ jobs:
           set -eu
           mkdir -p evidence
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb xdelta3 tesseract-ocr
+          sudo apt-get install -y -qq adb xdelta3 tesseract-ocr python3-pil
           curl -fsSL --retry 3 https://github.com/bdredenbach/Nth-Game-Desk/releases/download/v0.1.51-first-run-test/Nth-Game-Desk-0.1.51.apk -o GameDesk.apk
           echo 'e05b9da1b5cc173846ed45c014c0e47c47c0d3913dadae31304ee43e5b4d96e6  GameDesk.apk' | sha256sum -c -
           xdelta3 -d -s GameDesk.apk tools/ea-setup-test/update.vcdiff Update.apk

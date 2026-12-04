@@ -1,5 +1,7 @@
 """Exercise the same shelf buttons used on the Pixel, including an update over a populated drive."""
+from PIL import Image
 import importlib.util
+import io
 import os
 import subprocess
 import time
@@ -42,12 +44,29 @@ def check_import():
         # Older Android targets use app-rendered Toast windows. Capture the visible message
         # over the picker because dumpsys notification may expose only the callback token.
         png = out/('import-picker-'+str(attempt)+'.png')
-        def toast_visible():
-            png.write_bytes(d.adb('exec-out', 'screencap', '-p'))
-            words = subprocess.check_output(['tesseract',str(png),'stdout','--psm','11'],
-                                           stderr=subprocess.DEVNULL, text=True).casefold()
-            return 'exe or msi' in words and ('multiple files' in words or 'import a zip' in words)
-        assert d.wait_for(toast_visible, 3.3, .12), 'Import toast was not visible on tap '+str(attempt)
+        frames = []
+        for pause in (.65, .45, .45):
+            time.sleep(pause)
+            frames.append(d.adb('exec-out', 'screencap', '-p'))
+        readings = []
+        for frame in frames:
+            image = Image.open(io.BytesIO(frame))
+            # Isolate the bottom toast so the picker's empty-list drawing and toolbar
+            # do not interfere with recognition of a two-line message.
+            band = image.crop((0, int(image.height * .72), image.width, int(image.height * .96)))
+            crop = io.BytesIO()
+            band.save(crop, format='PNG')
+            words = subprocess.check_output(['tesseract','stdin','stdout','--psm','6'],
+                                           input=crop.getvalue(), stderr=subprocess.DEVNULL).decode().lower()
+            words = ' '.join(words.split())
+            readings.append(words)
+            if all(token in words for token in ('exe', 'msi', 'zip')):
+                png.write_bytes(frame)
+                break
+        else:
+            for i, frame in enumerate(frames):
+                (out/('toast-%d-frame-%d.png' % (attempt,i))).write_bytes(frame)
+            raise AssertionError('Import toast on tap %d: %r' % (attempt, readings))
         assert d.wait_for(lambda: re.search(r'mCurrentFocus=.*documentsui', d.shell('dumpsys','window'), re.I),
                           12, .3), 'Android document picker did not take focus'
         d.shell('input','keyevent','KEYCODE_BACK')

@@ -27,9 +27,11 @@ Choose **Ubisoft → Install Ubisoft Connect** on the PC games shelf and follow 
 
 ## Battle.net
 
-Choose **Battle → Install Battle.net** on the PC games shelf to run Blizzard’s Windows setup. Game Desk caches and verifies the installer from Blizzard. After installation, choose **Battle → Open Battle.net** to launch it again.
+Choose **Battle → Install Battle.net** on the PC games shelf and follow Blizzard’s installer. Game Desk creates a Windows drive for Battle.net. If Blizzard is already installed on the original Nth Games drive, the Battle menu offers **Set up private drive for sign-in** and **Open existing installation**. Setting up the private drive installs a separate copy of the launcher.
 
-**Open Battle.net** uses Gladio with WineD3D for the installed Blizzard client. On an ARM64 Android 15 emulator this kept Game Desk open through launcher startup. Blizzard’s sign-in page still failed to appear. The next ordinary Windows session restored the drive’s configured graphics driver, including after a forced close. Steam, Epic and EA started their installers on the same drive using VirGL, and GOG opened its offline installer picker.
+Choose **Battle → Open Battle.net** after installation. Its first open downloads a verified 65 MiB Wine runtime and requires 750 MiB free for extraction. Subsequent opens reuse it. Only the installed Battle client on that drive receives the alternate Wine runtime, Gladio graphics and browser settings. The other storefronts use their configured Windows drives.
+
+The [ARM64 Android 15 test](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47351042750) reached [Blizzard’s sign-in screen](docs/battle-android-sign-in.png). Account sign-in and gameplay still need a device check. [Runtime sources and build details](docs/battle-runtime.md).
 
 ## GOG offline installers
 

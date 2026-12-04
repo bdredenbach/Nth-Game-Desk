@@ -146,6 +146,7 @@ def reopen(name):
         return any(name.strip().lower() == 'battle.net.exe' for name in names)
     started = bool(d.wait_for(desktop_started,40,1))
     print('Desktop process observed:', started, flush=True)
+    assert started, 'Wine did not reach the installed Battle desktop process'
 
     def reopened():
         focus = d.shell('dumpsys', 'window')

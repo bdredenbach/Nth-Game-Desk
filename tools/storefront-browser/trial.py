@@ -57,11 +57,11 @@ def configure(d, cfg, drive, mode, store='battle'):
     uid=d.shell('stat','-c','%u:%g',binary)
     assert re.fullmatch(r'\d+:\d+',uid)
     d.shell('mv',binary,binary+'.original')
-    wrapper='#!/system/bin/sh\nexec '+shlex.quote(binary+'.original')+' "$@" >>'+shlex.quote(diagnostic)+' 2>&1\n'
-    d.adb('shell','cat > '+shlex.quote(binary),data=wrapper.encode(),check=True)
+    subprocess.run(['cc','-static','-O2','-Wall','-Wextra','tools/storefront-browser/wine_output.c','-o','wine-output'],check=True)
+    d.adb('push','wine-output',binary,check=True)
     d.shell('chown',uid,binary)
     d.shell('chmod','755',binary)
-    options=' WINEDEBUG=-all,+process,+seh,err+module BOX64_LOG=1'
+    options=' NTH_BATTLE_TRACE_PATH='+diagnostic+' WINEDEBUG=-all,+process,+seh,err+module BOX64_LOG=1'
     if mode=='conservative':
         options+=' BOX64_DYNAREC_STRONGMEM=2 BOX64_DYNAREC_BIGBLOCK=0 BOX64_DYNAREC_CALLRET=0 WINEESYNC=0'
     settings['envVars']=(settings.get('envVars','')+options).strip()

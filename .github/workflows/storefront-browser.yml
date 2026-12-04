@@ -2,7 +2,7 @@ name: Battle.net browser compatibility on ARM64 Android
 on:
   push:
     branches: [test/battle-graphics-isolation]
-    paths: ['.github/workflows/storefront-browser.yml']
+    paths: ['tools/storefront-browser/**', 'tools/battle-setup-test/browser_trial.py', '.github/workflows/storefront-browser.yml']
   workflow_dispatch:
 permissions:
   contents: read

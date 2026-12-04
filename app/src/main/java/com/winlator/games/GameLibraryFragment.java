@@ -169,11 +169,12 @@ public final class GameLibraryFragment extends Fragment {
         action(stores,"GOG",false,this::showGog);
         action(stores,"Epic",false,() -> withContainer(this::showEpic));
         if (stores.getOrientation() == LinearLayout.HORIZONTAL
-                && getResources().getConfiguration().screenWidthDp < 400 * getResources().getConfiguration().fontScale) {
+                && getResources().getConfiguration().screenWidthDp < 500 * getResources().getConfiguration().fontScale) {
             stores = storefrontRow();
         }
         addEaButton(stores);
         action(stores,"Battle",false,() -> withContainer(this::showBattle));
+        action(stores,"Ubisoft",false,() -> withContainer(this::showUbisoft));
         progressBar=null; progressText=null;
         if (progress!=null) {
             ProgressBar bar = new ProgressBar(requireContext(),null,android.R.attr.progressBarStyleHorizontal);
@@ -428,6 +429,28 @@ public final class GameLibraryFragment extends Fragment {
             }
             String last = LastRun.read(app, BattleClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Battle.net last run", last));
+            dialog.show();
+        });
+    }
+
+    private void showUbisoft(Container container) {
+        Context app = requireContext().getApplicationContext();
+        runFileTask("Checking for Ubisoft Connect…", () -> UbisoftClient.installed(container), client -> {
+            if (!isResumed()) return;
+            AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext()).setTitle("Ubisoft Connect")
+                    .setNegativeButton("Cancel", null);
+            if (client == null) {
+                dialog.setMessage("Download Ubisoft’s Windows installer (about 251 MiB) and follow its setup wizard.")
+                        .setPositiveButton("Install Ubisoft Connect", (d, which) ->
+                                runFileTask("Preparing Ubisoft Connect from Ubisoft…", () -> UbisoftClient.installer(app, shelf(app)), file -> {
+                                    if (isResumed()) launch(UbisoftClient.ID, container, file, false, 0);
+                                }));
+            } else {
+                dialog.setMessage("Open the Ubisoft Connect desktop app on the Nth Games drive.")
+                        .setPositiveButton("Open Ubisoft Connect", (d, which) -> launch(UbisoftClient.ID, container, client, false, 0));
+            }
+            String last = LastRun.read(app, UbisoftClient.ID);
+            if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Ubisoft Connect last run", last));
             dialog.show();
         });
     }

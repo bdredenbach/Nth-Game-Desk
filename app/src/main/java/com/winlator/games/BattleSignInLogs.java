@@ -1,0 +1,91 @@
+package com.winlator.games;
+
+import com.winlator.xenvironment.RootFS;
+
+import java.io.File;
+import java.io.IOException;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.text.DateFormat;
+import java.text.ParseException;
+import java.text.SimpleDateFormat;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.Date;
+import java.util.Locale;
+import java.util.TimeZone;
+
+/** Report recognized events only. Blizzard logs may also contain private account data. */
+final class BattleSignInLogs {
+    private static final int BLOCK = 128 * 1024;
+    private static final String DUPLICATE = "Leaving because another instance of battle.net is running";
+
+    private BattleSignInLogs() {}
+
+    static String report(String previous, File drive) {
+        if (!previous.contains("\nRequested Battle.net Launcher.exe\n")) return previous;
+        int newline = previous.indexOf('\n');
+        Date started;
+        try {
+            started = DateFormat.getDateTimeInstance().parse(previous.substring(0, newline));
+        } catch (ParseException invalidDate) {
+            return previous;
+        }
+        SimpleDateFormat utc = new SimpleDateFormat("yyyyMMdd'T'HHmmss", Locale.US);
+        utc.setTimeZone(TimeZone.getTimeZone("UTC"));
+        String from = utc.format(started);
+        File logs = new File(drive, "users/" + RootFS.USER + "/AppData/Local/Battle.net/Logs");
+        File[] files = logs.listFiles((dir, name) -> name.matches("(?:battle\\.net|libcef)-[0-9]{8}T[0-9]{6}(?:\\.[0-9]+)?\\.log"));
+        StringBuilder details = new StringBuilder(previous).append("\n\nBlizzard sign-in details");
+        if (files == null) files = new File[0];
+        Arrays.sort(files, Comparator.comparing(File::getName).reversed());
+        String primary = null, browser = null;
+        int duplicates = 0;
+        for (File file : files) {
+            String name = file.getName();
+            String stamp = name.substring(name.indexOf('-') + 1, name.indexOf('-') + 16);
+            if (stamp.compareTo(from) < 0 || !file.isFile()) continue;
+            boolean client = name.startsWith("battle.net-");
+            if (client ? primary != null : browser != null) continue;
+            try {
+                String content = sample(file);
+                if (client && content.contains(DUPLICATE)) duplicates++;
+                else if (client && !content.isEmpty()) primary = content;
+                else if (!client && !content.isEmpty()) browser = content;
+            } catch (IOException ignored) { /* Blizzard may be rotating the file. */ }
+        }
+        if (duplicates > 0) details.append("\nBlizzard reported that another copy was already running.");
+        if (primary == null) details.append("\nNo primary Battle.net startup log found for this run.");
+        else {
+            details.append("\nRead the primary Battle.net startup log.");
+            if (primary.contains("Loaded initial catalog")) details.append("\nBlizzard loaded its startup catalog.");
+            if (primary.contains("Reporting process: TrackingInfo(uid=battle.net")) details.append("\nThe update agent saw Battle.net running.");
+            if (primary.contains("EnableNonClientDpiScaling() failed")) details.append("\nQt reported an unavailable Windows DPI function.");
+            if (primary.contains("statusCode=200 state=Login")) details.append("\nBlizzard reported that the sign-in page loaded (HTTP 200).");
+            else details.append("\nThe inspected entries contain no confirmation that the sign-in page loaded.");
+        }
+        if (browser == null) details.append("\nNo browser log entries found for this run.");
+        else {
+            details.append("\nBlizzard’s embedded browser wrote a log.");
+            if (browser.contains("eglInitialize SwANGLE failed") || browser.contains("Failed to create shared context"))
+                details.append("\nThe browser reported a graphics context initialization error.");
+            if (browser.contains("ssl_client_socket_impl") && browser.contains("handshake failed"))
+                details.append("\nThe browser reported a TLS handshake error.");
+        }
+        return details.toString();
+    }
+
+    private static String sample(File file) throws IOException {
+        try (RandomAccessFile in = new RandomAccessFile(file, "r")) {
+            long length = in.length();
+            byte[] head = new byte[(int)Math.min(length, BLOCK)];
+            in.readFully(head);
+            String text = new String(head, StandardCharsets.UTF_8);
+            if (length == head.length) return text;
+            byte[] tail = new byte[(int)Math.min(length - head.length, BLOCK)];
+            in.seek(length - tail.length);
+            in.readFully(tail);
+            return text + "\n" + new String(tail, StandardCharsets.UTF_8);
+        }
+    }
+}

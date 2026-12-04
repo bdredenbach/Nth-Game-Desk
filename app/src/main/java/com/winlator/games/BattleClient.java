@@ -17,6 +17,7 @@ import java.nio.file.StandardOpenOption;
 
 public final class BattleClient {
     static final String OPEN_CLIENT = "nth_open_battle_client";
+    static final String SOFTWARE_SIGN_IN = "nth_battle_software_sign_in";
     static final String ID = "battle-net";
     private static final String INSTALLER = "Battle.net-Setup.exe";
     private static final String BASE = "https://downloader.battle.net/download/installer/win/1.0.69/";
@@ -36,6 +37,10 @@ public final class BattleClient {
         return launch.getBooleanExtra(OPEN_CLIENT, false) && ID.equals(launch.getStringExtra("nth_game_id"))
                 && launch.getBooleanExtra("nth_game", false) && !launch.getBooleanExtra("nth_installer", false)
                 && path != null && LAUNCHER.equalsIgnoreCase(new File(path).getName());
+    }
+
+    public static boolean usesSoftwareSignIn(Intent launch) {
+        return isInstalledLaunch(launch) && launch.getBooleanExtra(SOFTWARE_SIGN_IN, false);
     }
 
     static File installer(File shelf, File drive) throws IOException {

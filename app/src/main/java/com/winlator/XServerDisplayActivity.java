@@ -146,6 +146,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || UbisoftClient.isInstalledLaunch(activeLaunch) != UbisoftClient.isInstalledLaunch(launch)
+                    || BattleClient.usesSoftwareSignIn(activeLaunch) != BattleClient.usesSoftwareSignIn(launch)
                     || BattleClient.isInstalledLaunch(activeLaunch) != BattleClient.isInstalledLaunch(launch)
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
                     || activeLaunch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false) != launch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false)
@@ -1073,6 +1074,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         if (BattleClient.isInstalledLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
             BattleRuntime.configure(this, container, rootFS, envVars);
+            if (BattleClient.usesSoftwareSignIn(getIntent())) {
+                envVars.put("QT_QUICK_BACKEND", "software");
+                stage("Requested software drawing for Battle.net’s sign-in window and browser.");
+            }
             stage("Opening Battle.net sign-in on its private Windows drive…");
         }
         if (UbisoftClient.isInstalledLaunch(getIntent())) {
@@ -1543,7 +1548,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (BattleClient.isInstalledLaunch(intent) && BattleRuntime.isPrivateDrive(container)) {
                     File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
                     execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
-                    execArgs = BattleRuntime.BROWSER_ARGS;
+                    execArgs = BattleClient.usesSoftwareSignIn(intent)
+                            ? " --from-launcher --disable-gpu --disable-gpu-compositing" : BattleRuntime.BROWSER_ARGS;
                 }
                 else if (getIntent().getBooleanExtra("nth_installer", false)) {
                     execArgs = " /i \"" + execPath + "\"";

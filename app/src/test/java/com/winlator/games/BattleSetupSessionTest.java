@@ -19,6 +19,29 @@ import static org.junit.Assert.*;
 public class BattleSetupSessionTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
 
+    @Test public void readPrimarySignInEvidenceEvenAfterDuplicateLaunches() throws Exception {
+        Path drive = folder.getRoot().toPath();
+        Path logs = Files.createDirectories(drive.resolve("users/" + com.winlator.xenvironment.RootFS.USER + "/AppData/Local/Battle.net/Logs"));
+        java.util.Date start = java.util.Date.from(java.time.Instant.parse("2026-12-04T22:34:20Z"));
+        String report = java.text.DateFormat.getDateTimeInstance().format(start) + "\ndevice\nRequested Battle.net Launcher.exe\n";
+        String success = "UAuth: finished loading. statusCode=200 state=Login";
+        Files.write(logs.resolve("battle.net-20261204T221000.000000.log"), success.getBytes(StandardCharsets.UTF_8));
+        Path primary = logs.resolve("battle.net-20261204T223422.001500.log");
+        Files.write(primary, "Loaded initial catalog\nprivate-account-marker".getBytes(StandardCharsets.UTF_8));
+        Files.write(logs.resolve("battle.net-20261204T223533.000000.log"),
+                "Leaving because another instance of battle.net is running".getBytes(StandardCharsets.UTF_8));
+        Files.write(logs.resolve("libcef-20261204T223425.000000.log"),
+                "eglInitialize SwANGLE failed".getBytes(StandardCharsets.UTF_8));
+        String summary = BattleSignInLogs.report(report, drive.toFile());
+        assertTrue(summary.contains("another copy"));
+        assertTrue(summary.contains("startup catalog"));
+        assertTrue(summary.contains("graphics context"));
+        assertTrue(summary.contains("no confirmation"));
+        assertFalse(summary.contains("private-account-marker"));
+        Files.write(primary, success.getBytes(StandardCharsets.UTF_8), StandardOpenOption.APPEND);
+        assertTrue(BattleSignInLogs.report(report, drive.toFile()).contains("HTTP 200"));
+    }
+
     @Test public void openOnlyAfterCurrentSetupConfirmsDeliveryAndLauncherExists() throws Exception {
         Container container = new Container(2);
         container.setRootDir(folder.getRoot());

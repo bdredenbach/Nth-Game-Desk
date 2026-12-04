@@ -435,10 +435,14 @@ public final class GameLibraryFragment extends Fragment {
                         if (drive == null) createBattleDrive(shared);
                         else startBattle(shared, drive);
                     });
+            if (!installing && BattleRuntime.windowsReady(drive)) {
+                dialog.setNegativeButton("Software sign-in", (d, which) -> startBattle(shared, drive, true));
+            }
             String last = LastRun.read(app, BattleClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> {
                 if (drive == null) showReport("Battle.net last run", last);
-                else runFileTask("Reading Blizzard’s setup log…", () -> BattleSetupSession.previousReport(last, driveC(drive)),
+                else runFileTask("Reading Blizzard’s log…", () -> BattleSignInLogs.report(
+                        BattleSetupSession.previousReport(last, driveC(drive)), driveC(drive)),
                         report -> showReport("Battle.net last run", report));
             });
             dialog.show();
@@ -468,6 +472,10 @@ public final class GameLibraryFragment extends Fragment {
     }
 
     private void startBattle(Container shared, Container drive) {
+        startBattle(shared, drive, false);
+    }
+
+    private void startBattle(Container shared, Container drive, boolean softwareSignIn) {
         if (XServerDisplayActivity.hasActiveSession() && !XServerDisplayActivity.isDisplayingGame(BattleClient.ID)) {
             tell("Close the current Windows session first.");
             return;
@@ -487,7 +495,7 @@ public final class GameLibraryFragment extends Fragment {
         }, client -> {
             if (!isResumed()) return;
             if (client == null) installBattle(drive);
-            else openBattleClient(drive, client);
+            else openBattleClient(drive, client, softwareSignIn);
         });
     }
 
@@ -497,9 +505,10 @@ public final class GameLibraryFragment extends Fragment {
                 file -> launch(BattleClient.ID, container, file, false, 0));
     }
 
-    private void openBattleClient(Container container, File file) {
+    private void openBattleClient(Container container, File file, boolean softwareSignIn) {
         XServerDisplayActivity.startOrResume(requireActivity(),
-                launchIntent(BattleClient.ID, container, file, false, 0).putExtra(BattleClient.OPEN_CLIENT, true));
+                launchIntent(BattleClient.ID, container, file, false, 0).putExtra(BattleClient.OPEN_CLIENT, true)
+                        .putExtra(BattleClient.SOFTWARE_SIGN_IN, softwareSignIn));
     }
 
     private void showUbisoft(Container container) {

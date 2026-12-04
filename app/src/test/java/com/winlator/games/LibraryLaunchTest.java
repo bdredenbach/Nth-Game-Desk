@@ -1061,11 +1061,15 @@ public class LibraryLaunchTest {
             assertEquals(battle.id, open.getIntExtra("container_id", -1));
             assertEquals(client.getAbsolutePath(), open.getStringExtra("exec_path"));
             assertTrue(BattleClient.isInstalledLaunch(open));
+            assertFalse(BattleClient.usesSoftwareSignIn(open));
+            Intent software = new Intent(open).putExtra(BattleClient.SOFTWARE_SIGN_IN, true);
+            assertTrue(BattleClient.usesSoftwareSignIn(software));
             assertTrue(runToNativeDisplay(activity, open).contains("vortek / gladio · wined3d"));
             Intent setup = new Intent(open).putExtra("exec_path", new File(drive,"Battle.net-Setup.exe").getPath());
             assertFalse(BattleClient.isInstalledLaunch(setup));
             for (String id : new String[]{SteamClient.REPORT_ID, "gog-test", EaClient.ID, EpicClient.ID, UbisoftClient.ID}) {
                 assertFalse(BattleClient.isInstalledLaunch(new Intent(open).putExtra("nth_game_id", id)));
+                assertFalse(BattleClient.usesSoftwareSignIn(new Intent(software).putExtra("nth_game_id", id)));
             }
             Intent normal = new Intent(open);
             normal.removeExtra(BattleClient.OPEN_CLIENT);

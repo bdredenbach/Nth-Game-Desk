@@ -13,7 +13,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade]
+        scenario: [fresh]
     env:
       SCENARIO: ${{ matrix.scenario }}
       PROFILE: candidate

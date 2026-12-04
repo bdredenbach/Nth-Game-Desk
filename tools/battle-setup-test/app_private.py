@@ -95,6 +95,18 @@ def run():
         assert main_profile.get(k)==saved.get(k), k
     if previous: assert d.shell('sha256sum',previous)==original_digest
     print('Shared Windows drive and ordinary launch verified.',flush=True)
+    if not legacy:
+        import sys
+        import importlib.util
+        sys.path.insert(0,'tools/storefront-graphics')
+        spec=importlib.util.spec_from_file_location('shelfchecks','tools/storefront-graphics/verify.py')
+        checks=importlib.util.module_from_spec(spec)
+        checks_path={k:main_profile.get(k) for k in ('graphicsDriver','graphicsDriverConfig','dxwrapper','dxwrapperConfig')}
+        def saved_profile():
+            data=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
+            return {k:data.get(k) for k in checks_path}
+        spec.loader.exec_module(checks)
+        checks.other_shelves(d,saved_profile,lambda:d.shell('sha256sum',lib),default_gl,checks_path,report,out)
 
 
 try:

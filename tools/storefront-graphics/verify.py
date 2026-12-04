@@ -43,6 +43,10 @@ def verify(d,cfg,drive,out,reopen,report):
     (out/'restored.json').write_text(json.dumps({'saved_settings':normal,'original_gl_sha256':baseline,'restored_gl_sha256':digest()},indent=2))
     print('Unmodified shared settings and byte-identical VirGL driver confirmed after reopening a normal Windows app.',flush=True)
 
+    other_shelves(d,profile,digest,baseline,normal,session,out)
+
+
+def other_shelves(d,profile,digest,baseline,normal,session,out):
     # Exercise the other real shelf entries after Battle on this same drive. This
     # checks setup entry points and GOG's offline picker without account credentials.
     def restore_shelf():

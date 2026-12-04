@@ -31,6 +31,10 @@ def installation(private, auto_open=False):
     u.drive=drive
     target=drive+'/Program Files (x86)/Battle.net/Battle.net Launcher.exe'
     def complete():
+        if auto_open:
+            setup = report('battle-net')
+            if 'before Blizzard confirmed that the client was ready' in setup:
+                raise AssertionError(setup)
         if d.shell('ls',target)==target:
             for f in d.shell('find',drive+'/ProgramData/Battle.net/Agent','-iname','Operations-*.log').splitlines():
                 if "OP_UPDATE for 'battle.net' completed" in d.shell('tail','-65',f):

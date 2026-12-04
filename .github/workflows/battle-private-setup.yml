@@ -8,7 +8,7 @@ on:
       build_run:
         description: Run containing the candidate emulator-test-apk artifact
         required: true
-        default: '47427307338'
+        default: '47431011045'
 permissions:
   contents: read
   actions: read
@@ -43,7 +43,7 @@ jobs:
       - name: Wait for the candidate APK
         env:
           GH_TOKEN: ${{ github.token }}
-          BUILD_RUN: ${{ inputs.build_run || '47427307338' }}
+          BUILD_RUN: ${{ inputs.build_run || '47431011045' }}
         run: |
           for attempt in $(seq 1 45); do
             count=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BUILD_RUN/artifacts" --jq '[.artifacts[] | select(.name == "emulator-test-apk" and .expired == false)] | length')
@@ -56,7 +56,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: ${{ inputs.build_run || '47427307338' }}
+          run-id: ${{ inputs.build_run || '47431011045' }}
           name: emulator-test-apk
           path: candidate-apk
       - name: Prepare the source-built APK

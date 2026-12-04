@@ -37,7 +37,7 @@ public final class EaSetup {
         File dir=exe.getParentFile(), drive=new File(container.getRootDir(), ".wine/drive_c");
         String log="C:\\windows\\temp\\EA_app_setup.log";
         // Let Wine persist its registry and stop installer-owned processes while X is still available.
-        launcher.setGuestProgram(new String[]{"wine", "wineboot", "--end-session", "--shutdown"}, dir, null);
+        launcher.setGuestProgram(new String[]{"wineserver", "-w"}, dir, null);
         launcher.setPreparationOutput(line -> {
             String error = EaBrowserReport.xError(line);
             if (!error.isEmpty()) stage.accept(error);
@@ -56,6 +56,11 @@ public final class EaSetup {
             if (status != 0 || !installed(container))
                 throw new IOException("EA installer returned Wine status " + status + ". Check EA → Last run.");
             stage.accept("EA installed. Saving the Windows drive and closing the setup session…");
+            // Wine can return an X11 error while closing the installer's last window.
+            // The bootstrapper has already succeeded. Let the server flush its hives
+            // and wait for it to exit before handing the drive back to the shelf.
+            command.run("wine", "wineboot", "--end-session", "--shutdown");
+            command.run("wineserver", "-k");
         }, 600);
     }
 

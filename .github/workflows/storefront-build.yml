@@ -31,6 +31,8 @@ jobs:
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
       - name: Check launcher routing and restoring the shared drive
+        env:
+          JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2
         run: >
           ./gradlew --no-daemon :app:testDebugUnitTest
           --tests '*LibraryLaunchTest.battleRendererBelongsOnlyToOpenBattleAndRestoresTheNextLaunch'

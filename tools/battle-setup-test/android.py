@@ -96,10 +96,9 @@ def run():
                 (out/('setup-%02d.png'%len(seen))).write_bytes((out/'setup-current.png').read_bytes())
                 seen.add(text)
             last_text=text
-        if d.shell('ls',path)==path:
-            exe=d.shell('find',path.rsplit('/',1)[0],'-iname','Battle.net.exe')
-            if '/Battle.net.' in exe and 'Battle.net.exe' in exe:
-                return True
+        if d.shell('ls',path) == path:
+            files = d.shell('find', drive+'/ProgramData/Battle.net/Agent', '-iname', 'Operations-*.log').splitlines()
+            return any("OP_UPDATE for 'battle.net' completed" in d.shell('tail','-50',log) for log in files)
         label=text.lower()
         if re.search(r'blzbnt[a-z]*[0-9]{5,}|whoops!|something went wrong',label):
             raise RuntimeError('Blizzard installer reported '+text)
@@ -115,9 +114,15 @@ def run():
     assert d.wait_for(lambda:d.tap('Battle'),30)
     assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
     def reopened():
+        focus = d.shell('dumpsys', 'window')
+        if not re.search(r'mCurrentFocus=.*XServerDisplayActivity', focus):
+            return False
         words=screen('reopened')
         text=' '.join(w['text'] for w in words).casefold()
-        return any(word in text for word in ('log in','sign in','battle.net account','email or phone','create a free'))
+        print('Client screen:',text, flush=True)
+        fields = ('password' in text or 'email' in text or 'phone' in text)
+        action = any(word in text for word in ('log in','login','sign in','continue','create a free','create account'))
+        return fields and action
     assert d.wait_for(reopened,150,5),'Battle.net sign-in was not confirmed on reopen'
     print('Battle → Open Battle.net reached the sign-in screen.',flush=True)
 

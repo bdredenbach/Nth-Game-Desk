@@ -31,7 +31,7 @@ Choose **Battle → Install Battle.net** on the PC games shelf and follow Blizza
 
 Choose **Battle → Open Battle.net** after installation. Its first open downloads a verified 65 MiB Wine runtime and requires 750 MiB free for extraction. Subsequent opens reuse it. Only the installed Battle client on that drive receives the alternate Wine runtime, Gladio graphics and browser settings. The other storefronts use their configured Windows drives.
 
-The [ARM64 Android 15 test](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47351042750) reached [Blizzard’s sign-in screen](docs/battle-android-sign-in.png). Account sign-in and gameplay still need a device check. [Runtime sources and build details](docs/battle-runtime.md).
+The [fresh-install and upgrade tests on ARM64 Android 15](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47354093250) reached [Blizzard’s sign-in screen](docs/battle-android-sign-in.png) from the Battle button and verified it stayed visible for a full minute. After Battle closed, the original drive restored its configured graphics driver. Account authentication and gameplay still need a device check. [Runtime sources and build details](docs/battle-runtime.md).
 
 ## GOG offline installers
 

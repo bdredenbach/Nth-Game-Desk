@@ -1,6 +1,8 @@
 """Exercise the same shelf buttons used on the Pixel, including an update over a populated drive."""
 import importlib.util
 import os
+import subprocess
+import time
 import re
 from pathlib import Path
 
@@ -37,14 +39,21 @@ def check_import():
     (out/'game-shelf.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
     for attempt in (1, 2):
         assert d.tap('Import game')
-        toast = d.wait_for(lambda: 'For multiple files, import a ZIP.' in d.shell('dumpsys', 'notification', '--noredact'), 3, .12)
-        assert toast, 'Android did not enqueue the import hint on tap '+str(attempt)
+        # Older Android targets use app-rendered Toast windows. Capture the visible message
+        # over the picker because dumpsys notification may expose only the callback token.
+        png = out/('import-picker-'+str(attempt)+'.png')
+        def toast_visible():
+            png.write_bytes(d.adb('exec-out', 'screencap', '-p'))
+            words = subprocess.check_output(['tesseract',str(png),'stdout','--psm','11'],
+                                           stderr=subprocess.DEVNULL, text=True).casefold()
+            return 'exe or msi' in words and ('multiple files' in words or 'import a zip' in words)
+        assert d.wait_for(toast_visible, 3.3, .12), 'Import toast was not visible on tap '+str(attempt)
         assert d.wait_for(lambda: re.search(r'mCurrentFocus=.*documentsui', d.shell('dumpsys','window'), re.I),
                           12, .3), 'Android document picker did not take focus'
-        (out/('import-picker-'+str(attempt)+'.png')).write_bytes(d.adb('exec-out','screencap','-p'))
         d.shell('input','keyevent','KEYCODE_BACK')
         assert d.wait_for(lambda: 'text="Import game"' in ui(), 18, .3)
-        assert d.wait_for(lambda:'For multiple files, import a ZIP.' not in d.shell('dumpsys','notification','--noredact'), 10, .25)
+        # Let this long toast leave the screen before the next independent tap.
+        time.sleep(4)
     print('Shelf omits the old banner and Winetricks. Both import taps displayed the hint and opened the document picker.', flush=True)
 
 def seed_upgrade_game():

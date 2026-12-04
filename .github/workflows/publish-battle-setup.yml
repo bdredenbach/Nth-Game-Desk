@@ -1,0 +1,52 @@
+name: Publish tested Battle.net installer update
+on:
+  push:
+    branches: [feat/battle-net-setup]
+    paths: ['.github/workflows/publish-battle-setup.yml']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-24.04
+    env:
+      TEST_SHA: 4aac9a425db0641b52ae2d9a45a7527812cd7708
+      TEST_RUN: '47269914437'
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.TEST_SHA }}
+          persist-credentials: false
+          sparse-checkout: |
+            tools/battle-setup-test
+            tools/winetricks
+            app/src/main/assets/winetricks
+      - name: Publish the tested signed Android update
+        run: |
+          set -eu
+          test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success Battle.net installer on ARM64 Android"
+          changed="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TEST_SHA...$GITHUB_SHA" --jq '.files[].filename')"
+          test "$changed" = ".github/workflows/publish-battle-setup.yml"
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq xdelta3
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.52-setup-ui-test/Nth-Game-Desk-0.1.52.apk" -o GameDesk.apk
+          xdelta3 -d -s GameDesk.apk tools/battle-setup-test/update.vcdiff Update.apk
+          sha256sum -c tools/battle-setup-test/update.sha256
+          mv Update.apk Nth-Game-Desk-0.1.53.apk
+          python3 tools/winetricks/source_bundle.py
+          unzip -tq Winetricks-sources.zip
+          gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name battle-setup --dir evidence
+          cp evidence/shelf.png Battle-shelf.png
+          cp evidence/setup-00.png Battle-net-setup.png
+          cat > notes.md <<'NOTES'
+          Choose **Battle → Install Battle.net** on the PC games shelf. Game Desk downloads and verifies Blizzard’s Windows installer on demand. Follow the Windows setup prompts. After installation, choose **Battle → Open Battle.net**. The Battle menu also includes a last-run report.
+
+          This signed APK updates 0.1.52 in place. The ARM64 Android test installs Battle.net through the shelf and reopens the installed client.
+          NOTES
+          if grep -qx 'visible' evidence/account-form.txt; then
+            echo 'The Windows account form appeared on the ARM64 test device. Signing into a Blizzard account and launching games were outside this test.' >> notes.md
+          else
+            echo 'The Windows launcher opened, but its account form did not appear during the ARM64 test. Account sign-in and games remain unverified.' >> notes.md
+          fi
+          gh release create v0.1.53-battle-test Nth-Game-Desk-0.1.53.apk Winetricks-sources.zip Battle-shelf.png Battle-net-setup.png --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title '0.1.53 – Battle.net installer' --notes-file notes.md

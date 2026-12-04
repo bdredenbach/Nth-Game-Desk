@@ -425,7 +425,8 @@ public final class GameLibraryFragment extends Fragment {
                                 }));
             } else {
                 dialog.setMessage("Open Battle.net to sign in and access your games.")
-                        .setPositiveButton("Open Battle.net", (d, which) -> launch(BattleClient.ID, container, client, false, 0));
+                        .setPositiveButton("Open Battle.net", (d, which) -> XServerDisplayActivity.startOrResume(requireActivity(),
+                                launchIntent(BattleClient.ID, container, client, false, 0).putExtra(BattleClient.OPEN_CLIENT, true)));
             }
             String last = LastRun.read(app, BattleClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> showReport("Battle.net last run", last));

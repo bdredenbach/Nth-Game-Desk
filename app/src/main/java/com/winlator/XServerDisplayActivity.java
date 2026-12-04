@@ -109,6 +109,7 @@ import java.util.Iterator;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import com.winlator.games.BattleClient;
 import com.winlator.games.EpicLaunch;
 import com.winlator.games.EaDisplaySession;
 import com.winlator.games.EpicSoftwareRenderer;
@@ -300,11 +301,12 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
             this.graphicsDriver = GraphicsDrivers.parseIdentifiers(graphicsDriver);
             this.graphicsDriverConfig = GraphicsDrivers.parseConfigs(graphicsDriver, graphicsDriverConfig);
-            if (EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
+            boolean battleClient = BattleClient.isInstalledLaunch(getIntent());
+            if (battleClient || EpicLaunch.usesGladio(getIntent())) this.graphicsDriver[1] = GraphicsDrivers.GLADIO;
             if (EpicLaunch.usesDxvk(getIntent())) {
                 dxwrapper = DXWrappers.DXVK;
                 dxwrapperConfig = "version=" + DefaultVersion.MINOR_DXVK;
-            } else if (EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent())) || EaDisplaySession.isInstalledLauncher(getIntent())) {
+            } else if (battleClient || EpicLaunch.SOFTWARE.equals(EpicLaunch.graphicsOption(getIntent())) || EaDisplaySession.isInstalledLauncher(getIntent())) {
                 dxwrapper = DXWrappers.WINED3D;
                 dxwrapperConfig = "version=" + DefaultVersion.WINED3D + ",renderer=gl";
             } else if (EpicLaunch.WINE_VULKAN.equals(EpicLaunch.graphicsOption(getIntent()))) {

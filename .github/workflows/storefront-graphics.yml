@@ -2,6 +2,7 @@ name: Battle.net renderer trials on ARM64 Android
 on:
   push:
     branches: [fix/battle-ubisoft-rendering]
+    paths: ['tools/battle-setup-test/renderer_trial.py', 'tools/storefront-graphics/trial.py', '.github/workflows/storefront-graphics.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -11,7 +12,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        profile: [gladio, dxvk, mesa]
+        profile: [accelerated, browser-cpu, in-process, mesa-local]
     env:
       PROFILE: ${{ matrix.profile }}
     timeout-minutes: 25

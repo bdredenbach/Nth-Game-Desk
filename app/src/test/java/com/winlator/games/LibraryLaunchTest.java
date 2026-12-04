@@ -966,6 +966,43 @@ public class LibraryLaunchTest {
         assertFalse(report, report.contains("private.example"));
     }
 
+    @Test @Config(sdk=35) public void battleRendererBelongsOnlyToOpenBattleAndRestoresTheNextLaunch() throws Exception {
+        MainActivity activity = home();
+        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
+        com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
+        container.setGraphicsDriver("vortek,virgl");
+        container.setDXWrapper("wined3d");
+        container.saveData();
+        RootFS root = RootFS.find(activity);
+        try {
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "rootfs.tzst", root.getRootDir()));
+            assertTrue(com.winlator.core.TarCompressorUtils.extract(com.winlator.core.TarCompressorUtils.Type.ZSTD,
+                    activity, "container_pattern.tzst", container.getRootDir()));
+            File client = new File(drive, "Program Files (x86)/Battle.net/Battle.net Launcher.exe");
+            Files.createDirectories(client.getParentFile().toPath());
+            Files.write(client.toPath(), steamProgram(false));
+            tap(activity, "Battle");
+            choose(latestDialog(), "Open Battle.net");
+            Intent open = shadowOf(activity).getNextStartedActivity();
+            assertTrue(BattleClient.isInstalledLaunch(open));
+            assertTrue(runToNativeDisplay(activity, open).contains("vortek / gladio · wined3d"));
+            Intent setup = new Intent(open).putExtra("exec_path", new File(drive,"Battle.net-Setup.exe").getPath());
+            assertFalse(BattleClient.isInstalledLaunch(setup));
+            for (String id : new String[]{SteamClient.REPORT_ID, "gog-test", EaClient.ID, EpicClient.ID, UbisoftClient.ID}) {
+                assertFalse(BattleClient.isInstalledLaunch(new Intent(open).putExtra("nth_game_id", id)));
+            }
+            Intent normal = new Intent(open);
+            normal.removeExtra(BattleClient.OPEN_CLIENT);
+            assertFalse(BattleClient.isInstalledLaunch(normal));
+            assertTrue(runToNativeDisplay(activity, normal).contains("vortek / virgl · wined3d"));
+            assertEquals("vortek,virgl", new com.winlator.container.ContainerManager(activity)
+                    .getContainerById(1).getGraphicsDriver());
+        } finally {
+            org.apache.commons.io.FileUtils.deleteDirectory(root.getRootDir());
+        }
+    }
+
     @Test @Config(sdk=35) public void epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl() throws Exception {
         MainActivity activity = home();
         File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));

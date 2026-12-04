@@ -123,10 +123,19 @@ def run():
 
 
 def reopen(name):
-    assert d.wait_for(lambda:d.tap('Battle'),30)
-    assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
+    if name in ('browser-cpu','in-process'):
+        path=d.DATA+'/files/battle-probe.desktop'
+        flag='--disable-gpu' if name=='browser-cpu' else '--in-process-gpu'
+        entry='[Desktop Entry]\nExec=wine C:/Program Files (x86)/Battle.net/Battle.net.exe\n[Extra Data]\nexecArgs='+flag+'\n'
+        d.adb('shell','cat > '+path,data=entry.encode(),check=True)
+        d.shell('chmod','644',path)
+        cid=re.search(r'/xuser-(\d+)/',drive)[1]
+        print(d.shell('am','start','-W','-n',d.DISPLAY,'--ei','container_id',cid,'--es','shortcut_path',path,'--es','nth_game_id','battle-net','--ez','nth_game','true'),flush=True)
+    else:
+        assert d.wait_for(lambda:d.tap('Battle'),30)
+        assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
     def desktop_started():
-        if 'Requested Battle.net Launcher.exe' not in report():
+        if name not in ('browser-cpu','in-process') and 'Requested Battle.net Launcher.exe' not in report():
             return False
         names = d.shell('ps','-A','-o','NAME').splitlines()
         return any(name.strip().lower() == 'battle.net.exe' for name in names)
@@ -137,6 +146,14 @@ def reopen(name):
         focus = d.shell('dumpsys', 'window')
         if not re.search(r'mCurrentFocus=.*XServerDisplayActivity', focus):
             return False
+        procs=d.shell('ps','-A','-o','PID,NAME')
+        flags=[]
+        for line in procs.splitlines():
+            cols=line.split()
+            if len(cols)==2 and cols[1].lower()=='battle.net.exe' and cols[0].isdigit():
+                args=d.adb('exec-out','cat','/proc/'+cols[0]+'/cmdline').split(b'\0')
+                flags.append((cols[0],[x.decode(errors='replace')[:400] for x in args if x.startswith(b'--')]))
+        with (out/name/'process-options.txt').open('a') as stream: print(flags,file=stream)
         words=screen(name+'/reopened')
         stamp=int(time.monotonic())
         (out/name/(str(stamp)+'.png')).write_bytes((out/name/'reopened.png').read_bytes())

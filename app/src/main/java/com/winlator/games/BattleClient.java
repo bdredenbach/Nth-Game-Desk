@@ -1,5 +1,7 @@
 package com.winlator.games;
 
+import android.content.Intent;
+
 import com.winlator.container.Container;
 import com.winlator.container.Drive;
 import com.winlator.core.WineRegistryEditor;
@@ -13,7 +15,8 @@ import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.StandardOpenOption;
 
-final class BattleClient {
+public final class BattleClient {
+    static final String OPEN_CLIENT = "nth_open_battle_client";
     static final String ID = "battle-net";
     private static final String INSTALLER = "Battle.net-Setup.exe";
     private static final String BASE = "https://downloader.battle.net/download/installer/win/1.0.69/";
@@ -21,6 +24,13 @@ final class BattleClient {
     private static final String LAUNCHER = "Battle.net Launcher.exe";
 
     private BattleClient() {}
+
+    public static boolean isInstalledLaunch(Intent launch) {
+        String path = launch.getStringExtra("exec_path");
+        return launch.getBooleanExtra(OPEN_CLIENT, false) && ID.equals(launch.getStringExtra("nth_game_id"))
+                && launch.getBooleanExtra("nth_game", false) && !launch.getBooleanExtra("nth_installer", false)
+                && path != null && LAUNCHER.equalsIgnoreCase(new File(path).getName());
+    }
 
     static File installer(File shelf, File drive) throws IOException {
         File dir = GameImport.inside(shelf, "Battle.net Setup");

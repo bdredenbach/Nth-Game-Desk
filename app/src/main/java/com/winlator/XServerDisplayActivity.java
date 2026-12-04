@@ -824,13 +824,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
             } else if (BattleClient.isSetupLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
                 battleSetup = new BattleSetupSession(container);
-                File installer = new File(getIntent().getStringExtra("exec_path"));
-                String path = WineUtils.unixToDOSPath(installer.getAbsolutePath(), container);
-                // Blizzard can leave its updater running after the first process exits.
-                guestProgramLauncherComponent.setGuestProgram(new String[]{"wineserver", "-w"}, installer.getParentFile(), null);
+                // Use the normal virtual desktop for Blizzard’s language picker and installer windows.
+                String[] setupCommand = ProcessHelper.splitCommand("wine explorer /desktop=nogui," + xServer.screenInfo
+                        + " " + getWineStartCommand());
+                guestProgramLauncherComponent.setGuestProgram(new String[]{"wineserver", "-w"}, rootFS.getRootDir(), null);
                 guestProgramLauncherComponent.setPreparation(command -> {
-                    battleInstallerExit = command.run("wine", path);
-                    if (battleInstallerExit != 0) stage("Blizzard’s installer process exited with status " + battleInstallerExit + ".");
+                    battleInstallerExit = command.run(setupCommand);
+                    if (battleInstallerExit != 0) stage("Blizzard’s setup desktop exited with status " + battleInstallerExit + ".");
                 }, Integer.MAX_VALUE);
                 stage("Starting Blizzard setup and waiting for its update agent.");
             } else if (EaSetup.matches(getIntent())) {

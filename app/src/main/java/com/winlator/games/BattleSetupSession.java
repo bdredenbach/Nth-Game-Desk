@@ -109,6 +109,7 @@ public final class BattleSetupSession {
     }
 
     private static String phase(String line) {
+        if (line.contains("Bootstrapper State: STATE_SELECT_LANGUAGE")) return "Blizzard opened the language picker.";
         if (line.contains("Bootstrapper State: STATE_START_AGENT")) return "Blizzard is starting its update agent.";
         if (line.contains("Bootstrapper State: STATE_UPDATE_AGENT")) return "Blizzard is updating its agent.";
         if (line.contains("Waiting for user to finish installation configuration")) return "Blizzard is waiting for the install choices.";

@@ -1,4 +1,4 @@
-name: Publish tested first-run runtime update
+name: Publish tested Windows setup UI update
 on:
   push:
     branches: [feat/first-run-windows-runtimes]
@@ -10,8 +10,8 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     env:
-      TEST_SHA: d5411f70ea98ff5eb6a226f0bd22c439d6a92166
-      TEST_RUN: '47261987232'
+      TEST_SHA: c285d8c8bb3f488a3e89bd7cfaf858dd79179d93
+      TEST_RUN: '47264971467'
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
@@ -28,17 +28,21 @@ jobs:
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success First-run Windows setup on ARM64 Android"
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdelta3
-          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.50-ea-setup-test/Nth-Game-Desk-0.1.50.apk" -o GameDesk.apk
+          curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.51-first-run-test/Nth-Game-Desk-0.1.51.apk" -o GameDesk.apk
           xdelta3 -d -s GameDesk.apk tools/ea-setup-test/update.vcdiff Update.apk
           sha256sum -c tools/ea-setup-test/update.sha256
-          mv Update.apk Nth-Game-Desk-0.1.51.apk
+          mv Update.apk Nth-Game-Desk-0.1.52.apk
           python3 tools/winetricks/source_bundle.py
           unzip -tq Winetricks-sources.zip
           gh run download "$TEST_RUN" --repo "$GITHUB_REPOSITORY" --name ea-setup-fresh --dir evidence
-          cp evidence/signin.png EA-sign-in-ARM64.png
+          cp evidence/windows-setup.png Windows-setup-ARM64.png
+          cp evidence/game-shelf.png Game-shelf-ARM64.png
+          cp evidence/import-picker-2.png Import-game-toast-ARM64.png
           cat > notes.md <<'NOTES'
-          A new Nth Games drive automatically installs Wine Gecko 2.47.4 (32-bit and 64-bit), Wine Mono 10.1.0, Microsoft Visual C++ 2010 SP1 x86, and Visual C++ 2015–2022 for x86 and x64. Initial setup downloads the installers from Wine and Microsoft. If setup is interrupted, choose **Finish Windows setup** on the shelf.
+          Windows setup uses the same progress card as the system-files installer. It shows the current Wine or Microsoft installer step over the waterfront.
 
-          Install the APK over 0.1.50 to keep an existing drive. EA remains optional under **EA → Install EA app**. ARM64 Android tests cover first launch and updating a populated drive. The attached screenshot shows the EA account screen in the test environment.
+          Import game fills the top row. Each tap shows a tip for choosing an EXE, MSI, or ZIP and opens the Android file picker. Visual C++ still installs automatically during first-run setup. EA is optional.
+
+          Install this signed APK over 0.1.51 to keep the Windows drive and imported games. The screenshots are from the fresh-install ARM64 Android test.
           NOTES
-          gh release create v0.1.51-first-run-test Nth-Game-Desk-0.1.51.apk Winetricks-sources.zip EA-sign-in-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --title '0.1.51 – First-run Windows runtimes' --notes-file notes.md
+          gh release create v0.1.52-setup-ui-test Nth-Game-Desk-0.1.52.apk Winetricks-sources.zip Windows-setup-ARM64.png Game-shelf-ARM64.png Import-game-toast-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --title '0.1.52 – Windows setup and game import' --notes-file notes.md

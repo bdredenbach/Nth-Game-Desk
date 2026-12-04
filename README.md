@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.55 (development)
+# Nth Game Desk 0.1.56
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -24,6 +24,10 @@ In the in-game drawer, **Close game** opens Android’s picture-in-picture windo
 ## Ubisoft Connect
 
 Choose **Ubisoft → Install Ubisoft Connect** on the PC games shelf and follow Ubisoft’s Windows setup wizard. After installation, choose **Ubisoft → Open Ubisoft Connect**. Game Desk downloads the installer on demand and keeps a verified copy for retries.
+
+If Ubisoft Connect is already installed, go straight to **Open Ubisoft Connect**. That action selects Ubisoft-specific Box64 settings for the launcher and its child processes on the existing Nth Games drive. It uses the Wine runtime already on the phone.
+
+Fresh-install and upgrade tests on ARM64 Android 15 opened the Ubisoft sign-in form and kept the email and password fields visible for a full minute. Opening Notepad afterward used the original Box64 settings on the same drive. Account sign-in and gameplay still need a device check. [Sign-in screenshot](docs/ubisoft-android-sign-in.png) · [Emulator test results](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47367252113)
 
 ## Battle.net
 

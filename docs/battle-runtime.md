@@ -10,3 +10,5 @@ The [packaging workflow](https://github.com/bdredenbach/Nth-Game-Desk/blob/51dd2
 ## Android emulator results
 
 On an ARM64 Android 15 device with 4096-byte pages, Blizzard’s account field and Continue button were visible 60 seconds after the form first appeared. The same browser arguments with Game Desk’s bundled Wine did not show a sign-in form. Ubisoft Connect started on a separate test drive with the private Wine runtime and software-rendering arguments. It showed its desktop shortcut and never displayed account fields during the observation period. The app selects this runtime only for Battle.net. [Three-way comparison](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47352358012).
+
+The [source-built APK shelf test](https://github.com/bdredenbach/Nth-Game-Desk/actions/runs/47355354543) opened Blizzard’s account form, force-closed the session, reopened the shared drive, and checked all four existing storefront entry points. Steam, Epic, and EA started their Windows installers using VirGL and WineD3D. GOG opened its Android file picker. Account authentication and game launches were outside this test.

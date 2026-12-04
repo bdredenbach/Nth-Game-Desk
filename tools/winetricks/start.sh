@@ -82,3 +82,18 @@ d5e4d9a3e835fa679450145d6a7d94e36573a509317111904d9b3712c30d9066  system32/vcrun
 HASHES
 stage "Visual C++ files verified. Closing the setup session…"
 "$WINE" wineboot --end-session --shutdown
+if [ "${NTH_FIRST_SETUP:-0}" = 1 ]; then
+    stage "Saving installed programs to the Windows registry…"
+    # wineboot can return while Wine's services still own the registry. This is
+    # a dedicated setup session. Request server shutdown on this prefix and wait
+    # for Wine to finish writing its hives before Android tears down the display.
+    "$WINESERVER" -k || true
+    /system/bin/timeout 45 "$WINESERVER" -w
+    for product in 'Wine Gecko (32-bit)' 'Wine Gecko (64-bit)' 'Wine Mono Runtime' 'Wine Mono Windows Support' 'Microsoft Visual C++ 2010  x86 Redistributable'; do
+        if ! grep -Fiq "$product" "$WINEPREFIX/system.reg" "$WINEPREFIX/user.reg"; then
+            stage "Windows could not verify the saved registration for $product."
+            exit 1
+        fi
+    done
+    stage "Installed programs verified on the Windows drive."
+fi

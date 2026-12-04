@@ -808,6 +808,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 guestProgramLauncherComponent.setHostTool(GameWinetricks.command(this, rootFS, container.getRootDir()));
                 stage("Running Winetricks for Visual C++ 2015–2022.");
             } else if (WindowsRuntimes.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
+                envVars.put("NTH_FIRST_SETUP", "1");
                 WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
             } else if (EaSetup.matches(getIntent())) {
                 EaSetup.configure(guestProgramLauncherComponent, new File(getIntent().getStringExtra("exec_path")), container,

@@ -3,11 +3,15 @@ package com.winlator.games;
 import com.winlator.container.Container;
 import com.winlator.container.Drive;
 import com.winlator.core.WineRegistryEditor;
+import com.winlator.xenvironment.RootFS;
 
 import java.io.File;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
+import java.nio.file.StandardOpenOption;
 
 final class BattleClient {
     static final String ID = "battle-net";
@@ -18,10 +22,18 @@ final class BattleClient {
 
     private BattleClient() {}
 
-    static File installer(File shelf) throws IOException {
+    static File installer(File shelf, File drive) throws IOException {
         File dir = GameImport.inside(shelf, "Battle.net Setup");
         Files.createDirectories(dir.toPath());
         WindowsRuntimes.fetch(dir, INSTALLER, BASE, DIGEST);
+        File settings = GameImport.inside(drive, "users/" + RootFS.USER + "/AppData/Roaming/Battle.net/Battle.net.config");
+        Files.createDirectories(settings.getParentFile().toPath());
+        try {
+            String defaults = "{\"Client\":{\"HardwareAcceleration\":\"false\"}}";
+            Files.write(settings.toPath(), defaults.getBytes(StandardCharsets.UTF_8), StandardOpenOption.CREATE_NEW);
+        } catch (FileAlreadyExistsException ignored) {
+            // Preserve settings in an existing Blizzard profile.
+        }
         return new File(dir, INSTALLER);
     }
 

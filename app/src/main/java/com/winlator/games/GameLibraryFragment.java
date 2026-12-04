@@ -419,7 +419,7 @@ public final class GameLibraryFragment extends Fragment {
             if (client == null) {
                 dialog.setMessage("Install Blizzard’s Windows launcher on the Nth Games drive. Setup needs an internet connection.")
                         .setPositiveButton("Install Battle.net", (d, which) ->
-                                runFileTask("Preparing Blizzard’s Battle.net installer…", () -> BattleClient.installer(shelf(app)), file -> {
+                                runFileTask("Preparing Blizzard’s Battle.net installer…", () -> BattleClient.installer(shelf(app), driveC(container)), file -> {
                                     if (isResumed()) launch(BattleClient.ID, container, file, false, 0);
                                 }));
             } else {

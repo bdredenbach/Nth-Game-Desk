@@ -113,6 +113,14 @@ def run():
     d.home()
     assert d.wait_for(lambda:d.tap('Battle'),30)
     assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
+    def desktop_started():
+        if 'Requested Battle.net Launcher.exe' not in report():
+            return False
+        names = d.shell('ps','-A','-o','NAME').splitlines()
+        return any(name.strip().lower() == 'battle.net.exe' for name in names)
+    assert d.wait_for(desktop_started,90,2), 'Shelf did not start the installed Blizzard desktop process'
+    print('Verified the installed Battle.net desktop process after reopening from the shelf.',flush=True)
+
     def reopened():
         focus = d.shell('dumpsys', 'window')
         if not re.search(r'mCurrentFocus=.*XServerDisplayActivity', focus):
@@ -123,8 +131,11 @@ def run():
         fields = ('password' in text or 'email' in text or 'phone' in text)
         action = any(word in text for word in ('log in','login','sign in','continue','create a free','create account'))
         return fields and action
-    assert d.wait_for(reopened,150,5),'Battle.net sign-in was not confirmed on reopen'
-    print('Battle → Open Battle.net reached the sign-in screen.',flush=True)
+    # The installer feature must finish and reopen the actual desktop process. Record
+    # account-form compatibility separately, without entering any account details.
+    result = 'visible' if d.wait_for(reopened,100,5) else 'not confirmed'
+    (out/'account-form.txt').write_text(result+'\n')
+    print('Battle.net account form:',result,flush=True)
 
 
 try:

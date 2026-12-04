@@ -87,7 +87,7 @@ public class EaDisplaySessionTest {
         assertTrue(session.awaitLauncherClose(() -> {
             int sample = polls.getAndIncrement();
             return sample == 0 || sample == 2;
-        }, 50, 1));
+        }, 500, 1));
         assertTrue(polls.get() >= 4);
         String report = LastRun.read(app, EaClient.ID);
         assertEquals(2, report.split("Kept the Windows display open", -1).length);

@@ -1,0 +1,37 @@
+name: Assemble the private Battle runtime components
+on:
+  push:
+    branches: [test/battle-graphics-isolation]
+    paths: ['.github/workflows/battle-runtime-overlay.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+jobs:
+  pack:
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47351042750
+          name: private-socket-components
+          path: pieces
+      - name: Package Wine and the ARM64 GMP library used in the sign-in test
+        run: |
+          set -eu
+          mkdir -p payload/bin payload/lib/wine/x86_64-unix payload/native payload/notices
+          cp pieces/wineserver payload/bin/
+          cp pieces/ntdll.so payload/lib/wine/x86_64-unix/
+          cp -L /usr/lib/aarch64-linux-gnu/libgmp.so.10 payload/native/libgmp.so.10
+          cp /usr/share/doc/libgmp10/copyright payload/notices/gmp-copyright.txt
+          dpkg-query -W -f='${Package} ${Version}\n' libgmp10 > payload/notices/gmp-version.txt
+          curl -fsSL https://raw.githubusercontent.com/ValveSoftware/wine/b8fdff8e1f855b5276ec4ddca0f31b2792554322/COPYING.LIB > payload/notices/wine-LGPL.txt
+          chmod 0755 payload/bin/wineserver payload/lib/wine/x86_64-unix/ntdll.so payload/native/libgmp.so.10
+          tar --sort=name --owner=0 --group=0 --mtime=@0 -C payload -cf - bin lib native notices | zstd -19 -o battle-runtime-overlay.tzst
+          sha256sum battle-runtime-overlay.tzst
+      - uses: actions/upload-artifact@v4
+        with:
+          name: battle-runtime-overlay
+          path: battle-runtime-overlay.tzst
+          retention-days: 7

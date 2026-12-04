@@ -142,6 +142,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         if (activeLaunch != null) {
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
+                    || BattleClient.isInstalledLaunch(activeLaunch) != BattleClient.isInstalledLaunch(launch)
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
                     || activeLaunch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false) != launch.getBooleanExtra(EpicLaunch.SKIP_SELF_UPDATE, false)
                     || !Objects.equals(EpicLaunch.graphicsOption(activeLaunch), EpicLaunch.graphicsOption(launch))

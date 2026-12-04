@@ -967,8 +967,9 @@ public class LibraryLaunchTest {
     }
 
     @Test @Config(sdk=35) public void battleRendererBelongsOnlyToOpenBattleAndRestoresTheNextLaunch() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        File drive = createContainer(app, new File(app.getFilesDir(), "game-library"));
         MainActivity activity = home();
-        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
         com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
         container.setGraphicsDriver("vortek,virgl");
         container.setDXWrapper("wined3d");
@@ -982,8 +983,10 @@ public class LibraryLaunchTest {
             File client = new File(drive, "Program Files (x86)/Battle.net/Battle.net Launcher.exe");
             Files.createDirectories(client.getParentFile().toPath());
             Files.write(client.toPath(), steamProgram(false));
-            tap(activity, "Battle");
-            choose(latestDialog(), "Open Battle.net");
+            androidx.appcompat.app.AlertDialog dialog = storeDialog(activity, "Battle");
+            assertEquals("Open Battle.net", dialog.getButton(-1).getText().toString());
+            dialog.getButton(-1).performClick();
+            shadowOf(android.os.Looper.getMainLooper()).idle();
             Intent open = shadowOf(activity).getNextStartedActivity();
             assertTrue(BattleClient.isInstalledLaunch(open));
             assertTrue(runToNativeDisplay(activity, open).contains("vortek / gladio · wined3d"));
@@ -1004,8 +1007,9 @@ public class LibraryLaunchTest {
     }
 
     @Test @Config(sdk=35) public void epicCompatibilityInstallsGladioAndTheNextNormalRunRestoresVirgl() throws Exception {
+        Context app = RuntimeEnvironment.getApplication();
+        File drive = createContainer(app, new File(app.getFilesDir(), "game-library"));
         MainActivity activity = home();
-        File drive = createContainer(activity, new File(activity.getFilesDir(), "game-library"));
         com.winlator.container.Container container = new com.winlator.container.ContainerManager(activity).getContainerById(1);
         container.setGraphicsDriver("vortek,virgl");
         container.setDXWrapper("wined3d");
@@ -1467,8 +1471,8 @@ public class LibraryLaunchTest {
         assertEquals("pulse", new com.winlator.inputcontrols.InputControlsManager(activity).getProfile(6).getSkin().id);
     }
 
-    private static androidx.appcompat.app.AlertDialog steamDialog(MainActivity activity) throws Exception {
-        assertNull(tap(activity, "Steam"));
+    private static androidx.appcompat.app.AlertDialog storeDialog(MainActivity activity, String store) throws Exception {
+        assertNull(tap(activity, store));
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(8);
         do {
             shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -1476,19 +1480,19 @@ public class LibraryLaunchTest {
             if (shown instanceof androidx.appcompat.app.AlertDialog && shown.isShowing()) return (androidx.appcompat.app.AlertDialog)shown;
             Thread.sleep(15);
         } while (System.nanoTime() < deadline);
-        throw new AssertionError("The Steam menu did not open");
+        throw new AssertionError("The " + store + " menu did not open");
     }
 
     @Test public void steamMenuOffersInstallThenOpensInstalledClientInSameDrive() throws Exception {
         File drive = seed("other.exe", steamProgram(false));
         MainActivity activity = home();
-        androidx.appcompat.app.AlertDialog first = steamDialog(activity);
+        androidx.appcompat.app.AlertDialog first = storeDialog(activity, "Steam");
         assertEquals("Install Steam", first.getButton(-1).getText().toString());
         first.dismiss();
         File client = new File(drive, "Program Files (x86)/steam/Steam.exe");
         Files.createDirectories(client.getParentFile().toPath());
         Files.write(client.toPath(), steamProgram(false));
-        androidx.appcompat.app.AlertDialog next = steamDialog(activity);
+        androidx.appcompat.app.AlertDialog next = storeDialog(activity, "Steam");
         assertEquals("Open Steam", next.getButton(-1).getText().toString());
         next.getButton(-1).performClick();
         shadowOf(android.os.Looper.getMainLooper()).idle();
@@ -1542,7 +1546,7 @@ public class LibraryLaunchTest {
         org.junit.Assume.assumeTrue("Enable the live Valve download with NTH_STEAM_LIVE=1", "1".equals(System.getenv("NTH_STEAM_LIVE")));
         seed("other.exe", steamProgram(false));
         MainActivity activity = home();
-        steamDialog(activity).getButton(-1).performClick();
+        storeDialog(activity, "Steam").getButton(-1).performClick();
         long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(65);
         Intent launch = null;
         while (launch == null && System.nanoTime() < deadline) {

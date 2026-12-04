@@ -1,4 +1,4 @@
-# Nth Game Desk 0.1.54
+# Nth Game Desk 0.1.55 (development)
 
 An ARM64 Android prototype for importing and starting Windows x86 and x64 programs. The app contains Wine 10.10, Box64 0.4.4, a Windows drive, graphics translation, audio, and editable touchscreen input profiles. It uses the Winlator 11.2 application source at commit f8a211ce7fd776de9a2642b45d166016876eaa86. The original upstream README and credits appear below.
 
@@ -28,6 +28,8 @@ Choose **Ubisoft → Install Ubisoft Connect** on the PC games shelf and follow 
 ## Battle.net
 
 Choose **Battle → Install Battle.net** on the PC games shelf to run Blizzard’s Windows setup. Game Desk caches and verifies the installer from Blizzard. After installation, choose **Battle → Open Battle.net** to launch it again.
+
+**Open Battle.net** uses Gladio with WineD3D for the installed Blizzard client. On an ARM64 Android 15 emulator this kept Game Desk open through launcher startup. Blizzard’s sign-in page still failed to appear. The next ordinary Windows session restored the drive’s configured graphics driver, including after a forced close. Steam, Epic and EA started their installers on the same drive using VirGL, and GOG opened its offline installer picker.
 
 ## GOG offline installers
 

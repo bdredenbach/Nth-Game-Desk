@@ -146,6 +146,9 @@ def reopen(name):
         return any(name.strip().lower() == 'battle.net.exe' for name in names)
     started = bool(d.wait_for(desktop_started,40,1))
     print('Desktop process observed:', started, flush=True)
+    if not started:
+        print('Wine launch report:',report()[-1800:],flush=True)
+        raise RuntimeError('The private runtime did not start the installed desktop client')
 
     def reopened():
         focus = d.shell('dumpsys', 'window')

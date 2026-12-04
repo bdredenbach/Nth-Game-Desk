@@ -32,6 +32,16 @@ def configure(d,cfg,drive,mode):
     uid=d.shell('stat','-c','%u:%g',src)
     assert re.fullmatch(r'\d+:\d+',uid)
     d.adb('shell','chown -R '+uid+' '+base,check=True,timeout=120)
+    # Proton creates its profile under steamuser. Reuse the isolated copy of
+    # Blizzard's settings and collect logs from the Windows user Proton selects.
+    users=prefix+'/drive_c/users'
+    if d.shell('test','-e',users+'/steamuser')=='' and d.shell('ls','-d',users+'/steamuser')!=users+'/steamuser':
+        d.adb('shell','ln -s xuser '+users+'/steamuser',check=True)
+    native=base+'/native'
+    d.shell('mkdir','-p',native)
+    gmp=Path('/usr/lib/aarch64-linux-gnu/libgmp.so.10').resolve(strict=True)
+    d.adb('push',str(gmp),native+'/libgmp.so.10',check=True)
+    d.shell('chmod','755',native+'/libgmp.so.10')
     binary=engine+'/bin/wine'
     assert d.shell('ls',binary)==binary
     data['graphicsDriver']='vortek,gladio'
@@ -44,7 +54,7 @@ def configure(d,cfg,drive,mode):
     d.adb('push','engine-output',box,check=True)
     d.shell('chown',uid,box)
     d.shell('chmod','755',box)
-    options=dict(NTH_BATTLE_TRACE_PATH=log,BOX64_LOG='1',WINEPREFIX=prefix,WINELOADER=binary,WINESERVER=engine+'/bin/wineserver',
+    options=dict(NTH_BATTLE_TRACE_PATH=log,BOX64_LOG='1',LD_LIBRARY_PATH=native+':'+d.ROOT+'/usr/lib',WINEPREFIX=prefix,WINELOADER=binary,WINESERVER=engine+'/bin/wineserver',
                  PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
                  BOX64_PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
                  WINE_SIMULATE_WRITECOPY='1', WINEFSYNC='0',WINEESYNC='0',WINEDEBUG='-all,err+module')
@@ -58,8 +68,11 @@ def extra(d,drive,dest):
     base=d.DATA+'/files/battle-engine-test'
     (dest/'engine-tail.txt').write_text(d.shell('tail','-1600',base+'/engine-output.txt'))
     (dest/'engine-errors.txt').write_text(d.shell('grep','-Ei','could not|unhandled|not found|cannot|error|failed|unsupported',base+'/engine-output.txt')[-100000:])
-    logdir=base+'/prefix/drive_c/users/xuser/AppData/Local/Battle.net/Logs'
-    for f in d.shell('find',logdir,'-type','f','-name','*.log').splitlines():
-        if f.startswith(logdir+'/'): (dest/f.rsplit('/',1)[-1]).write_text(d.shell('tail','-180',f))
+    users=base+'/prefix/drive_c/users'
+    for user in ('steamuser','xuser'):
+        logdir=users+'/'+user+'/AppData/Local/Battle.net/Logs'
+        for f in d.shell('find',logdir,'-type','f','-name','*.log').splitlines():
+            if f.startswith(logdir+'/'): (dest/(user+'-'+f.rsplit('/',1)[-1])).write_text(d.shell('tail','-180',f))
+    (dest/'report-files.txt').write_text(d.shell('find',base+'/prefix/drive_c','-iname','*.txt','-o','-iname','*.dmp')[-55000:])
     (dest/'app-exit.txt').write_text(d.shell('dumpsys','activity','exit-info',d.PKG))
     (dest/'crashes.txt').write_bytes(d.adb('logcat','-b','crash','-d'))

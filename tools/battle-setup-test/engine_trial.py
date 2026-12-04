@@ -128,9 +128,9 @@ def run():
 
 
 def reopen(name):
-    if name in ('browser-cpu','in-process'):
+    if name in ('browser-cpu','in-process','private-browser'):
         path=d.DATA+'/files/battle-probe.desktop'
-        flag='--disable-gpu' if name=='browser-cpu' else '--in-process-gpu'
+        flag={'browser-cpu':'--disable-gpu','in-process':'--in-process-gpu','private-browser':'--from-launcher --disable-gpu-compositing --in-process-gpu --use-gl=swiftshader'}[name]
         entry='[Desktop Entry]\nExec=wine C:/Program Files (x86)/Battle.net/Battle.net.exe\n[Extra Data]\nexecArgs='+flag+'\n'
         d.adb('shell','cat > '+path,data=entry.encode(),check=True)
         d.shell('chmod','644',path)
@@ -140,7 +140,7 @@ def reopen(name):
         assert d.wait_for(lambda:d.tap('Battle'),30)
         assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
     def desktop_started():
-        if name not in ('browser-cpu','in-process') and 'Requested Battle.net Launcher.exe' not in report():
+        if name not in ('browser-cpu','in-process','private-browser') and 'Requested Battle.net Launcher.exe' not in report():
             return False
         names = d.shell('ps','-A','-o','NAME').splitlines()
         return any(name.strip().lower() == 'battle.net.exe' for name in names)

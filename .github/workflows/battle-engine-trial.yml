@@ -50,7 +50,7 @@ jobs:
     needs: private-socket
     runs-on: ubuntu-24.04-arm
     env:
-      PROFILE: private-proton
+      PROFILE: private-browser
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4

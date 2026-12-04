@@ -57,8 +57,11 @@ def evidence():
     (out/'screen.png').write_bytes(d.adb('exec-out','screencap','-p'))
     (out/'ui.xml').write_bytes(d.adb('exec-out','uiautomator','dump','/dev/tty'))
     d.adb('pull', d.DATA+'/files/winetricks-last.log', str(out/'winetricks.log'))
-    if cfg:
-        drive=cfg.rsplit('/',1)[0]+'/.wine/drive_c'
+    state = cfg or next((path for path in d.shell('find',d.ROOT+'/home','-name','.container').splitlines()
+                          if re.search(r'/xuser-\d+/\.container$',path)), None)
+    if state:
+        drive=state.rsplit('/',1)[0]+'/.wine/drive_c'
+        (out/'runtime-cache.txt').write_text(d.shell('ls','-l',drive+'/windows/temp/nth-runtimes'))
         folder=drive+'/windows/temp'
         for name in d.shell('ls',folder).splitlines():
             if name == 'nth-vc2010.log' or re.fullmatch(r'EA_app_setup[A-Za-z0-9_.-]*\.log',name,re.I):
@@ -69,6 +72,7 @@ def evidence():
                     (out/(str(i)+'-'+name)).write_text(d.shell('tail','-180',path))
     (out/'device.txt').write_text(d.shell('getprop','ro.build.version.release')+' '+d.shell('getprop','ro.product.cpu.abi'))
     (out/'logcat.txt').write_bytes(d.adb('logcat','-d','-t','300'))
+    print('Visible UI:',(out/'ui.xml').read_text(errors='replace')[-3200:],flush=True)
     print('Last run:',report()[-3600:], flush=True)
 
 def run():

@@ -15,6 +15,15 @@ def configure(d,cfg,drive,mode):
     base=d.DATA+'/files/battle-engine-test'
     prefix=base+'/prefix'
     engine=base+'/wine-proton-10.0-4-amd64-wow64'
+    if mode=='bundled-browser':
+        data.update(graphicsDriver='vortek,gladio',dxwrapper='wined3d',dxwrapperConfig='renderer=gl')
+        native=base+'/native'
+        d.shell('mkdir','-p',native)
+        d.adb('push',str(Path('/usr/lib/aarch64-linux-gnu/libgmp.so.10').resolve(strict=True)),native+'/libgmp.so.10',check=True)
+        d.shell('chmod','755',native+'/libgmp.so.10')
+        data['envVars']=(data.get('envVars','')+' LD_LIBRARY_PATH='+native+':'+d.ROOT+'/usr/lib').strip()
+        d.adb('shell','cat > '+shlex.quote(cfg),data=json.dumps(data).encode(),check=True)
+        return original
     archive='wine-proton-10.0-4-amd64-wow64.tar.xz'
     subprocess.run(['curl','-fsSL','--retry','3','https://github.com/Kron4ek/Wine-Builds/releases/download/proton-10.0-4/'+archive,'-o',archive],check=True)
     assert hashlib.sha256(Path(archive).read_bytes()).hexdigest()=='aa841c5041b3818e11ef8fa69b0199e42329c1dc6def5f82e8193bed67e147f0'

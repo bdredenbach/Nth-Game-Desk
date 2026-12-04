@@ -128,9 +128,9 @@ def run():
 
 
 def reopen(name):
-    if name in ('browser-cpu','in-process','private-browser'):
+    if name in ('browser-cpu','in-process','private-browser','bundled-browser'):
         path=d.DATA+'/files/battle-probe.desktop'
-        flag={'browser-cpu':'--disable-gpu','in-process':'--in-process-gpu','private-browser':'--from-launcher --disable-gpu-compositing --in-process-gpu --use-gl=swiftshader'}[name]
+        flag={'browser-cpu':'--disable-gpu','in-process':'--in-process-gpu','bundled-browser':'--from-launcher --disable-gpu-compositing --in-process-gpu --use-gl=swiftshader','private-browser':'--from-launcher --disable-gpu-compositing --in-process-gpu --use-gl=swiftshader'}[name]
         entry='[Desktop Entry]\nExec=wine C:/Program Files (x86)/Battle.net/Battle.net.exe\n[Extra Data]\nexecArgs='+flag+'\n'
         d.adb('shell','cat > '+path,data=entry.encode(),check=True)
         d.shell('chmod','644',path)
@@ -140,7 +140,7 @@ def reopen(name):
         assert d.wait_for(lambda:d.tap('Battle'),30)
         assert d.wait_for(lambda:d.tap('Open Battle.net'),35),'Shelf did not recognize installed Battle.net'
     def desktop_started():
-        if name not in ('browser-cpu','in-process','private-browser') and 'Requested Battle.net Launcher.exe' not in report():
+        if name not in ('browser-cpu','in-process','private-browser','bundled-browser') and 'Requested Battle.net Launcher.exe' not in report():
             return False
         names = d.shell('ps','-A','-o','NAME').splitlines()
         return any(name.strip().lower() == 'battle.net.exe' for name in names)
@@ -179,6 +179,11 @@ def reopen(name):
     # The installer feature must finish and reopen the actual desktop process. Record
     # account-form compatibility separately, without entering any account details.
     result = 'visible' if d.wait_for(reopened,115,5) else 'not confirmed'
+    if result=='visible':
+        first=(out/name/'reopened.png').read_bytes()
+        (out/name/'sign-in-initial.png').write_bytes(first)
+        time.sleep(60)
+        result='visible' if reopened() else 'disappeared'
     (out/name/'account-form.txt').write_text(result+'\n')
     print('Battle.net account form:',result,flush=True)
 

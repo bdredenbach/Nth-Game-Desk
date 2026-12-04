@@ -49,8 +49,12 @@ jobs:
   install:
     needs: private-socket
     runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        profile: [private-browser, bundled-browser, ubisoft-browser]
     env:
-      PROFILE: private-browser
+      PROFILE: ${{ matrix.profile }}
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
@@ -58,6 +62,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/battle-engine-trial
+            tools/ubisoft-setup-test
             tools/storefront-browser
             tools/battle-setup-test
             tools/ea-window-test
@@ -103,10 +108,16 @@ jobs:
           sudo dmesg | tail -100 > evidence/redroid-kernel.txt
           exit 1
       - name: Install and reopen Battle.net from the shelf
-        run: python3 -u tools/battle-setup-test/engine_trial.py
+        run: |
+          if [ "$PROFILE" = ubisoft-browser ]; then
+            cp GameDesk.apk Update.apk
+            python3 -u tools/battle-engine-trial/ubisoft.py
+          else
+            python3 -u tools/battle-setup-test/engine_trial.py
+          fi
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: battle-private-engine
+          name: engine-${{ matrix.profile }}
           path: evidence/
           retention-days: 7

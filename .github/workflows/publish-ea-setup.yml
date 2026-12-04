@@ -26,6 +26,8 @@ jobs:
         run: |
           set -eu
           test "$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$TEST_RUN" --jq '[.head_sha,.conclusion,.name]|join(" ")')" = "$TEST_SHA success First-run Windows setup on ARM64 Android"
+          changed="$(gh api "repos/$GITHUB_REPOSITORY/compare/$TEST_SHA...$GITHUB_SHA" --jq '.files[].filename')"
+          test "$changed" = ".github/workflows/publish-ea-setup.yml"
           sudo apt-get update -qq
           sudo apt-get install -y -qq xdelta3
           curl -fsSL --retry 3 "https://github.com/$GITHUB_REPOSITORY/releases/download/v0.1.51-first-run-test/Nth-Game-Desk-0.1.51.apk" -o GameDesk.apk
@@ -45,4 +47,4 @@ jobs:
 
           Install this signed APK over 0.1.51 to keep the Windows drive and imported games. The screenshots are from the fresh-install ARM64 Android test.
           NOTES
-          gh release create v0.1.52-setup-ui-test Nth-Game-Desk-0.1.52.apk Winetricks-sources.zip Windows-setup-ARM64.png Game-shelf-ARM64.png Import-game-toast-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$TEST_SHA" --prerelease --title '0.1.52 – Windows setup and game import' --notes-file notes.md
+          gh release create v0.1.52-setup-ui-test Nth-Game-Desk-0.1.52.apk Winetricks-sources.zip Windows-setup-ARM64.png Game-shelf-ARM64.png Import-game-toast-ARM64.png --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title '0.1.52 – Windows setup and game import' --notes-file notes.md

@@ -20,7 +20,7 @@ jobs:
         run: |
           set -eu
           sudo apt-get update -qq
-          sudo apt-get install -y -qq autoconf bison flex gcc-multilib gcc-mingw-w64-x86-64 libunwind-dev python3-requests
+          sudo apt-get install -y -qq autoconf bison flex gcc-multilib gcc-mingw-w64-x86-64 python3-requests
           python3 - <<'PYCODE'
           from pathlib import Path
           for path in ['server/request.c','dlls/ntdll/unix/server.c']:
@@ -31,13 +31,14 @@ jobs:
               p.write_text(data.replace(anchor,'#if 1  /* Private Android prefix socket path for this test runtime. */'))
           PYCODE
           ./autogen.sh
-          ./configure --enable-win64 --disable-tests --without-x --without-freetype > configure-log.txt || { tail -70 configure-log.txt; exit 1; }
+          ./configure --enable-win64 --disable-tests --without-x --without-freetype --without-unwind > configure-log.txt || { tail -70 configure-log.txt; exit 1; }
           target=$(sed -nE 's@^(dlls/ntdll/([^ :]+/)?ntdll[.]so):.*@\1@p' Makefile | head -1)
           test -n "$target" || { rg -m6 'ntdll[.]so:' Makefile; exit 1; }
           make -j4 "$target" server/wineserver > build-log.txt || { tail -65 build-log.txt; exit 1; }
           mkdir -p runtime-components
           cp "$target" server/wineserver runtime-components/
           strip runtime-components/{ntdll.so,wineserver}
+          if readelf -d runtime-components/ntdll.so | grep -F 'libunwind.so'; then exit 1; fi
           strings runtime-components/ntdll.so | grep -F 'WINE_SIMULATE_WRITECOPY'
           strings runtime-components/wineserver | grep -F '%s/.wineserver'
       - uses: actions/upload-artifact@v4
@@ -57,6 +58,7 @@ jobs:
           persist-credentials: false
           sparse-checkout: |
             tools/battle-engine-trial
+            tools/storefront-browser
             tools/battle-setup-test
             tools/ea-window-test
       - uses: actions/download-artifact@v4

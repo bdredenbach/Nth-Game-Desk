@@ -37,7 +37,14 @@ def configure(d,cfg,drive,mode):
     data['graphicsDriver']='vortek,gladio'
     data['dxwrapper']='wined3d'
     data['dxwrapperConfig']='renderer=gl'
-    options=dict(WINEPREFIX=prefix,WINELOADER=binary,WINESERVER=engine+'/bin/wineserver',
+    log=base+'/engine-output.txt'
+    box=d.ROOT+'/usr/local/bin/box64'
+    d.adb('shell','mv '+box+' '+box+'.original',check=True)
+    subprocess.run(['cc','-static','-O2','tools/storefront-browser/wine_output.c','-o','engine-output'],check=True)
+    d.adb('push','engine-output',box,check=True)
+    d.shell('chown',uid,box)
+    d.shell('chmod','755',box)
+    options=dict(NTH_BATTLE_TRACE_PATH=log,BOX64_LOG='1',WINEPREFIX=prefix,WINELOADER=binary,WINESERVER=engine+'/bin/wineserver',
                  PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
                  BOX64_PATH=engine+'/bin:'+d.ROOT+'/usr/local/bin:'+d.ROOT+'/usr/bin',
                  WINE_SIMULATE_WRITECOPY='1', WINEFSYNC='0',WINEESYNC='0',WINEDEBUG='-all,err+module')
@@ -49,6 +56,8 @@ def configure(d,cfg,drive,mode):
 
 def extra(d,drive,dest):
     base=d.DATA+'/files/battle-engine-test'
+    (dest/'engine-tail.txt').write_text(d.shell('tail','-1600',base+'/engine-output.txt'))
+    (dest/'engine-errors.txt').write_text(d.shell('grep','-Ei','could not|unhandled|not found|cannot|error|failed|unsupported',base+'/engine-output.txt')[-100000:])
     logdir=base+'/prefix/drive_c/users/xuser/AppData/Local/Battle.net/Logs'
     for f in d.shell('find',logdir,'-type','f','-name','*.log').splitlines():
         if f.startswith(logdir+'/'): (dest/f.rsplit('/',1)[-1]).write_text(d.shell('tail','-180',f))

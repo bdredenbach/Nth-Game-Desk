@@ -77,7 +77,8 @@ def run():
     assert d.wait_for(lambda:'Windows runtimes installed on the Nth Games drive.' in report(),600,6)
     cfg=next(p for p in d.shell('find',d.ROOT+'/home','-name','.container').splitlines() if re.search('/xuser-[0-9]+/.container$',p))
     drive=cfg.rsplit('/',1)[0]+'/.wine/drive_c'
-    assert 'versionName=0.1.54' in d.shell('dumpsys','package',d.PKG)
+    expected_version=os.getenv('GAME_DESK_VERSION','0.1.54')
+    assert 'versionName='+expected_version in d.shell('dumpsys','package',d.PKG)
     screen('shelf')
     assert d.tap('Battle') and d.wait_for(lambda:d.tap('Install Battle.net'),40)
     copy=d.SHELF+'/Battle.net Setup/Battle.net-Setup.exe'
@@ -113,6 +114,10 @@ def run():
     d.home()
     name = os.environ['PROFILE']
     (out/name).mkdir(exist_ok=True)
+    if name=='candidate':
+        from verify import verify
+        verify(d,cfg,drive,out/name,reopen,report)
+        return
     original=configure(d,cfg,drive,name)
     d.adb('logcat','-b','all','-c')
     try:

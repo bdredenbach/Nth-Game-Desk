@@ -188,7 +188,8 @@ def reopen(name):
     print('Battle.net account form:',result,flush=True)
 
 
-try:
-    run()
-finally:
-    logs()
+if __name__ == "__main__":
+    try:
+        run()
+    finally:
+        logs()

@@ -153,6 +153,25 @@ def run():
     time.sleep(60)
     assert account(),'The account form disappeared'
     (out/'account-form.txt').write_text('visible for at least 60 seconds\n')
+    if scenario in ('fresh', 'upgrade-private'):
+        d.shell('am', 'force-stop', d.PKG)
+        d.home()
+        assert d.wait_for(lambda: d.tap('Battle'), 45)
+        assert d.wait_for(lambda: d.tap('Software sign-in'), 45), 'Software sign-in shelf action'
+        assert d.wait_for(lambda: 'Requested software drawing for Battle.net' in report('battle-net'), 120, 3)
+        assert d.wait_for(account, 360, 5), 'No account form in software mode'
+        time.sleep(60)
+        assert account(), 'Software sign-in form disappeared'
+        (out/'software-account.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
+        (out/'software-session.txt').write_text(report('battle-net'))
+        d.shell('am', 'force-stop', d.PKG)
+        d.home()
+        assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Last run'), 45)
+        def summary():
+            d.shell('uiautomator', 'dump', '/sdcard/battle-report.xml')
+            return d.shell('cat', '/sdcard/battle-report.xml')
+        assert d.wait_for(lambda: 'sign-in page loaded (HTTP 200)' in summary(), 45, 2), 'Last run has no login milestone'
+        (out/'software-last-run.xml').write_text(summary())
     assert len(drives(True)) == 1
     verify_runtimes(drives(True)[0])
     if scenario == 'retry-mono':

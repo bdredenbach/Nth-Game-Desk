@@ -7,7 +7,46 @@ on:
 permissions:
   contents: read
 jobs:
+  private-socket:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: ValveSoftware/wine
+          ref: b8fdff8e1f855b5276ec4ddca0f31b2792554322
+          persist-credentials: false
+      - name: Build the matching Wine components with the upstream Android socket location
+        run: |
+          set -eu
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq autoconf bison flex gcc-multilib gcc-mingw-w64-x86-64 libunwind-dev python3-requests
+          python3 - <<'PYCODE'
+          from pathlib import Path
+          for path in ['server/request.c','dlls/ntdll/unix/server.c']:
+              p=Path(path)
+              data=p.read_text()
+              anchor="#ifdef __ANDROID__  /* there's no /tmp dir on Android */"
+              assert data.count(anchor)==1, path
+              p.write_text(data.replace(anchor,'#if 1  /* Private Android prefix socket path for this test runtime. */'))
+          PYCODE
+          ./autogen.sh
+          ./configure --enable-win64 --disable-tests --without-x --without-freetype > configure-log.txt || { tail -70 configure-log.txt; exit 1; }
+          target=$(sed -nE 's@^(dlls/ntdll/([^ :]+/)?ntdll[.]so):.*@\1@p' Makefile | head -1)
+          test -n "$target" || { rg -m6 'ntdll[.]so:' Makefile; exit 1; }
+          make -j4 "$target" server/wineserver > build-log.txt || { tail -65 build-log.txt; exit 1; }
+          mkdir -p runtime-components
+          cp "$target" server/wineserver runtime-components/
+          strip runtime-components/{ntdll.so,wineserver}
+          strings runtime-components/ntdll.so | grep -F 'WINE_SIMULATE_WRITECOPY'
+          strings runtime-components/wineserver | grep -F '%s/.wineserver'
+      - uses: actions/upload-artifact@v4
+        with:
+          name: private-socket-components
+          path: runtime-components/
+          retention-days: 3
   install:
+    needs: private-socket
     runs-on: ubuntu-24.04-arm
     env:
       PROFILE: private-proton
@@ -20,6 +59,10 @@ jobs:
             tools/battle-engine-trial
             tools/battle-setup-test
             tools/ea-window-test
+      - uses: actions/download-artifact@v4
+        with:
+          name: private-socket-components
+          path: runtime-components
       - name: Download published Game Desk 0.1.54
         run: |
           set -eu
@@ -40,7 +83,7 @@ jobs:
             docker --version
           } | tee evidence/arm-host.txt
           mkdir -p "$RUNNER_TEMP/redroid-data"
-          sudo docker run -itd --tmpfs /tmp:rw,nosuid,nodev,mode=1777 --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
+          sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
           export ANDROID_SERIAL=127.0.0.1:5555
           echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
           for attempt in $(seq 1 60); do

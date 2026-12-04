@@ -4,6 +4,7 @@ import json
 import re
 import shlex
 import subprocess
+import shutil
 from pathlib import Path
 
 
@@ -18,6 +19,10 @@ def configure(d,cfg,drive,mode):
     subprocess.run(['curl','-fsSL','--retry','3','https://github.com/Kron4ek/Wine-Builds/releases/download/proton-10.0-4/'+archive,'-o',archive],check=True)
     assert hashlib.sha256(Path(archive).read_bytes()).hexdigest()=='aa841c5041b3818e11ef8fa69b0199e42329c1dc6def5f82e8193bed67e147f0'
     subprocess.run(['tar','-xJf',archive],check=True)
+    local=Path(engine.split('/')[-1])
+    for component,target in [('wineserver',local/'bin/wineserver'),('ntdll.so',local/'lib/wine/x86_64-unix/ntdll.so')]:
+        shutil.copyfile(Path('runtime-components')/component,target)
+        target.chmod(0o755)
     with open('engine.tar.gz','wb') as out:
         subprocess.run(['tar','czf','-',engine.split('/')[-1]],stdout=out,check=True)
     d.shell('mkdir','-p',base)

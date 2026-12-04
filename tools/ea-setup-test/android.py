@@ -61,7 +61,7 @@ def evidence():
         drive=cfg.rsplit('/',1)[0]+'/.wine/drive_c'
         folder=drive+'/windows/temp'
         for name in d.shell('ls',folder).splitlines():
-            if re.fullmatch(r'EA_app_setup[A-Za-z0-9_.-]*\.log',name,re.I):
+            if name == 'nth-vc2010.log' or re.fullmatch(r'EA_app_setup[A-Za-z0-9_.-]*\.log',name,re.I):
                 d.adb('pull',folder+'/'+name,str(out/name))
         for name in ('EADesktop.log','cef.log'):
             for i, path in enumerate(d.shell('find',drive,'-name',name).splitlines()):
@@ -84,11 +84,34 @@ def run():
         d.adb('install','-r','-g','Update.apk',check=True,timeout=180)
         d.home()
     else:
-        winetricks()
-    test_retry()
-    assert 'versionName=0.1.50' in d.shell('dumpsys','package',d.PKG)
+        def provisioned():
+            saved = report()
+            if 'Windows setup stopped.' in saved: raise RuntimeError(saved[-2200:])
+            if 'Windows runtimes installed on the Nth Games drive.' in saved: return True
+            return False
+        assert d.wait_for(provisioned, 600, 8), 'Initial runtime setup timed out'
+    assert 'versionName=0.1.51' in d.shell('dumpsys','package',d.PKG)
     cfg = next(p for p in d.shell('find',d.ROOT+'/home','-name','.container').splitlines()
                if re.search(r'/xuser-\d+/\.container$',p))
+    drive=cfg.rsplit('/',1)[0]+'/.wine/drive_c'
+    assert 'EADesktop.exe' not in d.shell('find',drive+'/Program Files','-name','EADesktop.exe')
+    assert 'EAappInstaller.exe' not in d.shell('find',d.SHELF,'-name','EAappInstaller.exe')
+    if prior:
+        assert 'nth-windows-runtimes' not in report(), 'Existing drive unexpectedly reprovisioned'
+    else:
+        reg=d.shell('cat',cfg.rsplit('/',1)[0]+'/.wine/system.reg')
+        for name in ('Wine Gecko (32-bit)', 'Wine Gecko (64-bit)', 'Wine Mono Runtime',
+                     'Wine Mono Windows Support', 'Microsoft Visual C++ 2010  x86 Redistributable'):
+            assert name.lower() in reg.lower(), 'Missing registration: '+name
+        for path in ('syswow64/msvcp140.dll','system32/msvcp140.dll','syswow64/msvcr100.dll'):
+            assert d.shell('test','-s',drive+'/windows/'+path,'&&','echo','present') == 'present',path
+        checks=d.shell('cat',d.DATA+'/files/winetricks-last.log')
+        assert checks.count(': OK') >= 6, checks[-900:]
+        print('Fresh drive has VC++ 2010 x86, both VC++ 2015–2022 DLL sets, both Geckos and both Mono registrations; EA is absent.',flush=True)
+        (out/'first-run-report.xml').write_text(report())
+        before=report()
+        d.home()
+        assert report()==before, 'First-run setup was repeated'
     assert d.wait_for(lambda:d.tap('EA'),60)
     assert d.wait_for(lambda:d.tap('Install EA app'),90)
     print('EA install selected from shelf', flush=True)

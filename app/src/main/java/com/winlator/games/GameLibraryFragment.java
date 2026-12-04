@@ -52,6 +52,7 @@ public final class GameLibraryFragment extends Fragment {
     private int discoveryGeneration;
     private String saveGameId, saveFolder;
     private boolean savesInImport;
+    private boolean firstSetupAttempted;
 
     @Override public View onCreateView(LayoutInflater inflater, ViewGroup parent, Bundle state) {
         if (state!=null) { saveGameId=state.getString("saveGameId"); saveFolder=state.getString("saveFolder"); savesInImport=state.getBoolean("savesInImport"); }
@@ -69,6 +70,7 @@ public final class GameLibraryFragment extends Fragment {
         super.onResume();
         render();
         refreshGogLinks();
+        startFirstSetupIfNeeded();
         Context app = requireContext().getApplicationContext();
         if (LastRun.hasFailure(app)) IO.execute(() -> {
             String failure = LastRun.takeFailure(app);
@@ -157,6 +159,9 @@ public final class GameLibraryFragment extends Fragment {
         List<GameImport> games=GameImport.list(shelf(requireContext()));
         TextView count = requireView().findViewById(R.id.library_game_count);
         count.setText(getResources().getQuantityString(R.plurals.imported_game_count, games.size(), games.size()));
+        if (prefs().getInt(WindowsRuntimes.PENDING, -1) > 0 && progress == null) {
+            action(actions(page), "Finish Windows setup", true, () -> withContainer(this::startFirstSetup));
+        }
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
         action(shortcuts,"Winetricks",false,() -> withContainer(this::showWinetricks));
@@ -611,6 +616,24 @@ public final class GameLibraryFragment extends Fragment {
         }
         return null;
     }
+    public void startFirstSetupIfNeeded() {
+        if (!isResumed() || !visible() || firstSetupAttempted || progress != null
+                || !((MainActivity)requireActivity()).gameSystemFilesReady() || XServerDisplayActivity.hasActiveSession()) return;
+        Container existing = gameContainer();
+        if (existing != null && prefs().getInt(WindowsRuntimes.PENDING, -1) != existing.id) return;
+        firstSetupAttempted = true;
+        withContainer(this::startFirstSetup);
+    }
+
+    private void startFirstSetup(Container container) {
+        if (XServerDisplayActivity.hasActiveSession()) { tell("Close the Windows session before finishing setup."); return; }
+        Context app = requireContext().getApplicationContext();
+        runFileTask("Preparing Windows runtimes. Downloading missing Wine and Microsoft installers…",
+                () -> WindowsRuntimes.prepare(app, driveC(container)), tool -> {
+                    if (isResumed()) launch(WindowsRuntimes.ID, container, tool, false, 0);
+                });
+    }
+
     private interface Ready { void accept(Container container); }
     private void withContainer(Ready next) {
         MainActivity host=(MainActivity)requireActivity();
@@ -629,7 +652,7 @@ public final class GameLibraryFragment extends Fragment {
             SharedPreferences saved=prefs();
             new ContainerManager(host).createContainerAsync(spec,created -> {
                 progress=null;
-                if (created!=null) saved.edit().putInt("container",created.id).apply();
+                if (created!=null) saved.edit().putInt("container",created.id).putInt(WindowsRuntimes.PENDING,created.id).apply();
                 if (!visible()) return;
                 render();
                 if (created==null) tell("Could not create the Windows drive. Check available storage and try again.");

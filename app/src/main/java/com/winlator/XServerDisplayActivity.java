@@ -117,6 +117,7 @@ import com.winlator.xserver.XClient;
 import com.winlator.games.LastRun;
 import com.winlator.games.GameWinetricks;
 import com.winlator.games.EaSetup;
+import com.winlator.games.WindowsRuntimes;
 
 public class XServerDisplayActivity extends AppCompatActivity implements NavigationView.OnNavigationItemSelectedListener {
     // The display uses singleTask and stays alive while the user browses the shelf in PiP.
@@ -322,9 +323,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         LastRun.fail(this, gameId, details + "\nAndroid memory: " + EpicLaunch.availableMemory(this));
                         finish();
                     });
-        } else if (GameWinetricks.ID.equals(gameId) || EaSetup.matches(getIntent())) {
+        } else if (GameWinetricks.ID.equals(gameId) || WindowsRuntimes.ID.equals(gameId) || EaSetup.matches(getIntent())) {
             setupProgress = new android.app.ProgressDialog(this);
-            setupProgress.setTitle(GameWinetricks.ID.equals(gameId) ? "Winetricks" : "EA setup");
+            setupProgress.setTitle(GameWinetricks.ID.equals(gameId) ? "Winetricks" : WindowsRuntimes.ID.equals(gameId) ? "Windows setup" : "EA setup");
             setupProgress.setMessage("Preparing the Nth Games Windows drive…");
             setupProgress.setIndeterminate(true);
             setupProgress.setCancelable(false);
@@ -482,6 +483,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 label.postDelayed(explainEpicRestart, EpicStartupDialog.CONNECTING_MILLIS);
             }
         });
+    }
+
+    private void setupStage(String message) {
+        stage(message);
+        runOnUiThread(() -> { if (setupProgress != null && !isFinishing() && !isDestroyed()) setupProgress.setMessage(message); });
     }
 
     private void stage(String message) {
@@ -801,12 +807,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (GameWinetricks.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
                 guestProgramLauncherComponent.setHostTool(GameWinetricks.command(this, rootFS, container.getRootDir()));
                 stage("Running Winetricks for Visual C++ 2015–2022.");
+            } else if (WindowsRuntimes.ID.equals(getIntent().getStringExtra("nth_game_id"))) {
+                WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
             } else if (EaSetup.matches(getIntent())) {
                 EaSetup.configure(guestProgramLauncherComponent, new File(getIntent().getStringExtra("exec_path")), container,
-                        message -> {
-                            stage(message);
-                            runOnUiThread(() -> { if (setupProgress != null && !isFinishing()) setupProgress.setMessage(message); });
-                        });
+                        this::setupStage);
             } else if (epicStorefront != null) {
                 if (epicStorefront.repairServiceRun != null) {
                     epicStorefront.confirmRepairAvailable(this);
@@ -878,7 +883,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         String key = getIntent().getStringExtra("nth_game_id");
         if (key != null) guestProgramLauncherComponent.setReportCallback(line -> com.winlator.games.LastRun.record(this, key, line));
-        if (GameWinetricks.ID.equals(key)) {
+        if (GameWinetricks.ID.equals(key) || WindowsRuntimes.ID.equals(key)) {
             guestProgramLauncherComponent.setOutputObserver(message -> {
                 LastRun.record(this, key, message);
                 runOnUiThread(() -> {
@@ -888,6 +893,19 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
         guestProgramLauncherComponent.setTerminationCallback(status -> {
+            if (WindowsRuntimes.ID.equals(key)) {
+                String result = status == 0 ? "Windows runtimes installed on the Nth Games drive."
+                        : "Windows setup stopped. Choose Finish Windows setup on the shelf to retry.";
+                if (status == 0) {
+                    getSharedPreferences("games", MODE_PRIVATE).edit().remove(WindowsRuntimes.PENDING).commit();
+                    LastRun.record(this, key, result);
+                    LastRun.clearPending(this, key);
+                } else LastRun.failAfterWindow(this, key, result);
+                runOnUiThread(() -> {
+                    if (!isFinishing() && !isDestroyed()) { if (status == 0) exit(); else finish(); }
+                });
+                return;
+            }
             if (EaSetup.matches(getIntent())) {
                 boolean installed = status == 0 && EaSetup.installed(container);
                 String result = installed ? "EA setup finished. Open EA Launcher from the shelf."

@@ -92,7 +92,13 @@ public class MainActivity extends AppCompatActivity implements NavigationView.On
         }
     }
 
+    private boolean systemFilesReady;
+    public boolean gameSystemFilesReady() { return systemFilesReady; }
+
     protected void onSystemFilesReady() {
+        systemFilesReady = true;
+        if (currentFragment instanceof com.winlator.games.GameLibraryFragment)
+            ((com.winlator.games.GameLibraryFragment)currentFragment).startFirstSetupIfNeeded();
     }
 
     @Override

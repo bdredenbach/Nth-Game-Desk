@@ -23,7 +23,7 @@ def drives(private):
     return [p.rsplit('/',1)[0]+'/.wine/drive_c' for p,c in configs().items() if bool(c.get('extraData',{}).get('nthBattleOwner'))==private]
 
 
-def installation(private):
+def installation(private, auto_open=False):
     assert d.wait_for(lambda:d.tap('Battle'),40)
     assert d.wait_for(lambda:d.tap('Install Battle.net'),60),'Install button'
     assert d.wait_for(lambda:drives(private),90),'Windows drive was not created'
@@ -43,8 +43,9 @@ def installation(private):
         return False
     assert d.wait_for(complete,850,5),'Blizzard setup on '+drive
     print('Installed Blizzard desktop on',drive,flush=True)
-    time.sleep(10)
-    d.home()
+    if not auto_open:
+        time.sleep(10)
+        d.home()
     return target
 
 
@@ -131,10 +132,15 @@ def run():
     main_profile=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
     lib=d.ROOT+'/usr/lib/libGL.so.1.7.0'
     default_gl=d.shell('sha256sum',lib)
-    target = previous if previous_private else installation(True)
+    target = previous if previous_private else installation(True, auto_open=True)
     u.drive = target.split('/Program Files')[0]
     assert not target.startswith(normal+'/')
-    assert d.wait_for(lambda:d.tap('Battle'),45) and d.wait_for(lambda:d.tap('Open Battle.net'),45)
+    if previous_private:
+        assert d.wait_for(lambda:d.tap('Battle'),45) and d.wait_for(lambda:d.tap('Open Battle.net'),45)
+    else:
+        # Keep the install session untouched. The app must open the private client itself.
+        assert d.wait_for(lambda: 'Opening Battle.net sign-in on its private Windows drive' in report('battle-net'), 200, 3), report('battle-net')
+        (out/'automatic-handoff.txt').write_text('Private sign-in started without closing setup or tapping Open Battle.net.\n')
     def account():
         words=' '.join(w['text'] for w in u.screen('account')).casefold()
         if words: print('Screen:',words[:280],flush=True)

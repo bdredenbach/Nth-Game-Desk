@@ -52,6 +52,7 @@ import com.winlator.core.FileUtils;
 import com.winlator.core.GeneralComponents;
 import com.winlator.core.KeyValueSet;
 import com.winlator.core.LocaleHelper;
+import com.winlator.core.DownloadProgressDialog;
 import com.winlator.core.PreloaderDialog;
 import com.winlator.core.ProcessHelper;
 import com.winlator.core.StringUtils;
@@ -192,7 +193,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private volatile EpicLaunch activeEpic;
     private EaDisplaySession eaDisplay;
     private boolean eaMesaReady;
-    private android.app.ProgressDialog setupProgress;
+    private DownloadProgressDialog setupProgress;
     public int frameRatingWindowId = -1;
     private Win32AppWorkarounds win32AppWorkarounds;
     private String screenEffectProfile;
@@ -324,12 +325,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         finish();
                     });
         } else if (GameWinetricks.ID.equals(gameId) || WindowsRuntimes.ID.equals(gameId) || EaSetup.matches(getIntent())) {
-            setupProgress = new android.app.ProgressDialog(this);
-            setupProgress.setTitle(GameWinetricks.ID.equals(gameId) ? "Winetricks" : WindowsRuntimes.ID.equals(gameId) ? "Windows setup" : "EA setup");
-            setupProgress.setMessage("Preparing the Nth Games Windows drive…");
-            setupProgress.setIndeterminate(true);
-            setupProgress.setCancelable(false);
-            setupProgress.show();
+            setupProgress = new DownloadProgressDialog(this);
+            String title = WindowsRuntimes.ID.equals(gameId) ? "Windows setup" :
+                    GameWinetricks.ID.equals(gameId) ? "Winetricks" : "EA setup";
+            setupProgress.showSetup(title, "Preparing the Nth Games Windows drive…");
         } else {
             preloaderDialog.show(R.string.starting_up);
         }
@@ -571,7 +570,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
     @Override
     protected void onDestroy() {
-        if (setupProgress != null) setupProgress.dismiss();
+        if (setupProgress != null) setupProgress.close();
         if (eaDisplay != null) eaDisplay.finish();
         if (epicStartup != null) {
             epicStartup.dismiss();

@@ -2,9 +2,12 @@ package com.winlator.core;
 
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.res.Configuration;
 import android.view.View;
 import android.view.Window;
 import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.TextView;
 
 import com.google.android.material.progressindicator.CircularProgressIndicator;
@@ -61,6 +64,31 @@ public class DownloadProgressDialog {
         dialog.show();
     }
 
+    public void showSetup(String title, String message) {
+        if (isShowing()) return;
+        create();
+        dialog.setTitle(title);
+        FrameLayout content = dialog.findViewById(android.R.id.content);
+        ImageView scenery = new ImageView(activity);
+        boolean landscape = activity.getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
+        scenery.setImageResource(landscape ? R.drawable.desk_waterfront_wide : R.drawable.desk_waterfront);
+        scenery.setScaleType(ImageView.ScaleType.CENTER_CROP);
+        scenery.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        content.addView(scenery, 0, new FrameLayout.LayoutParams(-1, -1));
+
+        CircularProgressIndicator ring = dialog.findViewById(R.id.CircularProgressIndicator);
+        ring.setIndeterminate(true);
+        dialog.findViewById(R.id.TVProgress).setVisibility(View.GONE);
+        TextView label = dialog.findViewById(R.id.TextView);
+        label.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        setMessage(message);
+        dialog.show();
+    }
+
+    public void setMessage(String message) {
+        if (dialog != null) ((TextView)dialog.findViewById(R.id.TextView)).setText(message);
+    }
+
     public void setProgress(int progress) {
         if (dialog == null) return;
         progress = Mathf.clamp(progress, 0, 100);
@@ -75,6 +103,7 @@ public class DownloadProgressDialog {
             }
         }
         catch (Exception e) {}
+        dialog = null;
     }
 
     public void closeOnUiThread() {

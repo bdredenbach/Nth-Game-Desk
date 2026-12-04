@@ -12,16 +12,55 @@ out.mkdir(exist_ok=True)
 prior = os.environ['EA_TEST'] == 'previous'
 cfg = None
 
-def winetricks():
-    assert d.wait_for(lambda: d.tap('Winetricks'), 60)
-    assert d.wait_for(lambda: d.tap('Install or repair'), 60)
-    def finished():
-        saved = report()
-        if 'Winetricks exited with status' in saved and 'Open Winetricks' in saved:
-            raise RuntimeError(saved[-1500:])
-        return 'Winetricks completed Visual C++ setup.' in saved
-    assert d.wait_for(finished, 360)
-    print('Visual C++ setup completed via shelf', flush=True)
+def ui():
+    return d.adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=18).decode(errors='replace')
+
+def capture_setup():
+    if 'Opening the Windows display' not in report():
+        return False
+    tree = ui()
+    if ':id/CircularProgressIndicator' not in tree or ':id/TextView' not in tree:
+        return False
+    if not re.search(r'text="(?:Installing|Checking|Preparing|Running|Starting)[^"]+"', tree):
+        return False
+    assert ':id/TVProgress' not in tree, 'Setup displayed a percentage with unknown duration'
+    (out/'windows-setup.xml').write_text(tree)
+    (out/'windows-setup.png').write_bytes(d.adb('exec-out','screencap','-p'))
+    print('Windows setup displays its current stage in the system-files progress card.', flush=True)
+    return True
+
+def check_import():
+    tree = ui()
+    assert 'text="Import game"' in tree and 'text="Winetricks"' not in tree
+    assert 'Choose a Windows EXE' not in tree and 'For multiple files' not in tree
+    assert ('Example game' in tree) == prior, 'Unexpected shelf contents'
+    (out/'game-shelf.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
+    for attempt in (1, 2):
+        assert d.tap('Import game')
+        toast = d.wait_for(lambda: 'For multiple files, import a ZIP.' in d.shell('dumpsys', 'notification', '--noredact'), 3, .12)
+        assert toast, 'Android did not enqueue the import hint on tap '+str(attempt)
+        assert d.wait_for(lambda: re.search(r'mCurrentFocus=.*documentsui', d.shell('dumpsys','window'), re.I),
+                          12, .3), 'Android document picker did not take focus'
+        (out/('import-picker-'+str(attempt)+'.png')).write_bytes(d.adb('exec-out','screencap','-p'))
+        d.shell('input','keyevent','KEYCODE_BACK')
+        assert d.wait_for(lambda: 'text="Import game"' in ui(), 18, .3)
+        assert d.wait_for(lambda:'For multiple files, import a ZIP.' not in d.shell('dumpsys','notification','--noredact'), 10, .25)
+    print('Shelf omits the old banner and Winetricks. Both import taps displayed the hint and opened the document picker.', flush=True)
+
+def seed_upgrade_game():
+    data = d.shell('find',d.ROOT+'/home','-name','notepad.exe').splitlines()
+    exe = next(path for path in data if '/drive_c/windows/system32/' in path)
+    digest = d.shell('sha256sum',exe).split()[0]
+    assert re.fullmatch(r'[a-f0-9]{64}', digest)
+    folder = d.SHELF+'/'+digest
+    d.shell('mkdir','-p',folder+'/data')
+    d.shell('cp',exe,folder+'/data/notepad.exe')
+    with open(out/'game.properties','w') as meta:
+        meta.write('title=Example game\nprogram.0=notepad.exe\n')
+    d.adb('push',str(out/'game.properties'),folder+'/game.properties', check=True)
+    uid = d.shell('stat','-c','%u:%g',d.DATA)
+    d.shell('chown','-R',uid,folder)
+    d.shell('restorecon','-RF',folder)
 
 def report():
     return d.shell('cat', d.DATA+'/shared_prefs/last-runs.xml')
@@ -83,26 +122,27 @@ def run():
     d.adb('install','-g', 'GameDesk.apk' if prior else 'Update.apk',check=True,timeout=180)
     d.home()
     assert d.wait_for(lambda:d.shell('ls',d.ROOT+'/.winlator/.rfs_version')==d.ROOT+'/.winlator/.rfs_version',240)
+    if not prior:
+        assert d.wait_for(capture_setup, 400, 2), 'Windows setup card was never displayed'
+    def provisioned():
+        saved = report()
+        if 'Windows setup stopped.' in saved: raise RuntimeError(saved[-2200:])
+        return 'Windows runtimes installed on the Nth Games drive.' in saved
+    assert d.wait_for(provisioned, 600, 6), 'Initial runtime setup timed out'
+    before = report()
     if prior:
-        winetricks()
+        seed_upgrade_game()
         d.adb('install','-r','-g','Update.apk',check=True,timeout=180)
-        d.home()
-    else:
-        def provisioned():
-            saved = report()
-            if 'Windows setup stopped.' in saved: raise RuntimeError(saved[-2200:])
-            if 'Windows runtimes installed on the Nth Games drive.' in saved: return True
-            return False
-        assert d.wait_for(provisioned, 600, 8), 'Initial runtime setup timed out'
-    assert 'versionName=0.1.51' in d.shell('dumpsys','package',d.PKG)
+    d.home()
+    assert report() == before, 'Existing drive unexpectedly reprovisioned'
+    assert 'versionName=0.1.52' in d.shell('dumpsys','package',d.PKG)
+    check_import()
     cfg = next(p for p in d.shell('find',d.ROOT+'/home','-name','.container').splitlines()
                if re.search(r'/xuser-\d+/\.container$',p))
     drive=cfg.rsplit('/',1)[0]+'/.wine/drive_c'
     assert 'EADesktop.exe' not in d.shell('find',drive+'/Program Files','-name','EADesktop.exe')
     assert 'EAappInstaller.exe' not in d.shell('find',d.SHELF,'-name','EAappInstaller.exe')
-    if prior:
-        assert 'nth-windows-runtimes' not in report(), 'Existing drive unexpectedly reprovisioned'
-    else:
+    if not prior:
         prefix=cfg.rsplit('/',1)[0]+'/.wine'
         reg='\n'.join(d.shell('cat',prefix+'/'+hive) for hive in ('system.reg','user.reg','userdef.reg'))
         names=[line for line in reg.splitlines() if re.match(r'"(?:DisplayName|ProductName)"=',line,re.I)]

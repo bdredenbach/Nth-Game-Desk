@@ -164,7 +164,6 @@ public final class GameLibraryFragment extends Fragment {
         }
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
-        action(shortcuts,"Winetricks",false,() -> withContainer(this::showWinetricks));
         LinearLayout stores = actions(page);
         action(stores,"Steam",false,() -> withContainer(this::showSteam));
         action(stores,"GOG",false,this::showGog);
@@ -174,9 +173,6 @@ public final class GameLibraryFragment extends Fragment {
         storeLayout.topMargin=dp(8);
         stores.setLayoutParams(storeLayout);
         progressBar=null; progressText=null;
-        if (games.isEmpty()) {
-            sceneMessage("Choose a Windows EXE or MSI. For games with several files, import the ZIP.");
-        }
         if (progress!=null) {
             ProgressBar bar = new ProgressBar(requireContext(),null,android.R.attr.progressBarStyleHorizontal);
             bar.setIndeterminate(true);
@@ -408,22 +404,6 @@ public final class GameLibraryFragment extends Fragment {
         action(stores, "EA", false, () -> withContainer(this::showEa));
     }
 
-    private void showWinetricks(Container container) {
-        Context app = requireContext().getApplicationContext();
-        AlertDialog.Builder dialog = new AlertDialog.Builder(requireContext()).setTitle("Winetricks")
-                .setMessage("Install or repair Microsoft Visual C++ 2015–2022 (x86 and x64) on the Nth Games Windows drive used by EA. The first run downloads 38 MiB from Microsoft.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Install or repair", (d, which) -> {
-                    if (XServerDisplayActivity.hasActiveSession()) { tell("Close the current Windows session before running Winetricks."); return; }
-                    runFileTask("Preparing Winetricks and verifying Microsoft’s downloads…", () -> GameWinetricks.prepare(app),
-                            tool -> launch(GameWinetricks.ID, container, tool, false, 0));
-                });
-        String last = LastRun.read(app, GameWinetricks.ID);
-        if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) ->
-                showReport("Winetricks last run", last + "\n\n" + GameWinetricks.lastLog(app)));
-        dialog.show();
-    }
-
     private void showEa(Container container) {
         Context app = requireContext().getApplicationContext();
         runFileTask("Checking for the EA app…", () -> EaClient.installed(driveC(container)), client -> {
@@ -515,6 +495,9 @@ public final class GameLibraryFragment extends Fragment {
     }
 
     private void pickGame(int request) {
+        if (request == PICK_GAME) {
+            Toast.makeText(requireContext(), "Choose an EXE or MSI. For multiple files, import a ZIP.", Toast.LENGTH_LONG).show();
+        }
         Intent pick=new Intent(Intent.ACTION_OPEN_DOCUMENT);
         pick.addCategory(Intent.CATEGORY_OPENABLE);
         pick.setType("*/*");

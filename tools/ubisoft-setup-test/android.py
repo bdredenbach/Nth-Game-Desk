@@ -90,25 +90,21 @@ def install():
         if exists and (finished or ('ubisoftconnectinstaller.exe' not in processes and
                                     d.shell('ls',folder+'/upc.exe') == folder+'/upc.exe')):
             return True
-        # The main NSIS pages share a bottom action row. Text such as "I Accept"
-        # also appears inside the agreement, where clicking it does nothing.
+        # Use NSIS's native dialog dimensions. This avoids clicking words in the
+        # licence text, and works when Wine's small anti-aliased labels confuse OCR.
         im = Image.open(io.BytesIO(png)).convert('L')
         box = im.point(lambda p: 255 if p>110 else 0).filter(ImageFilter.MinFilter(9)).getbbox()
         if box:
             left, top, right, bottom = box
-            footer = [w for w in labels if int(w['top'])//2 > bottom - (right-left)*.075]
-            for w in reversed(footer):
-                label = w['text'].casefold().strip('<>«»:._|[]() ')
-                if label in {'next','agree','accept','install','finish','ok','close'}:
-                    click((int(w['left'])+int(w['width'])//2)//2,
-                          (int(w['top'])+int(w['height'])//2)//2)
-                    finished = label=='finish' and exists
-                    return False
-            # Standard MUI page with a primary action immediately to the left of Cancel.
-            if any(s in simple for s in ('license agreement','install location','destination folder','completing','installation complete')):
-                click(round(right - .277*(right-left)), round(bottom - .046*(right-left)))
-            elif 'anguage' in simple:
-                d.shell('input','keyevent','KEYCODE_ENTER')
+            width, height = right-left, bottom-top
+            aspect = width / height
+            if 1.75 < aspect < 2.2 and width < im.width*.30:
+                # Language dialog: OK is left of Cancel.
+                click(round(left+.52*width), round(top+.87*height))
+            elif 1.20 < aspect < 1.45 and width < im.width*.55:
+                # Standard installer wizard: accept/next/install/finish share IDOK.
+                click(round(right-.276*width), round(bottom-.044*width))
+                finished = exists and ('completing' in simple or 'installation complete' in simple)
         return False
     assert d.wait_for(step,275,3), 'Ubisoft wizard did not finish installing its client'
     time.sleep(4)

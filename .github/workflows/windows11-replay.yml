@@ -79,7 +79,13 @@ jobs:
         run: mv candidate/app-debug.apk GameDesk.apk
       - name: Boot through the app and tap through Windows Setup
         run: python3 -u tools/windows11/verify_setup.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-windows-ui
+          path: evidence/setup-*.png
+          retention-days: 3
       - name: Read the new virtual drive size inside Windows PE
+        timeout-minutes: 3
         run: python3 -u tools/windows11/verify_disk.py
       - uses: actions/upload-artifact@v4
         if: always()

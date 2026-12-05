@@ -157,6 +157,12 @@ def run():
         d.shell('am', 'force-stop', d.PKG)
         d.home()
         assert d.wait_for(lambda: d.tap('Battle'), 45)
+        host_file = d.ROOT + '/etc/hosts'
+        if scenario == 'upgrade-private':
+            stale = out/'previous-hosts.txt'
+            stale.write_text('192.0.2.99\tlocalhost\n192.0.2.99\taccount.battle.net\n')
+            d.adb('push', str(stale), host_file, check=True)
+            assert d.shell('cat', host_file).strip() == stale.read_text().strip()
         logs = u.drive + '/users/xuser/AppData/Local/Battle.net/Logs'
         def files(pattern):
             return {f for f in d.shell('find', logs, '-type', 'f', '-iname', pattern).splitlines() if f.startswith(logs + '/')}
@@ -168,7 +174,17 @@ def run():
         time.sleep(60)
         assert account(), 'Software sign-in form disappeared'
         (out/'software-account.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
-        (out/'software-session.txt').write_text(report('battle-net'))
+        software_session = report('battle-net')
+        (out/'software-session.txt').write_text(software_session)
+        assert 'Wine localhost uses loopback for the Battle.net update agent' in software_session
+        assert '2/2 Battle.net login and catalog hostnames' in software_session
+        assert 'Android HTTPS · account.battle.net · HTTP ' in software_session
+        hosts = d.shell('cat', host_file)
+        (out/'battle-hosts.txt').write_text(hosts)
+        entries = [line.split() for line in hosts.splitlines() if line.strip()]
+        assert {row[0] for row in entries if row[1:] == ['localhost']} == {'127.0.0.1', '::1'}
+        assert {row[1] for row in entries} >= {'account.battle.net', 'distribution.version.battle.net'}
+        assert '192.0.2.99' not in hosts
         client_logs = [d.shell('cat', f) for f in sorted(files('battle.net-*.log') - clients_before)]
         assert any('--disable-software-rasterizer' in line and '--use-gl=disabled' in line
                    for log in client_logs for line in log.splitlines() if 'Command line arguments' in line), 'Client did not receive the new graphics switches'
@@ -211,6 +227,7 @@ def run():
     assert d.wait_for(lambda:'First Windows window' in report('fixture-notepad') or 'notepad.exe' in d.shell('ps','-A','-o','NAME').lower(),60)
     assert default_gl==d.shell('sha256sum',lib)
     assert 'vortek / virgl · wined3d' in report('fixture-notepad')
+    assert 'account.battle.net' not in d.shell('cat', d.ROOT + '/etc/hosts')
     saved=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
     for k in ['graphicsDriver','dxwrapper','envVars']:
         assert main_profile.get(k)==saved.get(k), k

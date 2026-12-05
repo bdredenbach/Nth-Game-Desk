@@ -37,6 +37,8 @@ jobs:
           mv candidate/app-debug.apk GameDesk.apk
           curl -fsSL https://deb.debian.org/debian/pool/main/s/seabios/seabios_1.17.0-1_all.deb -o seabios.deb
           echo '3b957cbc305adaeafec78db2575bd122107647c653ba8eaa4f4348f9153295d0  seabios.deb' | sha256sum -c -
+          curl -fsSL https://deb.debian.org/debian/pool/main/e/edk2/qemu-efi-aarch64_2022.11-6+deb12u2_all.deb -o book.deb
+          echo '9a55c7b94fdf13a28928359a77d42e5364aa3ae2e558bd1fd5361955bf479d81  book.deb' | sha256sum -c -
           python3 -u tools/windows11/probe_firmware.py
       - uses: actions/upload-artifact@v4
         if: always()

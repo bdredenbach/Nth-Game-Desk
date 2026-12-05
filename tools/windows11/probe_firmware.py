@@ -7,6 +7,8 @@ with zipfile.ZipFile('GameDesk.apk') as z:
         p=root/('libwin11'+e+'.so');p.write_bytes(z.read('lib/arm64-v8a/'+p.name));p.chmod(0o755)
     (root/'runtime.zip').write_bytes(z.read('assets/windows11/runtime.zip'))
 with zipfile.ZipFile('runtime.zip') as z:z.extractall('engine')
+sp.run(['dpkg-deb','-x','book.deb','book'],check=True)
+shutil.copyfile('book/usr/share/AAVMF/AAVMF_CODE.fd','engine/uefi.fd')
 sp.run(['dpkg-deb','-x','seabios.deb','bios'],check=True)
 shutil.copyfile('bios/usr/share/seabios/vgabios-ramfb.bin','engine/share/vgabios-ramfb.bin')
 def probe(cfg):
@@ -40,5 +42,7 @@ def probe(cfg):
         if sec and sec.poll() is None:sec.kill();sec.wait()
         for n in ('vars','guest.ppm','tpm.sock'):(d/n).unlink(missing_ok=True)
         shutil.rmtree(d/'tpm')
-configs=[('baseline','max,sve=off,pauth=off','',True),('without-tpm','max,sve=off,pauth=off','',False),('n1','neoverse-n1','',True),('virtual','max',',virtualization=on',True),('low-memory-map','max,sve=off,pauth=off',',highmem=off',True),('secure','neoverse-n1',',secure=on',True),('a72','cortex-a72','',True)]
+configs = [('with-tpm','neoverse-n1','',True),('without-tpm','neoverse-n1','',False)]
 with futures.ThreadPoolExecutor(2) as pool:list(pool.map(probe,configs))
+good=(out/'with-tpm/serial').read_text()
+assert 'BdsDxe' in good and 'Synchronous Exception' not in good, good

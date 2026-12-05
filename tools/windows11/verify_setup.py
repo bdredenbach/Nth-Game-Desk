@@ -66,8 +66,17 @@ def verify():
                 d.shell('input','tap',str((r+x)//2),str((y+b)//2));break
         return False
     assert d.wait_for(select,65,1),labels()
-    smoke = os.environ.get('FIRMWARE_ONLY') == '1'
-    deadline=time.monotonic()+(120 if smoke else 1000);last='';clicked=False;before=''
+    def attach_adapter():
+        status = labels()
+        if not any("Windows Setup · offline" in t for t in status):
+            return False
+        return d.tap("Network")
+
+    assert d.wait_for(attach_adapter, 150, 1), labels()
+    assert d.wait_for(lambda: "Windows network adapter connected." in labels(), 20, 1), labels()
+    print("Network attachment confirmed before Setup device discovery", flush=True)
+    smoke = os.environ.get('FIRMWARE_ONLY') == '1' 
+    deadline=time.monotonic()+(120 if smoke else 420);last='';clicked=False;before=''
     while time.monotonic()<deadline:
         data,words=screen();txt=' '.join(w[0] for w in words).lower()
         (out/'latest.png').write_bytes(data)
@@ -96,7 +105,7 @@ def verify():
                 x,y,r,b=bounds
                 d.shell('input','tap',str(round(x+(r-x)*662/800)),str(round(y+(b-y)*536/600)))
             (out/'setup-language.png').write_bytes(data);clicked=time.monotonic()
-        elif clicked and not language and any(term in txt for term in ('keyboard settings','keyboard layout','keyboard or input','install now','select setup option','repair your')):
+        elif clicked and not language and any(term in txt for term in ('keyboard settings','keyboard layout','keyboard or input')):
             (out/'setup-after-tap.png').write_bytes(data)
             print('Windows Setup advanced after Android touchscreen input.',flush=True);return
         time.sleep(4)

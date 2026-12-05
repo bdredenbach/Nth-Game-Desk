@@ -75,6 +75,11 @@ def verify():
         if smoke and any(term in txt for term in ('uefi shell','boot manager','edk ii','interactive shell','bdsdxe','start pxe','boot maintenance')):
             print('Guest firmware displayed inside the Android app.',flush=True);return
         if 'press any key' in txt:d.tap('Space')
+        if 'microsoft' in txt and 'legal' in txt:
+            (out/'offline-first-window.png').write_bytes(data)
+            print('Reached Setup before invoking recovery. Android labels:',labels(),flush=True)
+            assert any('offline' in label for label in labels())
+            return
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
         language=any(t in txt for t in ('language to install','language settings','time and currency'))

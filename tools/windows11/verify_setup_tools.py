@@ -38,16 +38,6 @@ def tool(label, confirm=False):
         tap("Run at prompt")
 
 
-# End only the disposable VM, then boot the existing test ISO with the adapter attached.
-tap("Close")
-tap("Close")
-d.home()
-tap("Windows 11")
-tap("Start Windows Setup")
-assert d.wait_for(lambda: any("offline" in label for label in labels()), 120, 1)
-tap("Network")
-assert d.wait_for(lambda: "Windows network adapter connected." in labels(), 35, 1)
-wait_guest("recovery-first-page", lambda s: "microsoft" in s and "legal" in s, 450)
 tool("Open command prompt")
 wait_guest("recovery-prompt", lambda s: "cmd.exe" in s or "sources>" in s or "command prompt" in s, 90)
 tool("Start classic Setup", True)

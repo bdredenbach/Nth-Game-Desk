@@ -1,0 +1,15 @@
+Nth Game Desk Windows 11 virtual machine runtime
+
+QEMU is distributed under GPL-2.0 and component-specific licenses.
+https://www.qemu.org/download/
+swtpm and libtpms provide the software TPM.
+https://github.com/stefanberger/swtpm
+https://github.com/stefanberger/libtpms
+
+sources.json records the exact Alpine binary packages, licenses, source package
+names and packaging commits. Their matching source recipes, upstream source URLs
+and distro patches are at https://gitlab.alpinelinux.org/alpine/aports/ using
+the listed commit and main/<origin>/ or community/<origin>/ directories.
+EDK2 firmware is from Debian. See firmware-copyright.txt and
+https://deb.debian.org/debian/pool/main/e/edk2/ for the corresponding source.
+Windows installation media is selected separately by the user.

@@ -1,0 +1,110 @@
+package com.winlator.games.win11;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.Color;
+import android.net.*;
+import android.os.*;
+import android.view.*;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.*;
+import java.io.*;
+import java.util.concurrent.*;
+
+/** Full-system emulator on the dedicated Windows 11 disk. All guest files live outside Wine. */
+public final class Windows11Activity extends Activity {
+    private static final int MEDIA=11;
+    private static final String DOWNLOAD="https://www.microsoft.com/software-download/windows11arm64";
+    private final ExecutorService worker=Executors.newSingleThreadExecutor();
+    private WindowsVm vm;
+    private VmScreen screen;
+    private TextView status;
+    private LinearLayout column;
+    private volatile boolean closing;
+    private boolean busy;
+
+    @Override public void onCreate(Bundle saved){
+        super.onCreate(saved);vm=new WindowsVm(this);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        menu(null);
+    }
+    private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
+    private LinearLayout layout(){
+        LinearLayout box=new LinearLayout(this);box.setOrientation(LinearLayout.VERTICAL);
+        box.setBackgroundColor(Color.rgb(16,22,31));box.setPadding(dp(12),dp(6),dp(12),dp(6));return box;
+    }
+    private TextView text(LinearLayout parent,String value,int size){
+        TextView t=new TextView(this);t.setText(value);t.setTextColor(Color.WHITE);t.setTextSize(size);parent.addView(t);return t;
+    }
+    private Button button(LinearLayout parent,String label,Runnable act){
+        Button b=new Button(this);b.setText(label);b.setAllCaps(false);parent.addView(b);b.setOnClickListener(v->act.run());return b;
+    }
+    private void menu(String failure){
+        busy=false;screen=null;
+        ScrollView scroll=new ScrollView(this);column=layout();scroll.addView(column);setContentView(scroll);
+        text(column,"Windows 11",24);
+        text(column,"ARM64 · 4 GiB memory · dedicated expanding 80 GiB drive",15);
+        if(failure!=null){TextView detail=text(column,failure,15);detail.setTextIsSelectable(true);}
+        if(vm.iso.isFile())button(column,"Start Windows Setup",()->boot(true));
+        if(vm.disk.isFile())button(column,"Boot Windows drive",()->boot(false));
+        button(column,vm.iso.isFile()?"Choose another ARM64 ISO":"Choose ARM64 ISO",this::pick);
+        button(column,"Get ISO from Microsoft",()->{
+            try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(DOWNLOAD)));}
+            catch(ActivityNotFoundException e){menu("Open "+DOWNLOAD+" in your browser.");}
+        });
+        if(!vm.iso.isFile())text(column,"Download Microsoft’s ARM64 ISO, then choose it here. Game Desk copies it to this app’s private storage.",14);
+        if(vm.log.isFile())button(column,"Last boot",()->new AlertDialog.Builder(this).setTitle("Windows 11 last boot").setMessage(vm.tail()).setPositiveButton("Close",null).show());
+    }
+    private void pick(){
+        Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
+        try{startActivityForResult(i,MEDIA);}catch(ActivityNotFoundException e){menu("Android’s document picker is unavailable.");}
+    }
+    @Override protected void onActivityResult(int req,int result,Intent data){
+        super.onActivityResult(req,result,data);
+        if(req!=MEDIA || result!=RESULT_OK || data==null || data.getData()==null)return;
+        Uri uri=data.getData();busy=true;
+        column=layout();setContentView(column);status=text(column,"Opening installation media…",18);
+        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(true));}catch(Exception e){ui(()->menu(message(e)));}});
+    }
+    private void ui(Runnable r){runOnUiThread(()->{if(!closing&&!isDestroyed())r.run();});}
+    private void status(String s){ui(()->status.setText(s));}
+    private String message(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
+    private void boot(boolean setup){
+        busy=true;column=layout();setContentView(column);status=text(column,"Starting Windows 11…",14);
+        VmScreen display=new VmScreen(this);screen=display;column.addView(display,new LinearLayout.LayoutParams(-1,0,1));
+        LinearLayout keys=new LinearLayout(this);column.addView(keys);
+        button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
+        button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
+        button(keys,"Close",this::onBackPressed);
+        display.requestFocus();
+        WindowsVm session=vm;
+        worker.execute(()->{
+            String result;
+            try{
+                session.start(setup,this::status);
+                LocalSocket connection=null;
+                for(int i=0;i<300 && session.running() && !closing;i++){
+                    try{connection=session.socket("screen.sock");break;}catch(IOException pending){SystemClock.sleep(100);}
+                }
+                if(connection==null)throw new IOException("Windows display did not open.");
+                display.display(connection,()->status(setup?"Windows Setup · tap Space if prompted to boot from media":"Windows 11"));
+                result="Windows session ended.";
+            }catch(Exception e){result=message(e);}
+            finally{session.stop();}
+            String report=session.tail();
+            String ending=result+(report.isEmpty()?"":"\n"+report);
+            ui(()->{vm=new WindowsVm(this);menu(ending);});
+        });
+    }
+    @Override public void onBackPressed(){
+        if(!busy){super.onBackPressed();return;}
+        new AlertDialog.Builder(this).setTitle("Close Windows 11?")
+                .setMessage("This powers off the virtual machine. For a normal shutdown, use Shut down inside Windows.")
+                .setNegativeButton("Keep open",null).setPositiveButton("Close", (d,w)->finish()).show();
+    }
+    @Override protected void onDestroy(){
+        closing=true;if(screen!=null)screen.disconnect();
+        WindowsVm session=vm;new Thread(session::stop,"Windows VM stop").start();
+        worker.shutdownNow();super.onDestroy();
+    }
+}

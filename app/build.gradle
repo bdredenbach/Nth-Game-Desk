@@ -8,8 +8,8 @@ android {
         applicationId 'com.nthwinpc'
         minSdkVersion 26
         targetSdkVersion 28
-        versionCode 66
-        versionName "0.1.65"
+        versionCode 67
+        versionName "0.1.66"
     }
 
     buildTypes {
@@ -78,6 +78,19 @@ def epicMesaAssets = tasks.register('prepareEpicMesa', PrepareEpicMesa) {
 androidComponents.onVariants(androidComponents.selector().all()) { variant ->
     variant.sources.assets.addGeneratedSourceDirectory(epicMesaAssets, { it.assetDirectory })
 }
+
+def windowsVmDir = layout.buildDirectory.dir('generated/windows11')
+def windowsVm = tasks.register('prepareWindows11Vm', Exec) {
+    inputs.dir(rootProject.file('tools/windows11'))
+    outputs.dir(windowsVmDir)
+    commandLine(System.getProperty('os.name').startsWith('Windows') ? 'python' : 'python3',
+            rootProject.file('tools/windows11/prepare.py'), windowsVmDir.get().asFile,
+            new File(gradle.gradleUserHomeDir, 'caches/nth-windows11'))
+}
+android.sourceSets.main.assets.srcDir(windowsVmDir.map { it.dir('assets') })
+android.sourceSets.main.jniLibs.srcDir(windowsVmDir.map { it.dir('jni') })
+tasks.named('preBuild').configure { dependsOn(windowsVm) }
+android.packagingOptions.jniLibs.keepDebugSymbols += ['**/libwin11*.so']
 
 dependencies {
     testRuntimeOnly 'com.github.luben:zstd-jni:1.5.2-3@jar'

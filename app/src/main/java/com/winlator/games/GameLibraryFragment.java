@@ -164,6 +164,10 @@ public final class GameLibraryFragment extends Fragment {
         }
         LinearLayout shortcuts = actions(page);
         action(shortcuts,"Import game",true,() -> pickGame(PICK_GAME));
+        Button windows = action(shortcuts, "Windows 11", false, () -> startActivity(new Intent(requireContext(),
+                com.winlator.games.win11.Windows11Activity.class)));
+        windows.setEnabled(true);
+        windows.setAlpha(1f);
         LinearLayout stores = storefrontRow();
         action(stores,"Steam",false,() -> withContainer(this::showSteam));
         action(stores,"GOG",false,this::showGog);

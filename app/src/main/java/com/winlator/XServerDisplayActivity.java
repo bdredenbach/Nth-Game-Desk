@@ -1101,7 +1101,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (BattleClient.usesMesa(getIntent())) {
                 EaDisplaySession.configureMesaEnvironment(envVars);
                 envVars.put("QTWEBENGINE_CHROMIUM_FLAGS", BattleMesa.CHROMIUM_FLAGS);
-                stage("Mesa sign-in requested. Watching for the driver in Battle.net and its browser.");
+                stage("Mesa sign-in requested. Starting Blizzard’s launcher with Mesa on the private drive.");
             } else if (BattleClient.usesSoftwareSignIn(getIntent())) {
                 envVars.put("QT_QUICK_BACKEND", "software");
                 stage("Requested software drawing for Battle.net’s sign-in window and browser. Disabled browser WebGL and the SwiftShader fallback.");
@@ -1576,13 +1576,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (intent.hasExtra("exec_path")) {
                 execPath = WineUtils.unixToDOSPath(intent.getStringExtra("exec_path"), container);
 
-                // The standard Battle action must give Blizzard's launcher control of client selection.
-                if (BattleRuntime.isPrivateDrive(container)
-                        && (BattleClient.usesMesa(intent) || BattleClient.usesSoftwareSignIn(intent))) {
+                // Only Software sign-in starts the client directly to pass its Chromium switches.
+                if (BattleRuntime.isPrivateDrive(container) && BattleClient.usesSoftwareSignIn(intent)) {
                     File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
                     execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
-                    if (BattleClient.usesMesa(intent)) execArgs = " --from-launcher " + BattleMesa.CHROMIUM_FLAGS;
-                    else execArgs = BattleRuntime.SOFTWARE_BROWSER_ARGS;
+                    execArgs = BattleRuntime.SOFTWARE_BROWSER_ARGS;
                 }
                 else if (getIntent().getBooleanExtra("nth_installer", false)) {
                     execArgs = " /i \"" + execPath + "\"";

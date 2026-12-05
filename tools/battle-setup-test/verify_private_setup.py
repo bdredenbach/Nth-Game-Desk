@@ -113,7 +113,7 @@ def reproduce_missing_mono(drive):
     print('0.1.57 reproduced the Pixel registration failure with the Mono DLL present.', flush=True)
 
 
-def record_launcher_launch(account):
+def record_launcher_launch(account, action_label):
     from threading import Event, Thread
 
     frames = out/'live-capture'
@@ -177,10 +177,10 @@ def record_launcher_launch(account):
         assert first_frame.wait(12), 'Could not start live display capture'
         time.sleep(1.3)
         tap_visible('Battle', battle)
-        action = d.wait_for(lambda: button('Open Battle.net'), 25, 1)
-        assert action, 'Open Battle.net action did not appear'
+        action = d.wait_for(lambda: button(action_label), 25, 1)
+        assert action, action_label + ' action did not appear'
         time.sleep(1.0)
-        tap_visible('Open Battle.net', action)
+        tap_visible(action_label, action)
         trace = 'Wine launch target · C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe'
         assert d.wait_for(lambda: trace in report('battle-net'), 90, 2), report('battle-net')
         (out/'launcher-session.txt').write_text(report('battle-net'))
@@ -252,11 +252,36 @@ def run():
     target = previous if previous_private else installation(True, auto_open=True)
     u.drive = target.split('/Program Files')[0]
     assert not target.startswith(normal+'/')
-    if os.environ.get('BATTLE_SIGN_IN_TEST') == 'launcher':
+    test = os.environ.get('BATTLE_SIGN_IN_TEST')
+    if test in ('launcher', 'launcher-mesa'):
         def launcher_form():
             words = ' '.join(w['text'] for w in u.screen('launcher-account')).casefold()
             return ('email' in words or 'phone' in words) and ('continue' in words or 'log in' in words)
-        record_launcher_launch(launcher_form)
+        logs = u.drive + '/users/xuser/AppData/Local/Battle.net/Logs'
+        def primary_paths():
+            return {p for p in d.shell('find', logs, '-type', 'f', '-iname', 'battle.net-*.log').splitlines()
+                    if p.startswith(logs + '/')}
+        existing = primary_paths()
+        try:
+            record_launcher_launch(launcher_form, 'Mesa sign-in' if test == 'launcher-mesa' else 'Open Battle.net')
+            if test == 'launcher-mesa':
+                def browser_loaded_mesa():
+                    session = report('battle-net')
+                    return ('browser GPU process loaded the Mesa driver' in session
+                            or 'loaded the Mesa driver in a process hosting its embedded browser' in session)
+                assert d.wait_for(browser_loaded_mesa, 65, 3), 'Could not verify Mesa inside a browser process'
+        finally:
+            findings = []
+            for path in sorted(primary_paths() - existing):
+                lines = d.shell('cat', path).splitlines()
+                if any('Leaving because another instance' in line for line in lines):
+                    continue
+                milestones = ('AgentClient failed to connect, CURL error=7', 'Reporting process: TrackingInfo(uid=battle.net',
+                              'UAuth: begin loading:', 'UAuth: finished loading. statusCode=200 state=Login')
+                findings.append({marker: next((i for i, line in enumerate(lines, 1) if marker in line), None)
+                                 for marker in milestones})
+            (out/'launcher-agent-milestones.json').write_text(json.dumps(findings, indent=2))
+            (out/'launcher-session.txt').write_text(report('battle-net'))
         return
     if os.environ.get('BATTLE_SIGN_IN_TEST') == 'mesa' or os.environ.get('MESA_SIGN_IN_TEST') == '1':
         test_mesa(u.drive)

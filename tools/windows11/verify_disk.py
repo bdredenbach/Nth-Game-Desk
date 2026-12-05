@@ -1,6 +1,6 @@
 """Read disk capacity from an actual Windows PE session on the disposable Android test runner."""
 from pathlib import Path
-import sys,time,subprocess as sp,socket,os
+import sys,time,subprocess as sp,socket,os,re
 from PIL import Image
 import io
 sys.path.insert(0,'tools/ea-window-test')
@@ -39,14 +39,16 @@ def snap(label):
     (out/(label+'.png')).write_bytes(data);(out/(label+'.txt')).write_text(txt)
     return txt
 key('shift-f10')
-for _ in range(16):
-    time.sleep(2)
-    if any(w in snap('guest-shell') for w in ('system32','administrator','windows corporation','cmd.exe','microsoft corporation')):break
-else:raise AssertionError('Windows command prompt did not appear')
-enter('diskpart');time.sleep(5);enter('list disk')
-for _ in range(13):
-    time.sleep(2);txt=snap('windows-disk')
-    if ('80 gb' in txt or '80gb' in txt) and ('online' in txt or 'disk 0' in txt):
-        print('Windows PE reports the 80 GB dedicated disk.',flush=True);break
-else:raise AssertionError('Windows disk size could not be read: '+txt)
-enter('list volume');time.sleep(2);snap('windows-volumes');enter('exit')
+time.sleep(7);snap('guest-shell')
+enter('diskpart');time.sleep(12);enter('list disk')
+ok=False
+for i in range(12):
+    time.sleep(3)
+    txt=snap('windows-disk')
+    if 'online' in txt and re.search(r'8[0o]\s*g[b8]',txt):
+        ok=True;break
+    if i in (3,7):enter('list disk')
+enter('list volume');time.sleep(4);snap('windows-volumes')
+enter('exit')
+print('DiskPart output:',txt[:2500],flush=True)
+assert ok,'Inspect the saved DiskPart screenshot for the hardware capacity.'

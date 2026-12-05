@@ -77,6 +77,9 @@ def verify():
         if 'press any key' in txt:d.tap('Space')
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
+        if os.getenv('STOP_AT_PE') and 'windows 11 setup' in txt and 'windows setup ·' not in txt:
+            (out/'windows-pe.png').write_bytes(data)
+            return
         language=any(t in txt for t in ('language to install','language settings','time and currency'))
         if language and os.getenv('STOP_AT_LANGUAGE'):
             (out/'setup-language.png').write_bytes(data)

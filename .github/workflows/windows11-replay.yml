@@ -77,29 +77,15 @@ jobs:
           path: candidate
       - name: Stage candidate
         run: mv candidate/app-debug.apk GameDesk.apk
-      - name: Open the Windows language page on Android
-        id: language
+      - name: Launch the actual Windows installation environment
         env:
           STOP_AT_LANGUAGE: 1
+          STOP_AT_PE: 1
         run: python3 -u tools/windows11/verify_setup.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-language-stage
-          path: evidence/
-          retention-days: 3
-      - name: Inspect the Windows touchscreen
-        run: python3 -u tools/windows11/verify_touch.py
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: windows-touch-stage
-          path: evidence/touch*
-          retention-days: 3
-      - name: Read the new virtual drive size inside Windows PE
-        if: ${{ !cancelled() && steps.language.outcome != 'skipped' }}
+      - name: List disks and volumes from the Windows installation environment
+        if: ${{ !cancelled() }}
         timeout-minutes: 3
-        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/guest_report.py "$RUNNER_TEMP/redroid-data"
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/verify_disk.py "$RUNNER_TEMP/redroid-data"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

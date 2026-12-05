@@ -65,7 +65,9 @@ jobs:
           fi
           echo "Selected acceleration: $accel" | tee -a evidence/hypervisor.txt
           export ANDROID_I_WANT_MY_TCG=yes
-          nohup "$ANDROID_HOME/emulator/emulator" -accel "$accel" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -memory 4608 -partition-size 12000 -cores 2 > evidence/boot.log 2>&1 < /dev/null &
+          backend=()
+          if [ "$accel" = off ]; then backend=(-qemu -machine accel=tcg -cpu max); fi
+          nohup "$ANDROID_HOME/emulator/emulator" -show-kernel -accel "$accel" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -memory 4608 -partition-size 12000 -cores 2 "${backend[@]}" > evidence/boot.log 2>&1 < /dev/null &
           echo $! > evidence/emulator.pid
           for i in $(seq 1 220); do
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi

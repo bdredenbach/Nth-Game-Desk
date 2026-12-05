@@ -42,6 +42,29 @@ public class BattleSetupSessionTest {
         assertTrue(BattleSignInLogs.report(report, drive.toFile()).contains("HTTP 200"));
     }
 
+    @Test public void switchingModesKeepsTheSoftwareDeviceLossSeparate() throws Exception {
+        File drive = folder.getRoot();
+        Path logs = Files.createDirectories(drive.toPath().resolve("users/" + com.winlator.xenvironment.RootFS.USER
+                + "/AppData/Local/Battle.net/Logs"));
+        String request = "\ndevice\nRequested Battle.net Launcher.exe\n";
+        java.text.DateFormat dates = java.text.DateFormat.getDateTimeInstance();
+        String software = dates.format(java.util.Date.from(java.time.Instant.parse("2026-12-05T01:12:27Z")))
+                + request + "Requested software drawing for Battle.net";
+        String regular = dates.format(java.util.Date.from(java.time.Instant.parse("2026-12-05T01:13:00Z"))) + request;
+        Files.write(logs.resolve("libcef-20261205T011230.log"), "Internal Vulkan error (-4)".getBytes(StandardCharsets.UTF_8));
+        android.content.Context app = org.robolectric.RuntimeEnvironment.getApplication();
+        BattleSignInLogs.rememberSoftwareRun(app, drive, software);
+        Files.write(logs.resolve("libcef-20261205T011302.log"), "Internal Vulkan error (-7)".getBytes(StandardCharsets.UTF_8));
+        String result = BattleSignInLogs.shelfReport(app, drive, regular);
+        int split = result.indexOf("Previous software sign-in");
+        assertTrue(split > 0);
+        assertTrue(result.substring(0, split).contains("unsupported Vulkan extension"));
+        assertFalse(result.substring(0, split).contains("lost its Vulkan device"));
+        assertTrue(result.substring(split).contains("lost its Vulkan device"));
+        assertFalse(result.substring(split).contains("unsupported Vulkan extension"));
+        assertFalse(BattleSignInLogs.shelfReport(app, folder.newFolder(), regular).contains("Previous software sign-in"));
+    }
+
     @Test public void openOnlyAfterCurrentSetupConfirmsDeliveryAndLauncherExists() throws Exception {
         Container container = new Container(2);
         container.setRootDir(folder.getRoot());

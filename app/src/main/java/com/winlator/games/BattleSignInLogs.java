@@ -1,5 +1,6 @@
 package com.winlator.games;
 
+import android.content.Context;
 import com.winlator.xenvironment.RootFS;
 
 import java.io.File;
@@ -22,6 +23,27 @@ final class BattleSignInLogs {
 
     private BattleSignInLogs() {}
 
+    private static final String SOFTWARE_STAGE = "Requested software drawing for Battle.net";
+    private static final String DETAILS = "\n\nBlizzard sign-in details";
+
+    static void rememberSoftwareRun(Context app, File drive, String previous) {
+        if (!previous.contains(SOFTWARE_STAGE)) return;
+        String result = report(previous, drive);
+        int details = result.indexOf(DETAILS);
+        if (details < 0) return;
+        String snapshot = previous.substring(0, previous.indexOf('\n')) + result.substring(details + DETAILS.length());
+        app.getSharedPreferences("battle-software-reports", Context.MODE_PRIVATE)
+                .edit().putString(drive.getAbsolutePath(), snapshot).apply();
+    }
+
+    static String shelfReport(Context app, File drive, String previous) {
+        String result = report(previous, drive);
+        if (previous.contains(SOFTWARE_STAGE) || !result.contains(DETAILS)) return result;
+        String software = app.getSharedPreferences("battle-software-reports", Context.MODE_PRIVATE)
+                .getString(drive.getAbsolutePath(), "");
+        return software.isEmpty() ? result : result + "\n\nPrevious software sign-in · " + software;
+    }
+
     static String report(String previous, File drive) {
         if (!previous.contains("\nRequested Battle.net Launcher.exe\n")) return previous;
         int newline = previous.indexOf('\n');
@@ -36,7 +58,7 @@ final class BattleSignInLogs {
         String from = utc.format(started);
         File logs = new File(drive, "users/" + RootFS.USER + "/AppData/Local/Battle.net/Logs");
         File[] files = logs.listFiles((dir, name) -> name.matches("(?:battle\\.net|libcef)-[0-9]{8}T[0-9]{6}(?:\\.[0-9]+)?\\.log"));
-        StringBuilder details = new StringBuilder(previous).append("\n\nBlizzard sign-in details");
+        StringBuilder details = new StringBuilder(previous).append(DETAILS);
         if (files == null) files = new File[0];
         Arrays.sort(files, Comparator.comparing(File::getName).reversed());
         String primary = null, browser = null;
@@ -60,6 +82,8 @@ final class BattleSignInLogs {
             details.append("\nRead the primary Battle.net startup log.");
             if (primary.contains("Loaded initial catalog")) details.append("\nBlizzard loaded its startup catalog.");
             if (primary.contains("Reporting process: TrackingInfo(uid=battle.net")) details.append("\nThe update agent saw Battle.net running.");
+            if (primary.contains("AgentClient failed to connect, CURL error=7"))
+                details.append("\nThe client reported an unsuccessful connection to its update agent (curl 7).");
             if (primary.contains("EnableNonClientDpiScaling() failed")) details.append("\nQt reported an unavailable Windows DPI function.");
             if (primary.contains("statusCode=200 state=Login")) details.append("\nBlizzard reported that the sign-in page loaded (HTTP 200).");
             else details.append("\nThe inspected entries contain no confirmation that the sign-in page loaded.");
@@ -67,6 +91,10 @@ final class BattleSignInLogs {
         if (browser == null) details.append("\nNo browser log entries found for this run.");
         else {
             details.append("\nBlizzard’s embedded browser wrote a log.");
+            if (browser.contains("Internal Vulkan error (-4)"))
+                details.append("\nThe embedded browser lost its Vulkan device (error -4).");
+            else if (browser.contains("Internal Vulkan error (-7)"))
+                details.append("\nThe embedded browser reported an unsupported Vulkan extension (error -7).");
             if (browser.contains("eglInitialize SwANGLE failed") || browser.contains("Failed to create shared context"))
                 details.append("\nThe browser reported a graphics context initialization error.");
             if (browser.contains("ssl_client_socket_impl") && browser.contains("handshake failed"))

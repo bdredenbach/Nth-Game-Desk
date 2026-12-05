@@ -201,7 +201,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
     private EaDisplaySession eaDisplay;
     private BattleSetupSession battleSetup;
     private volatile boolean battleSetupClosed;
-    private volatile int battleInstallerExit;
+    private volatile int battleDesktopExit;
     private boolean eaMesaReady;
     private DownloadProgressDialog setupProgress;
     public int frameRatingWindowId = -1;
@@ -823,17 +823,23 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             } else if (WindowsRuntimes.isSetup(getIntent().getStringExtra("nth_game_id"))) {
                 envVars.put("NTH_FIRST_SETUP", "1");
                 WindowsRuntimes.configure(guestProgramLauncherComponent, this, rootFS, container, this::setupStage);
-            } else if (BattleClient.isSetupLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
-                battleSetup = new BattleSetupSession(container);
-                // Use the normal virtual desktop for Blizzard’s language picker and installer windows.
-                String[] setupCommand = ProcessHelper.splitCommand("wine explorer /desktop=nogui," + xServer.screenInfo
+            } else if (BattleRuntime.isPrivateDrive(container)
+                    && (BattleClient.isSetupLaunch(getIntent()) || BattleClient.isInstalledLaunch(getIntent()))) {
+                boolean installer = BattleClient.isSetupLaunch(getIntent());
+                if (installer) battleSetup = new BattleSetupSession(container);
+                // The desktop wrapper can exit after handing off to a separate Blizzard process.
+                String[] desktopCommand = ProcessHelper.splitCommand("wine explorer /desktop=nogui," + xServer.screenInfo
                         + " " + getWineStartCommand());
                 guestProgramLauncherComponent.setGuestProgram(new String[]{"wineserver", "-w"}, rootFS.getRootDir(), null);
                 guestProgramLauncherComponent.setPreparation(command -> {
-                    battleInstallerExit = command.run(setupCommand);
-                    if (battleInstallerExit != 0) stage("Blizzard’s setup desktop exited with status " + battleInstallerExit + ".");
+                    battleDesktopExit = command.run(desktopCommand);
+                    if (!installer || battleDesktopExit != 0) {
+                        stage("Blizzard’s " + (installer ? "setup" : "launch") + " desktop exited with status "
+                                + battleDesktopExit + ". Waiting for the private Wine session to finish.");
+                    }
                 }, Integer.MAX_VALUE);
-                stage("Starting Blizzard setup and waiting for its update agent.");
+                stage(installer ? "Starting Blizzard setup and waiting for its update agent."
+                        : "Following the Battle.net client after its launch desktop exits.");
             } else if (EaSetup.matches(getIntent())) {
                 EaSetup.configure(guestProgramLauncherComponent, new File(getIntent().getStringExtra("exec_path")), container,
                         this::setupStage);
@@ -917,9 +923,10 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             });
         } else guestProgramLauncherComponent.setOutputObserver(eaDisplay);
         guestProgramLauncherComponent.setEnvVars(envVars);
-        guestProgramLauncherComponent.setTerminationCallback(status -> {
+        guestProgramLauncherComponent.setTerminationCallback(runtimeStatus -> {
+            int status = runtimeStatus != 0 ? runtimeStatus : battleDesktopExit;
             if (battleSetup != null) {
-                checkBattleSetup(status != 0 ? status : battleInstallerExit);
+                checkBattleSetup(status);
                 return;
             }
             if (WindowsRuntimes.isSetup(key)) {
@@ -1076,7 +1083,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             BattleRuntime.configure(this, container, rootFS, envVars);
             if (BattleClient.usesSoftwareSignIn(getIntent())) {
                 envVars.put("QT_QUICK_BACKEND", "software");
-                stage("Requested software drawing for Battle.net’s sign-in window and browser.");
+                stage("Requested software drawing for Battle.net’s sign-in window and browser. Disabled browser WebGL and the SwiftShader fallback.");
             }
             stage("Opening Battle.net sign-in on its private Windows drive…");
         }
@@ -1549,7 +1556,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                     File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
                     execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
                     execArgs = BattleClient.usesSoftwareSignIn(intent)
-                            ? " --from-launcher --disable-gpu --disable-gpu-compositing" : BattleRuntime.BROWSER_ARGS;
+                            ? BattleRuntime.SOFTWARE_BROWSER_ARGS : BattleRuntime.BROWSER_ARGS;
                 }
                 else if (getIntent().getBooleanExtra("nth_installer", false)) {
                     execArgs = " /i \"" + execPath + "\"";

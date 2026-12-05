@@ -441,8 +441,8 @@ public final class GameLibraryFragment extends Fragment {
             String last = LastRun.read(app, BattleClient.ID);
             if (!last.isEmpty()) dialog.setNeutralButton("Last run", (d, which) -> {
                 if (drive == null) showReport("Battle.net last run", last);
-                else runFileTask("Reading Blizzard’s log…", () -> BattleSignInLogs.report(
-                        BattleSetupSession.previousReport(last, driveC(drive)), driveC(drive)),
+                else runFileTask("Reading Blizzard’s log…", () -> BattleSignInLogs.shelfReport(app, driveC(drive),
+                        BattleSetupSession.previousReport(last, driveC(drive))),
                         report -> showReport("Battle.net last run", report));
             });
             dialog.show();
@@ -490,7 +490,11 @@ public final class GameLibraryFragment extends Fragment {
         }
         runFileTask("Preparing Battle.net…", () -> {
             File client = BattleClient.installed(drive);
-            if (client != null) BattleRuntime.prepare(app, drive);
+            if (client != null) {
+                BattleRuntime.prepare(app, drive);
+                if (!XServerDisplayActivity.hasActiveSession())
+                    BattleSignInLogs.rememberSoftwareRun(app, driveC(drive), LastRun.read(app, BattleClient.ID));
+            }
             return client;
         }, client -> {
             if (!isResumed()) return;

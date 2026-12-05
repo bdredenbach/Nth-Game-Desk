@@ -41,6 +41,15 @@ jobs:
           name: emulator-test-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           retention-days: 3
+      - name: Locate the SDK signer
+        run: cp "$ANDROID_HOME/build-tools/34.0.0/lib/apksigner.jar" "$RUNNER_TEMP/apksigner.jar"
+      - name: Retain the SDK signer used for candidate verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-sdk-apksigner
+          path: ${{ runner.temp }}/apksigner.jar
+          if-no-files-found: error
+          retention-days: 1
       - name: Check launcher routing and restoring the shared drive
         env:
           JAVA_TOOL_OPTIONS: -Drobolectric.dependency.repo.url=https://maven-central.storage-download.googleapis.com/maven2

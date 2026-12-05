@@ -65,7 +65,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           for attempt in $(seq 1 54); do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47550131233/artifacts" --jq '.artifacts[].name' | grep -Fxq emulator-test-apk; then exit 0; fi
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47552406998/artifacts" --jq '.artifacts[].name' | grep -Fxq emulator-test-apk; then exit 0; fi
             sleep 8
           done
           exit 1
@@ -73,11 +73,12 @@ jobs:
         with:
           name: emulator-test-apk
           github-token: ${{ github.token }}
-          run-id: 47550131233
+          run-id: 47552406998
           path: candidate
       - name: Stage candidate
         run: mv candidate/app-debug.apk GameDesk.apk
       - name: Open the Windows language page on Android
+        id: language
         env:
           STOP_AT_LANGUAGE: 1
         run: python3 -u tools/windows11/verify_setup.py
@@ -96,8 +97,9 @@ jobs:
           path: evidence/touch*
           retention-days: 3
       - name: Read the new virtual drive size inside Windows PE
+        if: ${{ !cancelled() && steps.language.outcome != 'skipped' }}
         timeout-minutes: 3
-        run: python3 -u tools/windows11/verify_disk.py
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/verify_disk.py "$RUNNER_TEMP/redroid-data"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

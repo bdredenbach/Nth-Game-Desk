@@ -191,16 +191,44 @@ final class WindowsVm {
                 "-cpu","neoverse-n1","-smp","4","-m","4096","-L",new File(runtime,"share").getPath(),
                 "-drive","if=pflash,format=raw,unit=0,readonly=on,file="+new File(runtime,"uefi.fd").getPath(),
                 "-drive","if=pflash,format=raw,unit=1,file=nvram.fd","-device","ramfb",
-                "-device","qemu-xhci,id=usb","-device","usb-kbd,bus=usb.0","-device","usb-tablet,bus=usb.0",
+                "-device","qemu-xhci,id=usb,p2=8,p3=8","-device","usb-kbd,bus=usb.0","-device","usb-tablet,bus=usb.0",
                 "-drive","if=none,id=os,format=raw,file=windows.raw,aio=threads",
                 "-device","nvme,drive=os,serial=NTHWIN11,bootindex="+(setup?"2":"1"),
                 "-chardev","socket,id=tpm,path=tpm.sock","-tpmdev","emulator,id=tpm0,chardev=tpm",
-                "-device","tpm-tis-device,tpmdev=tpm0","-netdev","user,id=net","-device","usb-net,netdev=net,bus=usb.0",
+                "-device","tpm-tis-device,tpmdev=tpm0","-netdev","user,id=net",
                 "-vnc","unix:screen.sock","-monitor","unix:monitor.sock,server=on,wait=off","-serial","file:firmware.log"));
+        if (!setup) Collections.addAll(args,"-device","usb-net,id=windows-net,netdev=net,bus=usb.0,port=4");
         if (setup) Collections.addAll(args,"-drive","if=none,id=media,media=cdrom,format=raw,readonly=on,file=setup.iso",
-                "-device","usb-storage,bus=usb.0,drive=media,bootindex=1");
+                "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
+    }
+
+    void connectNetwork() throws IOException {
+        // WinPE can enumerate setup media and its system disk before probing a USB network adapter.
+        try (LocalSocket monitor = socket("monitor.sock")) {
+            monitor.setSoTimeout(3500);
+            InputStream in = monitor.getInputStream();
+            readMonitorReply(in);
+            String cmd = "device_add usb-net,id=windows-net,netdev=net,bus=usb.0,port=4";
+            monitor.getOutputStream().write((cmd + "\n").getBytes(StandardCharsets.US_ASCII));
+            String result = readMonitorReply(in);
+            if (result.contains("Error:") && !result.contains("Duplicate ID")) {
+                throw new IOException("The Windows network adapter could not be connected.");
+            }
+        }
+    }
+
+    private String readMonitorReply(InputStream in) throws IOException {
+        StringBuilder text = new StringBuilder();
+        byte[] bytes = new byte[512];
+        while (text.length() < 16384) {
+            int n = in.read(bytes);
+            if (n < 0) throw new EOFException("The Windows monitor closed.");
+            text.append(new String(bytes, 0, n, StandardCharsets.US_ASCII));
+            if (text.toString().endsWith("(qemu) ")) return text.toString();
+        }
+        throw new IOException("Unexpected Windows monitor reply.");
     }
 
     void bootFromSelectedMedia(VmScreen display) {

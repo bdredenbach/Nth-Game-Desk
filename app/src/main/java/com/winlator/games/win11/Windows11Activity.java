@@ -75,6 +75,22 @@ public final class Windows11Activity extends Activity {
         LinearLayout keys=new LinearLayout(this);column.addView(keys);
         button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
         button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
+        if (setup) {
+            Button network = new Button(this);
+            network.setText("Network"); network.setAllCaps(false); keys.addView(network);
+            network.setOnClickListener(v -> {
+                network.setEnabled(false);
+                WindowsVm active = vm;
+                new Thread(() -> {
+                    try {
+                        active.connectNetwork();
+                        ui(() -> status.setText("Windows network adapter connected."));
+                    } catch (IOException e) {
+                        ui(() -> { status.setText(message(e)); network.setEnabled(true); });
+                    }
+                }, "Windows network").start();
+            });
+        }
         button(keys,"Close",this::onBackPressed);
         display.requestFocus();
         WindowsVm session=vm;
@@ -88,7 +104,7 @@ public final class Windows11Activity extends Activity {
                 }
                 if(connection==null)throw new IOException("Windows display did not open.");
                 display.display(connection,()->{
-                    status(setup?"Windows Setup · tap Space if prompted to boot from media":"Windows 11");
+                    status(setup?"Windows Setup · offline · tap Network when you need a connection":"Windows 11");
                     if(setup) session.bootFromSelectedMedia(display);
                 });
                 result="Windows session ended.";

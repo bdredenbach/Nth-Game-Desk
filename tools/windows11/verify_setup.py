@@ -52,8 +52,11 @@ def clickword(words, wanted):
 def verify():
     d.adb('install','-g','GameDesk.apk',check=True,timeout=180)
     d.home()
-    assert d.wait_for(lambda:d.tap('Windows 11'),240),labels()
-    assert d.wait_for(lambda:d.tap('Choose ARM64 ISO'),40),labels()
+    def open_picker():
+        if d.tap('Choose ARM64 ISO'):return True
+        d.tap('Windows 11')
+        return False
+    assert d.wait_for(open_picker,240,1),labels()
     def select():
         if d.tap('Windows11-arm64.iso'):return True
         if d.tap('Downloads'):return False

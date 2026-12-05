@@ -21,7 +21,7 @@ jobs:
         run: |
           mkdir -p evidence
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb tesseract-ocr python3-pil
+          sudo apt-get install -y -qq adb tesseract-ocr python3-pil mtools dosfstools
       - name: Boot Android on ARM64
         run: |
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
@@ -99,7 +99,7 @@ jobs:
       - name: Read the new virtual drive size inside Windows PE
         if: ${{ !cancelled() && steps.language.outcome != 'skipped' }}
         timeout-minutes: 3
-        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/verify_disk.py "$RUNNER_TEMP/redroid-data"
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/guest_report.py "$RUNNER_TEMP/redroid-data"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

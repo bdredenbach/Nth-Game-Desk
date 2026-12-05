@@ -436,9 +436,8 @@ public final class GameLibraryFragment extends Fragment {
                         else startBattle(shared, drive);
                     });
             if (!installing && BattleRuntime.windowsReady(drive)) {
-                dialog.setMessage(null).setNegativeButton("Cancel", null).setPositiveButton(null, null)
-                        .setItems(new String[]{"Open Battle.net", "Software sign-in", "Mesa sign-in"}, (d, which) -> {
-                            String mode = which == 2 ? BattleClient.MESA_SIGN_IN : which == 1 ? BattleClient.SOFTWARE_SIGN_IN : null;
+                dialog.setMessage(null).setItems(new String[]{"Software sign-in", "Mesa sign-in"}, (d, which) -> {
+                            String mode = which == 1 ? BattleClient.MESA_SIGN_IN : BattleClient.SOFTWARE_SIGN_IN;
                             startBattle(shared, drive, mode);
                         });
             }

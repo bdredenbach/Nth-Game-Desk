@@ -18,13 +18,15 @@ public final class Windows11Activity extends Activity {
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private WindowsVm vm;
     private VmScreen screen;
+    private StartupTest startup;
+    private boolean testing;
     private TextView status;
     private LinearLayout column;
     private volatile boolean closing;
     private boolean busy;
 
     @Override public void onCreate(Bundle saved){
-        super.onCreate(saved);vm=new WindowsVm(this);
+        super.onCreate(saved);vm=new WindowsVm(this); startup=new StartupTest(this, vm);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         menu(null);
     }
@@ -45,6 +47,8 @@ public final class Windows11Activity extends Activity {
         text(column,"Windows 11",24);
         text(column,"ARM64 · 4 GiB memory · dedicated expanding 80 GiB drive",15);
         if(failure!=null){TextView detail=text(column,failure,15);detail.setTextIsSelectable(true);}
+        button(column,"Run startup test",this::runStartupTest);
+        if(startup.report.isFile())button(column,"Last startup test",this::showStartupReport);
         if(vm.iso.isFile())button(column,"Start Windows Setup",()->boot(true));
         if(vm.disk.isFile())button(column,"Boot Windows drive",()->boot(false));
         button(column,vm.iso.isFile()?"Choose another ARM64 ISO":"Choose ARM64 ISO",this::pick);
@@ -55,6 +59,46 @@ public final class Windows11Activity extends Activity {
         if(!vm.iso.isFile())text(column,"Download Microsoft’s ARM64 ISO, then choose it here. Game Desk copies it to this app’s private storage.",14);
         if(vm.log.isFile())button(column,"Last boot",()->new AlertDialog.Builder(this).setTitle("Windows 11 last boot").setMessage(vm.tail()).setPositiveButton("Close",null).show());
     }
+    private void runStartupTest() {
+        testing = true;
+        busy = true;
+        column = layout();
+        setContentView(column);
+        status = text(column, "Preparing startup test…", 18);
+        worker.execute(() -> {
+            String failure = null;
+            try {
+                startup.run(this::status);
+            } catch (IOException e) {
+                failure = message(e);
+            }
+            String error = failure;
+            ui(() -> {
+                testing = false;
+                menu(error);
+                if (error == null) showStartupReport();
+            });
+        });
+    }
+
+    private void showStartupReport() {
+        String report;
+        try {
+            report = new String(java.nio.file.Files.readAllBytes(startup.report.toPath()),
+                    java.nio.charset.StandardCharsets.UTF_8).trim();
+        } catch (IOException e) {
+            menu(message(e));
+            return;
+        }
+        final String content = report;
+        new AlertDialog.Builder(this).setTitle("Windows 11 startup test").setMessage(content)
+                .setPositiveButton("Copy report", (dialog, which) -> {
+                    getSystemService(ClipboardManager.class).setPrimaryClip(
+                            ClipData.newPlainText("Windows 11 startup test", content));
+                    Toast.makeText(this, "Startup report copied", Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Close", null).show();
+    }
+
     private void pick(){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
         try{startActivityForResult(i,MEDIA);}catch(ActivityNotFoundException e){menu("Android’s document picker is unavailable.");}
@@ -116,7 +160,7 @@ public final class Windows11Activity extends Activity {
         });
     }
     @Override public void onBackPressed(){
-        if(!busy){super.onBackPressed();return;}
+        if(testing || !busy){super.onBackPressed();return;}
         new AlertDialog.Builder(this).setTitle("Close Windows 11?")
                 .setMessage("This powers off the virtual machine. For a normal shutdown, use Shut down inside Windows.")
                 .setNegativeButton("Keep open",null).setPositiveButton("Close", (d,w)->finish()).show();

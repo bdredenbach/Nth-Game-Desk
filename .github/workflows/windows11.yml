@@ -1,7 +1,7 @@
 name: Build Game Desk and boot Windows 11 ARM64 Setup
 on:
   push:
-    branches: [test/windows11-drive]
+    branches: [test/windows11-drive, test/windows11-startup]
   workflow_dispatch:
 permissions:
   contents: read
@@ -90,7 +90,11 @@ jobs:
           sudo docker exec ea-android logcat -d -t 450 > evidence/redroid-logcat.txt || true
           sudo dmesg | tail -100 > evidence/redroid-kernel.txt
           exit 1
+      - name: Verify startup test from the shelf without installation media
+        if: github.ref_name == 'test/windows11-startup'
+        run: python3 -u tools/windows11/verify_startup.py
       - name: Place genuine Microsoft evaluation media in Android Downloads
+        if: github.ref_name != 'test/windows11-startup'
         run: |
           adb shell mkdir -p /sdcard/Download
           iso="$RUNNER_TEMP/redroid-data/media/0/Download/Windows11-arm64.iso"
@@ -100,10 +104,12 @@ jobs:
           sudo chown 1023:1023 "$iso"
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Windows11-arm64.iso
       - name: Open the Windows language page from the shelf
+        if: github.ref_name != 'test/windows11-startup'
         env:
           STOP_AT_LANGUAGE: 1
         run: python3 -u tools/windows11/verify_setup.py
       - name: Tap Next and verify the Windows keyboard settings page
+        if: github.ref_name != 'test/windows11-startup'
         run: python3 -u tools/windows11/verify_touch.py
       - uses: actions/upload-artifact@v4
         if: always()

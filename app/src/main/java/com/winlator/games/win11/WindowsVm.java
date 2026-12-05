@@ -107,7 +107,12 @@ final class WindowsVm {
         if (x64) throw new IOException("This is x64 installation media. Choose the ARM64 edition for the Windows 11 drive.");
     }
 
-    private void prepare() throws IOException {
+    void prepareRuntime() throws IOException {
+        unpackRuntime(app, runtime);
+    }
+
+    private static synchronized void unpackRuntime(Context app, File runtime) throws IOException {
+        File home = runtime.getParentFile();
         Files.createDirectories(home.toPath());
         if (!runtime.isDirectory()) {
             File stage = new File(home,runtime.getName()+".partial");
@@ -122,6 +127,10 @@ final class WindowsVm {
             }
             Files.move(stage.toPath(),runtime.toPath(),StandardCopyOption.ATOMIC_MOVE);
         }
+    }
+
+    private void prepare() throws IOException {
+        prepareRuntime();
         File vars=new File(home,"nvram.fd");
         if (!vars.exists()) {
             Path part=new File(home,"nvram.part").toPath();
@@ -137,24 +146,32 @@ final class WindowsVm {
     }
 
     LocalSocket socket(String name) throws IOException {
+        return socket(home, name);
+    }
+
+    static LocalSocket socket(File directory, String name) throws IOException {
         LocalSocket s=new LocalSocket();
         try {
-            s.connect(new LocalSocketAddress(new File(home,name).getPath(),LocalSocketAddress.Namespace.FILESYSTEM));
+            s.connect(new LocalSocketAddress(new File(directory,name).getPath(),LocalSocketAddress.Namespace.FILESYSTEM));
             return s;
         } catch(IOException e) {s.close();throw e;}
     }
 
-    private synchronized Process launch(String executable, List<String> args, boolean isTpm) throws IOException {
-        if (closing) throw new InterruptedIOException();
+    ProcessBuilder command(String executable, List<String> args, File directory, File output) {
         String nativeDir=app.getApplicationInfo().nativeLibraryDir;
         List<String> cmd=new ArrayList<>(Arrays.asList(nativeDir+"/libwin11musl.so","--library-path",
                 new File(runtime,"lib").getPath(),nativeDir+"/"+executable));
         cmd.addAll(args);
-        ProcessBuilder builder=new ProcessBuilder(cmd).directory(home).redirectErrorStream(true)
-                .redirectOutput(ProcessBuilder.Redirect.appendTo(log));
+        ProcessBuilder builder=new ProcessBuilder(cmd).directory(directory).redirectErrorStream(true)
+                .redirectOutput(ProcessBuilder.Redirect.appendTo(output));
         builder.environment().remove("LD_PRELOAD");
-        builder.environment().put("TMPDIR",home.getPath());
-        Process p=builder.start();
+        builder.environment().put("TMPDIR",directory.getPath());
+        return builder;
+    }
+
+    private synchronized Process launch(String executable, List<String> args, boolean isTpm) throws IOException {
+        if (closing) throw new InterruptedIOException();
+        Process p=command(executable, args, home, log).start();
         if (isTpm) tpm=p; else machine=p;
         return p;
     }
@@ -219,7 +236,7 @@ final class WindowsVm {
         }
     }
 
-    private String readMonitorReply(InputStream in) throws IOException {
+    static String readMonitorReply(InputStream in) throws IOException {
         StringBuilder text = new StringBuilder();
         byte[] bytes = new byte[512];
         while (text.length() < 16384) {

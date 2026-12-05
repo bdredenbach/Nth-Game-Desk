@@ -19,11 +19,28 @@ def labels():
 
 def screen():
     data=d.adb('exec-out','screencap','-p',check=True)
-    result=subprocess.run(['tesseract','stdin','stdout','--psm','11','tsv'],input=data,capture_output=True,check=True)
+    im=Image.open(io.BytesIO(data)).convert("RGB")
+    # Windows PE uses a purple guest desktop. Restrict OCR to the guest when it is
+    # present so Android's Keyboard button cannot be mistaken for the next page.
+    thumb=im.resize((im.width//4,im.height//4),Image.Resampling.NEAREST)
+    pix=thumb.load()
+    points=[(x,y) for y in range(thumb.height) for x in range(thumb.width)
+            if pix[x,y]==(24,0,82)]
+    ox=oy=0
+    if len(points)>400:
+        ox=min(x for x,y in points)*4; oy=min(y for x,y in points)*4
+        right=min(im.width,4*(1+max(x for x,y in points)))
+        bottom=min(im.height,4*(1+max(y for x,y in points)))
+        im=im.crop((ox,oy,right,bottom))
+    scale=2
+    ocr=io.BytesIO()
+    im.resize((im.width*scale,im.height*scale),Image.Resampling.LANCZOS).save(ocr,format="PNG")
+    result=subprocess.run(['tesseract','stdin','stdout','--psm','11','tsv'],input=ocr.getvalue(),capture_output=True,check=True)
     words=[]
     for line in result.stdout.decode().splitlines()[1:]:
         a=line.split('\t',11)
-        if len(a)==12 and a[11].strip():words.append((a[11],tuple(map(int,a[6:10]))))
+        if len(a)==12 and a[11].strip():
+            x,y,w,h=map(int,a[6:10]); words.append((a[11],(ox+x//scale,oy+y//scale,w//scale,h//scale)))
     return data,words
 
 def clickword(words, wanted):
@@ -57,10 +74,23 @@ def verify():
         if 'press any key' in txt:d.tap('Space')
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
-        if not clicked and ('language to install' in txt or 'language settings' in txt or 'time and currency' in txt):
-            assert clickword(words,'next'),'No Windows Next button: '+txt
-            (out/'setup-language.png').write_bytes(data);clicked=True;before=txt
-        elif clicked and txt!=before and any(token in txt for token in ('keyboard settings','keyboard layout','install now','repair your','install windows','setup option','keyboar')):
+        language=any(t in txt for t in ('language to install','language settings','time and currency'))
+        if language and (not clicked or time.monotonic()-clicked>8):
+            if not clickword(words,'next'):
+                # The outline and desktop edges are guest pixels. Map Microsoft's
+                # 800x600 language-page button to the displayed framebuffer.
+                dev=Image.open(io.BytesIO(data)).convert('RGB')
+                mask=dev.convert('P',palette=Image.Palette.ADAPTIVE,colors=48).convert('RGB')
+                import PIL.ImageChops as chops
+                red,green,blue=mask.split()
+                bg=chops.multiply(red.point(lambda p:255 if 15<p<40 else 0),
+                       chops.multiply(green.point(lambda p:255 if p<8 else 0),blue.point(lambda p:255 if 60<p<100 else 0)))
+                bounds=bg.getbbox()
+                assert bounds,'Windows desktop edges unavailable: '+txt
+                x,y,r,b=bounds
+                d.shell('input','tap',str(round(x+(r-x)*662/800)),str(round(y+(b-y)*536/600)))
+            (out/'setup-language.png').write_bytes(data);clicked=time.monotonic()
+        elif clicked and not language and any(term in txt for term in ('keyboard settings','keyboard layout','keyboard or input','install now','select setup option','repair your')):
             (out/'setup-after-tap.png').write_bytes(data)
             print('Windows Setup advanced after Android touchscreen input.',flush=True);return
         time.sleep(4)

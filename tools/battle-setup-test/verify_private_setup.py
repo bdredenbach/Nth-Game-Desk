@@ -200,7 +200,7 @@ def run():
     d.adb('root'); d.adb('wait-for-device',check=True)
     d.shell('settings','put','secure','immersive_mode_confirmations','confirmed');d.shell('input','keyevent','82')
     candidate = 'Previous.apk' if legacy else 'GameDesk.apk'
-    installed = d.adb('install','-g',candidate,timeout=180).decode(errors='replace')
+    installed = d.adb('install','-r','-g',candidate,timeout=180).decode(errors='replace')
     print('Initial installation:', installed, flush=True)
     if 'Success' not in installed:
         print('0.1.62 install:', d.adb('install','-g','GameDesk.apk',timeout=180).decode(errors='replace'), flush=True)

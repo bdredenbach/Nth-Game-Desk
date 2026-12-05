@@ -13,8 +13,8 @@ from urllib.request import urlopen
 import time
 
 HERE = Path(__file__).resolve().parent
-EFI = dict(name='aavmf', url='https://deb.debian.org/debian/pool/main/e/edk2/qemu-efi-aarch64_2025.02-8+deb13u1_all.deb',
-           sha256='a00b2411a79c8aeafd95a7c868ac3cd1aab592f1af9fff965f02d81a625276ed')
+EFI = dict(name='aavmf', url='https://deb.debian.org/debian/pool/main/e/edk2/qemu-efi-aarch64_2026.11+ds-1_all.deb',
+           sha256='b14bbd94b16a1be67e7ac127be5507a5937a5416f8d1a263ab14d04034cdab02')
 
 def fetch(pkg, cache):
     path = cache / pkg['sha256']
@@ -108,6 +108,9 @@ def main():
                           ('usr/share/AAVMF/AAVMF_VARS.ms.fd','vars-template.fd'),
                           ('usr/share/doc/qemu-efi-aarch64/copyright','firmware-copyright.txt')]:
             entries[dest] = deb.extractfile('./'+path).read()
+    for notice in sorted((HERE/'licenses').iterdir()):
+        entries['licenses/'+notice.name] = notice.read_bytes()
+    entries['licenses/LGPL-2.1'] = (HERE.parent.parent/'LICENSE').read_bytes()
     entries['sources.json'] = json.dumps([*pkgs, EFI],indent=2).encode()
     # Keep distribution notices and matching upstream package recipes with the payload.
     entries['SOURCES.txt'] = (HERE/'SOURCES.txt').read_bytes()

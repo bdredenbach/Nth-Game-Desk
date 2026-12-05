@@ -89,7 +89,7 @@ public final class Windows11Activity extends Activity {
                 if(connection==null)throw new IOException("Windows display did not open.");
                 display.display(connection,()->status(setup?"Windows Setup · tap Space if prompted to boot from media":"Windows 11"));
                 result="Windows session ended.";
-            }catch(Exception e){result=message(e);}
+            }catch(Exception e){result=message(e)+" "+session.exitDetail();}
             finally{session.stop();}
             String report=session.tail();
             String ending=result+(report.isEmpty()?"":"\n"+report);

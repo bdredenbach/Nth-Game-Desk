@@ -52,7 +52,7 @@ def verify():
         (out/'latest.png').write_bytes(data)
         if txt!=last:print('Display:',txt[:400],flush=True);last=txt
         if 'press any key' in txt:d.tap('Space')
-        if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt):
+        if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
         if not clicked and ('language to install' in txt or 'language settings' in txt or 'time and currency' in txt):
             assert clickword(words,'next'),'No Windows Next button: '+txt
@@ -68,6 +68,10 @@ finally:
     (out/'ui.txt').write_text(str(labels()))
     (out/'guest-log.txt').write_text(d.shell('run-as',d.PKG,'cat',vm+'/last-boot.txt'))
     (out/'firmware-tail.txt').write_text(d.shell('run-as',d.PKG,'tail','-c','5000',vm+'/firmware.log'))
-    (out/'disk.txt').write_text(d.shell('run-as',d.PKG,'ls','-lh',vm))
+    (out/'disk.txt').write_text(d.shell('run-as',d.PKG,'ls','-lsh',vm))
+    procs = d.shell('ps','-A','-o','USER,PID,NAME,ARGS')
+    (out/'vm-processes.txt').write_text('\n'.join(line for line in procs.splitlines()
+             if 'libwin11' in line or 'com.nthwinpc' in line))
+    (out/'crashes.txt').write_bytes(d.adb('logcat','-b','crash','-d','-t','160'))
     (out/'logcat.txt').write_bytes(d.adb('logcat','-d','-t','450'))
     (out/'end.png').write_bytes(d.adb('exec-out','screencap','-p'))

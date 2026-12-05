@@ -20,6 +20,7 @@ final class WindowsVm {
     final File home, runtime, disk, iso, log;
     private volatile Process machine, tpm;
     private volatile boolean closing;
+    private volatile boolean reattached;
 
     WindowsVm(Context app) {
         this.app = app.getApplicationContext();
@@ -64,9 +65,46 @@ final class WindowsVm {
                     if ("CD001".equals(value) || "BEA01".equals(value)) { optical=true; break; }
                 }
                 if (!optical) throw new IOException("Choose the Windows 11 ARM64 .iso disk image from Microsoft.");
+                rejectX64Media(media);
             }
             Files.move(temp.toPath(),iso.toPath(),StandardCopyOption.ATOMIC_MOVE,StandardCopyOption.REPLACE_EXISTING);
         } finally { temp.delete(); }
+    }
+
+    private static long le32(byte[] b, int at) {
+        return (b[at] & 255L) | ((b[at+1] & 255L) << 8) | ((b[at+2] & 255L) << 16) | ((b[at+3] & 255L) << 24);
+    }
+
+    private static void rejectX64Media(RandomAccessFile media) throws IOException {
+        // Read only EFI entries of the El Torito catalog. Windows x64 and ARM64
+        // media are both optical images, but their removable-media EFI file names differ.
+        byte[] sector = new byte[2048];
+        boolean x64 = false;
+        for (int n=16; n<64 && (n+1)*2048L<=media.length(); n++) {
+            media.seek(n*2048L);
+            media.readFully(sector);
+            if (sector[0]!=0 || !new String(sector,7,23,StandardCharsets.US_ASCII).startsWith("EL TORITO SPECIFICATION")) continue;
+            long catalog=le32(sector,71)*2048L;
+            if (catalog+2048>media.length()) continue;
+            media.seek(catalog);
+            media.readFully(sector);
+            int platform=sector[1]&255;
+            for (int off=32; off+32<=sector.length; off+=32) {
+                int kind=sector[off]&255;
+                if (kind==0x90 || kind==0x91) {platform=sector[off+1]&255;continue;}
+                if (kind!=0x88 || platform!=0xef) continue;
+                long start=le32(sector,off+8)*2048L;
+                int size=(int)Math.min(4*1024*1024,media.length()-start);
+                if (start<=0 || size<=0) continue;
+                byte[] data=new byte[size];
+                media.seek(start); media.readFully(data);
+                String fat=new String(data,StandardCharsets.ISO_8859_1);
+                if (fat.contains("BOOTAA64EFI")) return;
+                x64 |= fat.contains("BOOTX64 EFI");
+            }
+            break;
+        }
+        if (x64) throw new IOException("This is x64 installation media. Choose the ARM64 edition for the Windows 11 drive.");
     }
 
     private void prepare() throws IOException {
@@ -122,6 +160,17 @@ final class WindowsVm {
     }
 
     void start(boolean setup, Consumer<String> status) throws IOException, InterruptedException {
+        // Android can reclaim the UI process while its native guest is still shutting down.
+        // A live monitor belongs to this app-private VM and its existing disk writer.
+        if (new File(home, "monitor.sock").exists()) {
+            try (LocalSocket monitor = socket("monitor.sock")) {
+                reattached = true;
+                status.accept("Reconnecting to the running Windows 11 drive…");
+                return;
+            } catch (IOException staleSocket) {
+                // The previous process exited and left its socket file behind.
+            }
+        }
         status.accept("Preparing the Windows 11 drive…");
         prepare();
         if (closing) throw new InterruptedIOException();
@@ -154,7 +203,13 @@ final class WindowsVm {
         launch("libwin11qemu.so",args,false);
     }
 
-    boolean running() {return machine != null && machine.isAlive();}
+    boolean running() {return reattached || (machine != null && machine.isAlive());}
+    String exitDetail() {
+        Process p=machine;
+        if (p!=null && !p.isAlive()) return "QEMU exited with status "+p.exitValue()+".";
+        return "";
+    }
+
     String tail() {
         try (RandomAccessFile f=new RandomAccessFile(log,"r")) {
             int n=(int)Math.min(3800,f.length());f.seek(f.length()-n);
@@ -167,9 +222,10 @@ final class WindowsVm {
             try (LocalSocket s=socket("monitor.sock")) {
                 s.getOutputStream().write("quit\n".getBytes(StandardCharsets.US_ASCII));
             } catch(IOException ignored) {}
-            try {if (!machine.waitFor(2,java.util.concurrent.TimeUnit.SECONDS)) machine.destroy();}
-            catch(InterruptedException e) {Thread.currentThread().interrupt();machine.destroy();}
+            try {if (machine != null && !machine.waitFor(2,java.util.concurrent.TimeUnit.SECONDS)) machine.destroy();}
+            catch(InterruptedException e) {Thread.currentThread().interrupt();if (machine!=null) machine.destroy();}
         }
+        reattached=false;
         if (tpm!=null && tpm.isAlive()) tpm.destroy();
     }
 }

@@ -45,7 +45,7 @@ words = wait_guest("classic-language", lambda s: "time and currency" in s and
                    ("keyboard" in s or "input method" in s), 140)
 assert clickword(words, "next"), words
 wait_guest("classic-install", lambda s: "install now" in s or "repair your computer" in s, 100)
-print("Classic Setup reached its install screen from the connected run.", flush=True)
+print("Classic Setup reached its install screen from the offline run.", flush=True)
 # Check reporting while the Windows PE session is still running. Opening a new prompt
 # keeps the test independent of the previous prompt's current foreground window.
 tool("Open command prompt")

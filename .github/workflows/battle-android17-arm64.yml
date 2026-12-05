@@ -1,0 +1,140 @@
+name: Battle software sign-in on the ARM64 Android 17 Pixel 10 AVD
+on:
+  push:
+    branches: [test/battle-pixel10-api37-arm64]
+    paths: ['.github/workflows/battle-android17-arm64.yml','tools/battle-setup-test/verify_private_setup.py']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  pixel:
+    runs-on: macos-26
+    timeout-minutes: 48
+    env:
+      ANDROID_SERIAL: emulator-5554
+      GAME_DESK_VERSION: 0.1.62
+      PROFILE: candidate
+      SCENARIO: upgrade-private
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          sparse-checkout: tools/battle-setup-test
+      - uses: actions/checkout@v4
+        with:
+          ref: fbb6de26af7ae2d549d04b2b826ce288f681bb04
+          path: fixtures
+          persist-credentials: false
+          sparse-checkout: |
+            tools/battle-setup-test
+            tools/battle-engine-trial
+            tools/ea-window-test
+            tools/storefront-graphics
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
+      - name: Install Android tooling and select a Google API 37 system image
+        run: |
+          set -eu
+          mkdir -p evidence
+          uname -m | tee evidence/host.txt
+          test "$(uname -m)" = arm64
+          sysctl kern.hv_support hw.model hw.memsize | tee -a evidence/host.txt || true
+          sdkmanager 'emulator' 'platform-tools' 'cmdline-tools;latest' 'build-tools;35.0.0' > evidence/sdk-tools.log
+          sdkmanager --list --channel=3 > evidence/sdk-catalog.txt
+          grep -E 'system-images;android-37([.]0)?;' evidence/sdk-catalog.txt | head -30 || true
+          package=$(awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$1); if($1 ~ /^system-images;android-37([.]0)?;google_apis;arm64-v8a$/){print $1; exit}}' evidence/sdk-catalog.txt)
+          test -n "$package"
+          printf '%s\n' "$package" | tee evidence/image.txt
+          sdkmanager "$package" > evidence/image-install.txt
+          echo "PIXEL_IMAGE=$package" >> "$GITHUB_ENV"
+      - name: Create and boot the Pixel 10 virtual device
+        run: |
+          set -eu
+          avdtool="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
+          "$avdtool" list device > evidence/profiles.txt
+          grep -i -C2 'Pixel 10' evidence/profiles.txt || true
+          profile=$(awk -F'"' '/^id:.*"pixel_10"$/{print $2; exit}' evidence/profiles.txt)
+          if [ -z "$profile" ]; then
+            profile=$(awk -F'"' '/^id:.*"pixel_9"$/{print $2; exit}' evidence/profiles.txt)
+            if [ -z "$profile" ]; then profile=pixel_6; fi
+            echo "Available base profile $profile, using Pixel 10 display geometry" | tee evidence/profile-result.txt
+          else
+            echo "SDK built-in Pixel 10 hardware profile" | tee evidence/profile-result.txt
+          fi
+          echo no | "$avdtool" create avd --force -n BattlePixel10 -k "$PIXEL_IMAGE" --device "$profile"
+          config="$HOME/.android/avd/BattlePixel10.avd/config.ini"
+          if [ "$profile" != pixel_10 ]; then
+            sed -i '' -E '/^hw.lcd.(width|height|density)[ =]/d' "$config"
+            printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\n' >> "$config"
+          fi
+          cp "$config" evidence/avd-config.ini
+          "$ANDROID_HOME/emulator/emulator" -version | head -3
+          accel=on
+          if ! "$ANDROID_HOME/emulator/emulator" -accel-check > evidence/hypervisor.txt 2>&1 || ! grep -qi 'installed and usable\|operational' evidence/hypervisor.txt; then
+            if [ "$(sysctl -n kern.hv_support 2>/dev/null || true)" != 1 ]; then accel=off; fi
+          fi
+          echo "Selected acceleration: $accel" | tee -a evidence/hypervisor.txt
+          export ANDROID_I_WANT_MY_TCG=yes
+          nohup "$ANDROID_HOME/emulator/emulator" -accel "$accel" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 4608 -partition-size 12000 -cores 2 > evidence/boot.log 2>&1 < /dev/null &
+          echo $! > evidence/emulator.pid
+          for i in $(seq 1 220); do
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
+            if ! kill -0 "$(cat evidence/emulator.pid)" 2>/dev/null; then tail -65 evidence/boot.log; exit 1; fi
+            sleep 3
+          done
+          test "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" = 37
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell 'getprop ro.build.version.release; getprop ro.build.version.sdk; getprop ro.product.model; getprop ro.product.cpu.abilist; getprop ro.dalvik.vm.native.bridge; getconf PAGESIZE; wm size; wm density' | tee evidence/device.txt
+          adb shell dumpsys SurfaceFlinger | grep -m1 GLES > evidence/renderer.txt || true
+          adb root
+          adb wait-for-device
+          adb shell input keyevent 82
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47465353934
+          name: emulator-test-apk
+          path: candidate
+      - uses: actions/download-artifact@v4
+        with:
+          github-token: ${{ github.token }}
+          run-id: 47461585750
+          name: emulator-test-apk
+          path: previous
+      - name: Install Game Desk and exercise the Battle shelf
+        run: |
+          set -eu
+          command -v tesseract || brew install tesseract
+          python3 -m venv "$RUNNER_TEMP/battle-py"
+          source "$RUNNER_TEMP/battle-py/bin/activate"
+          pip install Pillow
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          keytool -genkeypair -keystore signing.p12 -storepass android -keypass android -alias lab -keyalg RSA -dname 'CN=Disposable Emulator' -validity 2
+          "$signer" sign --ks signing.p12 --ks-pass pass:android --out fixtures/Previous.apk previous/app-debug.apk
+          "$signer" sign --ks signing.p12 --ks-pass pass:android --out fixtures/GameDesk.apk candidate/app-debug.apk
+          cp tools/battle-setup-test/verify_private_setup.py fixtures/tools/battle-setup-test/
+          adb logcat -c
+          cd fixtures
+          python3 -u tools/battle-setup-test/verify_private_setup.py
+      - name: Collect Android diagnostics
+        if: always()
+        run: |
+          if adb devices | grep -q 'emulator-5554.*device'; then
+            adb logcat -d -t 6500 > evidence/android-log.txt || true
+            adb exec-out screencap -p > evidence/final.png || true
+            adb shell run-as com.nthwinpc cat shared_prefs/last-runs.xml > evidence/last-runs.xml || true
+          fi
+          rm -f evidence/sdk-catalog.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pixel10-api37-arm64
+          path: |
+            evidence/
+            fixtures/evidence/
+          retention-days: 5

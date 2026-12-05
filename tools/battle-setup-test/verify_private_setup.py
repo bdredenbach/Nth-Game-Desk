@@ -173,13 +173,24 @@ def run():
         assert any('--disable-software-rasterizer' in line and '--use-gl=disabled' in line
                    for log in client_logs for line in log.splitlines() if 'Command line arguments' in line), 'Client did not receive the new graphics switches'
         browser_logs = [d.shell('cat', f) for f in sorted(files('libcef-*.log') - browsers_before)]
+        assert browser_logs, 'No new browser log to inspect'
         errors = [line for log in browser_logs for line in log.splitlines()
                   if 'Internal Vulkan error' in line or 'eglInitialize SwANGLE failed' in line]
         (out/'software-graphics.txt').write_text('New browser logs: ' + str(len(browser_logs)) + '\n'
             + 'Matching graphics initialization errors: ' + str(len(errors)) + '\n' + '\n'.join(errors))
         assert not errors, errors[:4]
         d.shell('input', 'keyevent', '4')
-        assert d.wait_for(lambda: d.tap('Exit'), 20), 'Exit through the Game Desk display menu'
+        from PIL import Image
+        with Image.open(out/'software-account.png') as screenshot:
+            width, height = screenshot.size
+        def exit_from_drawer():
+            if d.tap('Exit'):
+                return True
+            # The drawer extends below the landscape viewport.
+            x = str(width // 6)
+            d.shell('input', 'swipe', x, str(height * 4 // 5), x, str(height // 4), '350')
+            return False
+        assert d.wait_for(exit_from_drawer, 35, 1), 'Exit through the Game Desk display menu'
 
         assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Last run'), 45)
         def summary():

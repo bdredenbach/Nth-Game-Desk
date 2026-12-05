@@ -1,7 +1,7 @@
-name: Check Battle prerequisites on fresh and existing Windows drives
+name: Record the Battle shelf through Blizzard sign-in
 on:
   push:
-    branches: [fix/battle-private-drive-setup]
+    branches: [record/battle-0.1.62-software-login]
     paths: ['.github/workflows/battle-private-setup.yml','tools/battle-setup-test/verify_private_setup.py']
   workflow_dispatch:
     inputs:
@@ -18,7 +18,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        scenario: [fresh, upgrade-shared, upgrade-private, retry-mono]
+        scenario: [upgrade-private]
     env:
       SCENARIO: ${{ matrix.scenario }}
       PROFILE: candidate

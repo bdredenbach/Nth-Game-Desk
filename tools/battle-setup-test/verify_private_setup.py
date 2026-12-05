@@ -113,6 +113,89 @@ def reproduce_missing_mono(drive):
     print('0.1.57 reproduced the Pixel registration failure with the Mono DLL present.', flush=True)
 
 
+def record_software_launch(account):
+    from threading import Event, Thread
+
+    frames = out/'live-capture'
+    frames.mkdir()
+    stopped = Event()
+    first_frame = Event()
+    origin = time.monotonic()
+    manifest = []
+    events = {}
+
+    def capture():
+        last = None
+        errors = 0
+        while not stopped.is_set():
+            before = time.monotonic()
+            try:
+                png = d.adb('exec-out', 'screencap', '-p', check=True, timeout=8)
+                if not png.startswith(b'\x89PNG') or png[-8:-4] != b'IEND':
+                    raise ValueError('Incomplete screen capture')
+            except Exception as exc:
+                print('Screen capture:', type(exc).__name__, flush=True)
+                errors += 1
+                if errors >= 4:
+                    return
+                continue
+            after = time.monotonic()
+            # Stop icon and idle desktops can be identical for many successive captures.
+            # Store each distinct consecutive frame once while retaining wall-clock timing.
+            if last != png:
+                name = f'{len(manifest):06d}.png'
+                (frames/name).write_bytes(png)
+                manifest.append({'t': (before + after)/2 - origin, 'name': name})
+                last = png
+            first_frame.set()
+            errors = 0
+            stopped.wait(max(0.0, 1/12 - (after-before)))
+
+    def button(label):
+        data = d.adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=15)
+        left, right = data.find(b'<?xml'), data.rfind(b'</hierarchy>')
+        if left < 0 or right < 0:
+            return None
+        for n in ElementTree.fromstring(data[left:right + len(b'</hierarchy>')]).iter('node'):
+            if n.get('text', '').casefold() == label.casefold():
+                x1, y1, x2, y2 = map(int,re.findall(r'\d+', n.get('bounds')))
+                return ((x1+x2)//2, (y1+y2)//2)
+        return None
+
+    def tap_visible(label, point):
+        x,y = map(str,point)
+        events[label] = time.monotonic() - origin
+        d.shell('input', 'swipe', x, y, x, y, '160')
+
+    battle = d.wait_for(lambda: button('Battle'), 45, 1)
+    assert battle, 'Battle shelf did not appear'
+    d.shell('settings', 'put', 'system', 'show_touches', '1')
+    origin = time.monotonic()
+    worker = Thread(target=capture, daemon=True)
+    worker.start()
+    try:
+        assert first_frame.wait(12), 'Could not start live display capture'
+        time.sleep(1.3)
+        tap_visible('Battle', battle)
+        action = d.wait_for(lambda: button('Software sign-in'), 25, 1)
+        assert action, 'Software sign-in action did not appear'
+        time.sleep(1.0)
+        tap_visible('Software sign-in', action)
+        assert d.wait_for(account, 280, 1), 'Blizzard account form did not appear'
+        events['Form verified'] = time.monotonic() - origin
+        time.sleep(3)
+        assert account(), 'Form disappeared before recording ended'
+        assert worker.is_alive(), 'Display capture stopped early'
+    finally:
+        stopped.set()
+        worker.join(10)
+        (frames/'timeline.json').write_text(json.dumps({
+            'frames': manifest, 'events': events, 'duration': time.monotonic() - origin
+        }))
+        print('Live capture:', len(manifest), 'screen changes', events, flush=True)
+        d.shell('settings', 'put', 'system', 'show_touches', '0')
+
+
 def run():
     d.adb('root'); d.adb('connect','127.0.0.1:5555'); d.adb('wait-for-device',check=True)
     d.shell('settings','put','secure','immersive_mode_confirmations','confirmed');d.shell('input','keyevent','82')
@@ -153,98 +236,8 @@ def run():
     time.sleep(60)
     assert account(),'The account form disappeared'
     (out/'account-form.txt').write_text('visible for at least 60 seconds\n')
-    if scenario in ('fresh', 'upgrade-private'):
-        d.shell('am', 'force-stop', d.PKG)
-        d.home()
-        assert d.wait_for(lambda: d.tap('Battle'), 45)
-        host_file = d.ROOT + '/etc/hosts'
-        if scenario == 'upgrade-private':
-            stale = out/'previous-hosts.txt'
-            stale.write_text('192.0.2.99\tlocalhost\n192.0.2.99\taccount.battle.net\n')
-            d.adb('push', str(stale), host_file, check=True)
-            assert d.shell('cat', host_file).strip() == stale.read_text().strip()
-        logs = u.drive + '/users/xuser/AppData/Local/Battle.net/Logs'
-        def files(pattern):
-            return {f for f in d.shell('find', logs, '-type', 'f', '-iname', pattern).splitlines() if f.startswith(logs + '/')}
-        clients_before = files('battle.net-*.log')
-        browsers_before = files('libcef-*.log')
-        assert d.wait_for(lambda: d.tap('Software sign-in'), 45), 'Software sign-in shelf action'
-        assert d.wait_for(lambda: 'Requested software drawing for Battle.net' in report('battle-net'), 120, 3)
-        assert d.wait_for(account, 360, 5), 'No account form in software mode'
-        time.sleep(60)
-        assert account(), 'Software sign-in form disappeared'
-        (out/'software-account.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
-        software_session = report('battle-net')
-        (out/'software-session.txt').write_text(software_session)
-        assert 'Wine localhost uses loopback for the Battle.net update agent' in software_session
-        assert '2/2 Battle.net login and catalog hostnames' in software_session
-        assert 'Android HTTPS · account.battle.net · HTTP ' in software_session
-        hosts = d.shell('cat', host_file)
-        (out/'battle-hosts.txt').write_text(hosts)
-        entries = [line.split() for line in hosts.splitlines() if line.strip()]
-        assert {row[0] for row in entries if row[1:] == ['localhost']} == {'127.0.0.1', '::1'}
-        assert {row[1] for row in entries} >= {'account.battle.net', 'distribution.version.battle.net'}
-        assert '192.0.2.99' not in hosts
-        client_logs = [d.shell('cat', f) for f in sorted(files('battle.net-*.log') - clients_before)]
-        assert any('--disable-software-rasterizer' in line and '--use-gl=disabled' in line
-                   for log in client_logs for line in log.splitlines() if 'Command line arguments' in line), 'Client did not receive the new graphics switches'
-        browser_logs = [d.shell('cat', f) for f in sorted(files('libcef-*.log') - browsers_before)]
-        assert browser_logs, 'No new browser log to inspect'
-        errors = [line for log in browser_logs for line in log.splitlines()
-                  if 'Internal Vulkan error' in line or 'eglInitialize SwANGLE failed' in line]
-        (out/'software-graphics.txt').write_text('New browser logs: ' + str(len(browser_logs)) + '\n'
-            + 'Matching graphics initialization errors: ' + str(len(errors)) + '\n' + '\n'.join(errors))
-        assert not errors, errors[:4]
-        d.shell('input', 'keyevent', '4')
-        from PIL import Image
-        with Image.open(out/'software-account.png') as screenshot:
-            width, height = screenshot.size
-        def exit_from_drawer():
-            if d.tap('Exit'):
-                return True
-            # The drawer extends below the landscape viewport.
-            x = str(width // 6)
-            d.shell('input', 'swipe', x, str(height * 4 // 5), x, str(height // 4), '350')
-            return False
-        assert d.wait_for(exit_from_drawer, 35, 1), 'Exit through the Game Desk display menu'
-
-        assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Last run'), 45)
-        def summary():
-            d.shell('uiautomator', 'dump', '/sdcard/battle-report.xml')
-            return d.shell('cat', '/sdcard/battle-report.xml')
-        assert d.wait_for(lambda: 'sign-in page loaded (HTTP 200)' in summary(), 45, 2), 'Last run has no login milestone'
-        (out/'software-last-run.xml').write_text(summary())
-    assert len(drives(True)) == 1
-    verify_runtimes(drives(True)[0])
-    if scenario == 'retry-mono':
-        setup = report('nth-battle-windows-runtimes')
-        assert 'Restoring Wine Mono Runtime on the Battle.net drive' in setup, setup
-        (out/'repaired-mono.txt').write_text(setup)
-    assert 'private Windows drive' in report('battle-net')
-    (out/'battle-session.txt').write_text(report('battle-net'))
     d.home()
-    d.shell('am','start','-W','-n',d.DISPLAY,'--ei','container_id',identifier,'--es','exec_path',normal+'/windows/system32/notepad.exe','--es','nth_game_id','fixture-notepad','--ez','nth_game','true')
-    assert d.wait_for(lambda:'First Windows window' in report('fixture-notepad') or 'notepad.exe' in d.shell('ps','-A','-o','NAME').lower(),60)
-    assert default_gl==d.shell('sha256sum',lib)
-    assert 'vortek / virgl · wined3d' in report('fixture-notepad')
-    assert 'account.battle.net' not in d.shell('cat', d.ROOT + '/etc/hosts')
-    saved=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
-    for k in ['graphicsDriver','dxwrapper','envVars']:
-        assert main_profile.get(k)==saved.get(k), k
-    if previous: assert d.shell('sha256sum',previous)==original_digest
-    print('Shared Windows drive and ordinary launch verified.',flush=True)
-    if not legacy:
-        import sys
-        import importlib.util
-        sys.path.insert(0,'tools/storefront-graphics')
-        spec=importlib.util.spec_from_file_location('shelfchecks','tools/storefront-graphics/verify.py')
-        checks=importlib.util.module_from_spec(spec)
-        checks_path={k:main_profile.get(k) for k in ('graphicsDriver','graphicsDriverConfig','dxwrapper','dxwrapperConfig')}
-        def saved_profile():
-            data=next(c for p,c in configs().items() if normal.startswith(p.rsplit('/',1)[0]+'/'))
-            return {k:data.get(k) for k in checks_path}
-        spec.loader.exec_module(checks)
-        checks.other_shelves(d,saved_profile,lambda:d.shell('sha256sum',lib),default_gl,checks_path,report,out)
+    record_software_launch(account)
 
 
 try:

@@ -99,8 +99,12 @@ jobs:
           sudo chmod 664 "$iso"
           sudo chown 1023:1023 "$iso"
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Windows11-arm64.iso
-      - name: Boot through the app and tap through Windows Setup
+      - name: Open the Windows language page from the shelf
+        env:
+          STOP_AT_LANGUAGE: 1
         run: python3 -u tools/windows11/verify_setup.py
+      - name: Tap Next and verify the Windows keyboard settings page
+        run: python3 -u tools/windows11/verify_touch.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

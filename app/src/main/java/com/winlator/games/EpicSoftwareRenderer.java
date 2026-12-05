@@ -33,7 +33,7 @@ public final class EpicSoftwareRenderer {
         return client != null && client.getParentFile() != null && "Win64".equalsIgnoreCase(client.getParentFile().getName());
     }
 
-    private static String digest(InputStream in, OutputStream out, int size) throws IOException {
+    static String digest(InputStream in, OutputStream out, int size) throws IOException {
         MessageDigest hash;
         try { hash = MessageDigest.getInstance("SHA-256"); }
         catch (NoSuchAlgorithmException impossible) { throw new AssertionError(impossible); }

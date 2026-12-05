@@ -17,6 +17,7 @@ import java.nio.file.StandardOpenOption;
 
 public final class BattleClient {
     static final String OPEN_CLIENT = "nth_open_battle_client";
+    static final String MESA_SIGN_IN = "nth_battle_mesa_sign_in";
     static final String SOFTWARE_SIGN_IN = "nth_battle_software_sign_in";
     static final String ID = "battle-net";
     private static final String INSTALLER = "Battle.net-Setup.exe";
@@ -41,6 +42,10 @@ public final class BattleClient {
 
     public static boolean usesSoftwareSignIn(Intent launch) {
         return isInstalledLaunch(launch) && launch.getBooleanExtra(SOFTWARE_SIGN_IN, false);
+    }
+
+    public static boolean usesMesa(Intent launch) {
+        return isInstalledLaunch(launch) && launch.getBooleanExtra(MESA_SIGN_IN, false);
     }
 
     static File installer(File shelf, File drive) throws IOException {

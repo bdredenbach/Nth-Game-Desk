@@ -307,8 +307,12 @@ public final class GameImport {
     }
 
     static boolean isWin64Image(File file) throws IOException {
+        return windowsMachine(file) == 0x8664;
+    }
+
+    static int windowsMachine(File file) throws IOException {
         try (RandomAccessFile r = new RandomAccessFile(file, "r")) {
-            return peMachine(r, bytes(r, 0, 64), true) == 0x8664;
+            return peMachine(r, bytes(r, 0, 64), true);
         }
     }
 

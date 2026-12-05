@@ -111,6 +111,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import com.winlator.games.BattleClient;
 import com.winlator.games.BattleRuntime;
+import com.winlator.games.BattleMesa;
 import com.winlator.games.BattleSetupSession;
 import com.winlator.games.UbisoftClient;
 import com.winlator.games.EpicLaunch;
@@ -146,6 +147,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (activeLaunch.getIntExtra("container_id", -1) != launch.getIntExtra("container_id", -1)
                     || !Objects.equals(activeLaunch.getStringExtra("exec_path"), launch.getStringExtra("exec_path"))
                     || UbisoftClient.isInstalledLaunch(activeLaunch) != UbisoftClient.isInstalledLaunch(launch)
+                    || BattleClient.usesMesa(activeLaunch) != BattleClient.usesMesa(launch)
                     || BattleClient.usesSoftwareSignIn(activeLaunch) != BattleClient.usesSoftwareSignIn(launch)
                     || BattleClient.isInstalledLaunch(activeLaunch) != BattleClient.isInstalledLaunch(launch)
                     || activeLaunch.getBooleanExtra(EpicLaunch.OPENGL, false) != launch.getBooleanExtra(EpicLaunch.OPENGL, false)
@@ -745,6 +747,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 stage("EA will use its previous drawing mode. " + error.getMessage());
             }
         }
+        if (BattleRuntime.isPrivateDrive(container)) {
+            File drive = new File(container.getRootDir(), ".wine/drive_c");
+            boolean mesa = BattleClient.usesMesa(getIntent());
+            try {
+                int folders = BattleMesa.configure(drive, getAssets(), mesa);
+                if (mesa) stage("Prepared Mesa sign-in for " + folders + " Battle.net program folders.");
+            } catch (java.io.IOException error) {
+                throw new IllegalStateException("Battle.net Mesa setup failed: " + error.getMessage(), error);
+            }
+        }
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
             applyGeneralPatches(container);
@@ -1085,7 +1097,11 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
         if (BattleClient.isInstalledLaunch(getIntent()) && BattleRuntime.isPrivateDrive(container)) {
             BattleRuntime.configure(this, container, rootFS, envVars);
-            if (BattleClient.usesSoftwareSignIn(getIntent())) {
+            if (BattleClient.usesMesa(getIntent())) {
+                EaDisplaySession.configureMesaEnvironment(envVars);
+                envVars.put("QTWEBENGINE_CHROMIUM_FLAGS", BattleMesa.CHROMIUM_FLAGS);
+                stage("Mesa sign-in requested. Watching for the driver in Battle.net and its browser.");
+            } else if (BattleClient.usesSoftwareSignIn(getIntent())) {
                 envVars.put("QT_QUICK_BACKEND", "software");
                 stage("Requested software drawing for Battle.net’s sign-in window and browser. Disabled browser WebGL and the SwiftShader fallback.");
             }
@@ -1107,6 +1123,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         audioDriver = null;
         audioDriverConfig = null;
         wincomponents = null;
+        if (BattleClient.usesMesa(getIntent()) && BattleRuntime.isPrivateDrive(container) && !startup.isShutdown()) {
+            BattleMesa.monitor(startup, new File(container.getRootDir(), ".wine/drive_c"), this::stage);
+        }
         if (battleSetup != null && !startup.isShutdown()) {
             startup.scheduleWithFixedDelay(() -> checkBattleSetup(null), 1, 2, TimeUnit.SECONDS);
         }
@@ -1559,7 +1578,8 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 if (BattleClient.isInstalledLaunch(intent) && BattleRuntime.isPrivateDrive(container)) {
                     File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
                     execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
-                    execArgs = BattleClient.usesSoftwareSignIn(intent)
+                    if (BattleClient.usesMesa(intent)) execArgs = " --from-launcher " + BattleMesa.CHROMIUM_FLAGS;
+                    else execArgs = BattleClient.usesSoftwareSignIn(intent)
                             ? BattleRuntime.SOFTWARE_BROWSER_ARGS : BattleRuntime.BROWSER_ARGS;
                 }
                 else if (getIntent().getBooleanExtra("nth_installer", false)) {

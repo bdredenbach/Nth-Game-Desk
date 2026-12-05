@@ -113,6 +113,27 @@ def reproduce_missing_mono(drive):
     print('0.1.57 reproduced the Pixel registration failure with the Mono DLL present.', flush=True)
 
 
+def test_mesa(drive):
+    assert d.wait_for(lambda: d.tap('Battle'), 45)
+    assert d.wait_for(lambda: d.tap('Mesa sign-in'), 45), 'Mesa sign-in shelf action'
+    assert d.wait_for(lambda: 'Mesa sign-in requested.' in report('battle-net'), 120, 3), report('battle-net')
+    def form():
+        words = ' '.join(w['text'] for w in u.screen('mesa-account')).casefold()
+        return ('email' in words or 'phone' in words) and ('continue' in words or 'log in' in words)
+    visible = bool(d.wait_for(form, 180, 4))
+    captured = report('battle-net')
+    (out/'mesa-session.txt').write_text(captured)
+    links = d.shell('find', drive + '/Program Files (x86)/Battle.net', '-type', 'l', '-name', 'libgallium_wgl.dll')
+    assert 'Battle.net' in links, 'Missing Battle Mesa links'
+    print('Mesa account form visible:', visible, flush=True)
+    print('Mesa run:', captured, flush=True)
+    d.home()
+    assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Open Battle.net'), 45)
+    assert d.wait_for(lambda: 'Opening Battle.net sign-in on its private Windows drive' in report('battle-net'), 120)
+    assert not d.shell('find', drive + '/Program Files (x86)/Battle.net', '-type', 'l', '-name', 'libgallium_wgl.dll'), 'Mesa links remained in normal mode'
+    assert visible, 'No visible email field with Continue or Log In in Mesa sign-in'
+
+
 def run():
     d.adb('root'); d.adb('connect','127.0.0.1:5555'); d.adb('wait-for-device',check=True)
     d.shell('settings','put','secure','immersive_mode_confirmations','confirmed');d.shell('input','keyevent','82')
@@ -139,6 +160,9 @@ def run():
     target = previous if previous_private else installation(True, auto_open=True)
     u.drive = target.split('/Program Files')[0]
     assert not target.startswith(normal+'/')
+    if os.environ.get('MESA_SIGN_IN_TEST') == '1':
+        test_mesa(u.drive)
+        return
     if previous_private:
         assert d.wait_for(lambda:d.tap('Battle'),45) and d.wait_for(lambda:d.tap('Open Battle.net'),45)
     else:

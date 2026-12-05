@@ -1,6 +1,6 @@
 Mesa 26.3.1 Windows software OpenGL driver with LLVM 23.1.6
 Upstream package: https://github.com/pal1000/mesa-dist-win/releases/tag/26.3.1
-Packaged files: x64/opengl32.dll and x64/libgallium_wgl.dll (unmodified)
+Packaged files: x86 and x64 opengl32.dll and libgallium_wgl.dll (unmodified)
 
 Windows distribution
 https://raw.githubusercontent.com/pal1000/mesa-dist-win/26.3.1/LICENSE

@@ -129,7 +129,12 @@ def test_mesa(drive):
     print('Mesa run:', captured, flush=True)
     d.home()
     assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Open Battle.net'), 45)
-    assert d.wait_for(lambda: 'Opening Battle.net sign-in on its private Windows drive' in report('battle-net'), 120)
+    mesa_start = captured.splitlines()[0]
+    def normal_started():
+        current = report('battle-net')
+        return (current and current.splitlines()[0] != mesa_start and 'Mesa sign-in requested' not in current
+                and 'Opening Battle.net sign-in on its private Windows drive' in current)
+    assert d.wait_for(normal_started, 150), 'New normal session did not start'
     for system in ('syswow64', 'system32'):
         assert 'BattleMesa' not in d.shell('readlink', drive + '/windows/' + system + '/libgallium_wgl.dll'), 'Mesa links remained in normal mode'
     assert visible, 'No visible email field with Continue or Log In in Mesa sign-in'

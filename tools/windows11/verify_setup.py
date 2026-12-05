@@ -58,7 +58,17 @@ def verify():
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
         if not clicked and ('language to install' in txt or 'language settings' in txt or 'time and currency' in txt):
-            assert clickword(words,'next'),'No Windows Next button: '+txt
+            if not clickword(words,'next'):
+                # Some Android densities make the small button text hard to OCR.
+                # Use the actual framebuffer bounds only after reading Microsoft's language page.
+                nodes=dump()
+                views=[n for n in nodes if n.get('class','').endswith('VmScreen') or n.get('class')=='android.view.View']
+                bounds=[tuple(map(int,re.findall(r'\d+',n.get('bounds')))) for n in views]
+                bounds=[r for r in bounds if len(r)==4 and (r[2]-r[0])*(r[3]-r[1])>50000]
+                assert bounds,'Guest framebuffer bounds missing: '+txt
+                x,y,r,b=max(bounds,key=lambda z:(z[2]-z[0])*(z[3]-z[1]))
+                scale=min((r-x)/800,(b-y)/600)
+                d.shell('input','tap',str(int((x+r)/2+(662-400)*scale)),str(int((y+b)/2+(536-300)*scale)))
             (out/'setup-language.png').write_bytes(data);clicked=True;before=txt
         elif clicked and txt!=before and any(token in txt for token in ('keyboard settings','keyboard layout','install now','repair your','install windows','setup option','keyboar')):
             (out/'setup-after-tap.png').write_bytes(data)

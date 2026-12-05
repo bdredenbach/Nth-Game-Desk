@@ -1,4 +1,4 @@
-name: Replay Windows 11 boot from the packaged APK
+name: Verify Windows Setup and the new disk inside Android
 on:
   push:
     branches: [verify/windows11-rootless]
@@ -17,32 +17,73 @@ jobs:
           sparse-checkout: |
             tools/windows11
             tools/ea-window-test
-      - name: Wait for the candidate APK
+      - name: Prepare Android test tools
+        run: |
+          mkdir -p evidence
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq adb tesseract-ocr python3-pil
+      - name: Boot Android on ARM64
+        run: |
+          if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
+            sudo apt-get install -y "linux-modules-extra-$(uname -r)"
+            sudo modprobe binder_linux devices=binder,hwbinder,vndbinder
+          fi
+          {
+            uname -a; getconf PAGESIZE; cat /proc/filesystems | grep binder || true
+            modinfo binder_linux | head -15 || true; ls -la /dev/*binder* || true
+            docker --version
+          } | tee evidence/arm-host.txt
+          mkdir -p "$RUNNER_TEMP/redroid-data"
+          sudo docker run -itd --volume "$RUNNER_TEMP/redroid-data:/data" --name ea-android --privileged -p 127.0.0.1:5555:5555 redroid/redroid@sha256:dc2024a999dd0acb1112a23cddc9537ec8cb60a0dbe5a87ce9fbd75a2f5e94d2 androidboot.use_memfd=1 androidboot.redroid_gpu_mode=guest androidboot.use_redroid_overlayfs=1
+          export ANDROID_SERIAL=127.0.0.1:5555
+          echo "ANDROID_SERIAL=$ANDROID_SERIAL" >> "$GITHUB_ENV"
+          for attempt in $(seq 1 60); do
+            adb connect 127.0.0.1:5555 >/dev/null 2>&1 || true
+            if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then exit 0; fi
+            if (( attempt % 10 == 0 )); then
+              adb devices -l
+              sudo docker inspect --format '{{.State.Status}} {{.State.ExitCode}}' ea-android
+              sudo docker exec ea-android sh -c 'getprop sys.boot_completed; getprop init.svc.adbd; getprop init.svc.zygote; getconf PAGESIZE' || true
+            fi
+            sleep 3
+          done
+          sudo docker logs --tail 80 ea-android || true
+          sudo docker exec ea-android logcat -d -t 450 > evidence/redroid-logcat.txt || true
+          sudo dmesg | tail -100 > evidence/redroid-kernel.txt
+          exit 1
+      - name: Place genuine Microsoft evaluation media in Android Downloads
+        run: |
+          adb shell mkdir -p /sdcard/Download
+          iso="$RUNNER_TEMP/redroid-data/media/0/Download/Windows11-arm64.iso"
+          sudo python3 tools/windows11/fetch_test_media.py "$iso"
+          echo "dad633276073f14f3e0373ef7e787569e216d54942ce522b39451c8f2d38ad43  $iso" | sudo sha256sum -c -
+          sudo chmod 664 "$iso"
+          sudo chown 1023:1023 "$iso"
+          adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Windows11-arm64.iso
+      - name: Wait for the APK containing the tested firmware
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          for attempt in $(seq 1 48); do
-            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47548344251/artifacts" --jq '.artifacts[].name' | grep -Fxq emulator-test-apk; then exit 0; fi
-            sleep 10
+          for attempt in $(seq 1 54); do
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/47550131233/artifacts" --jq '.artifacts[].name' | grep -Fxq emulator-test-apk; then exit 0; fi
+            sleep 8
           done
           exit 1
       - uses: actions/download-artifact@v4
         with:
           name: emulator-test-apk
           github-token: ${{ github.token }}
-          run-id: 47548344251
+          run-id: 47550131233
           path: candidate
-      - name: Compare firmware and virtual hardware
-        run: |
-          mv candidate/app-debug.apk GameDesk.apk
-          curl -fsSL https://deb.debian.org/debian/pool/main/s/seabios/seabios_1.17.0-1_all.deb -o seabios.deb
-          echo '3b957cbc305adaeafec78db2575bd122107647c653ba8eaa4f4348f9153295d0  seabios.deb' | sha256sum -c -
-          curl -fsSL https://deb.debian.org/debian/pool/main/e/edk2/qemu-efi-aarch64_2022.11-6+deb12u2_all.deb -o book.deb
-          echo '9a55c7b94fdf13a28928359a77d42e5364aa3ae2e558bd1fd5361955bf479d81  book.deb' | sha256sum -c -
-          python3 -u tools/windows11/probe_firmware.py
+      - name: Stage candidate
+        run: mv candidate/app-debug.apk GameDesk.apk
+      - name: Boot through the app and tap through Windows Setup
+        run: python3 -u tools/windows11/verify_setup.py
+      - name: Read the new virtual drive size inside Windows PE
+        run: python3 -u tools/windows11/verify_disk.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: firmware-comparisons
+          name: windows-setup-evidence
           path: evidence/
-          retention-days: 3
+          retention-days: 7

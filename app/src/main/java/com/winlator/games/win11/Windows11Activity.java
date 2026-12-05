@@ -116,13 +116,54 @@ public final class Windows11Activity extends Activity {
     private void ui(Runnable r){runOnUiThread(()->{if(!closing&&!isDestroyed())r.run();});}
     private void status(String s){ui(()->status.setText(s));}
     private String message(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
+    private void showSetupTools(Button toolsButton, WindowsVm session) {
+        String[] names = {"Open command prompt", "Start classic Setup", "Read Setup log", "Go to end of log"};
+        new AlertDialog.Builder(this).setTitle("Windows Setup tools")
+                .setItems(names, (dialog, choice) -> {
+                    String[] keys;
+                    switch (choice) {
+                        case 0: keys = new String[]{"shift-f10"}; break;
+                        case 3: keys = new String[]{"ctrl-end"}; break;
+                        default:
+                            boolean classic = choice == 1;
+                            new AlertDialog.Builder(this).setTitle(names[choice])
+                                    .setMessage(classic
+                                        ? "Use this on the blank first Setup page. Open the command prompt first and wait for the black window with an X: prompt."
+                                        : "Open the command prompt first and wait for the black window with an X: prompt. This opens a Windows Setup activity log in Notepad when available.")
+                                    .setPositiveButton("Run at prompt", (d, which) -> runSetupTool(
+                                            toolsButton, session, classic ? SetupKeys.CLASSIC : SetupKeys.LOG, true))
+                                    .setNegativeButton("Cancel", null).show();
+                            return;
+                    }
+                    runSetupTool(toolsButton, session, keys, false);
+                }).setNegativeButton("Cancel", null).show();
+    }
+
+    private void runSetupTool(Button button, WindowsVm session, String[] input, boolean commands) {
+        button.setEnabled(false);
+        new Thread(() -> {
+            try {
+                SetupKeys.send(session, input, commands);
+            } catch (IOException e) {
+                ui(() -> Toast.makeText(this, message(e), Toast.LENGTH_LONG).show());
+            } finally {
+                ui(() -> button.setEnabled(true));
+            }
+        }, "Windows Setup keyboard").start();
+    }
+
     private void boot(boolean setup){
         busy=true;column=layout();setContentView(column);status=text(column,"Starting Windows 11…",14);
         VmScreen display=new VmScreen(this);screen=display;column.addView(display,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout keys=new LinearLayout(this);column.addView(keys);
+        HorizontalScrollView keyBar=new HorizontalScrollView(this);column.addView(keyBar);
+        LinearLayout keys=new LinearLayout(this);keyBar.addView(keys);
         button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
         button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
         if (setup) {
+            Button toolsButton = new Button(this);
+            toolsButton.setText("Setup tools"); toolsButton.setAllCaps(false); keys.addView(toolsButton);
+            WindowsVm activeSession = vm;
+            toolsButton.setOnClickListener(v -> showSetupTools(toolsButton, activeSession));
             Button network = new Button(this);
             network.setText("Network"); network.setAllCaps(false); keys.addView(network);
             network.setOnClickListener(v -> {

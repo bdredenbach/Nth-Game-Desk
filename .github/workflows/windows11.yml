@@ -108,6 +108,9 @@ jobs:
         run: python3 -u tools/windows11/verify_setup.py
       - name: Tap Next and verify the Windows keyboard settings page
         run: python3 -u tools/windows11/verify_touch.py
+      - name: Exercise Setup tools with the guest network adapter attached
+        if: github.ref_name == 'test/windows11-startup'
+        run: python3 -u tools/windows11/verify_setup_tools.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

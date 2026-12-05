@@ -25,7 +25,7 @@ final class WindowsVm {
     WindowsVm(Context app) {
         this.app = app.getApplicationContext();
         home = new File(app.getNoBackupFilesDir(), "windows11");
-        runtime = new File(home, "engine-1");
+        runtime = new File(home, "engine-2");
         disk = new File(home, "windows.raw");
         iso = new File(home, "setup.iso");
         log = new File(home, "last-boot.txt");
@@ -110,7 +110,7 @@ final class WindowsVm {
     private void prepare() throws IOException {
         Files.createDirectories(home.toPath());
         if (!runtime.isDirectory()) {
-            File stage = new File(home,"engine-1.partial");
+            File stage = new File(home,runtime.getName()+".partial");
             Files.createDirectories(stage.toPath());
             try (ZipInputStream zip = new ZipInputStream(new BufferedInputStream(app.getAssets().open("windows11/runtime.zip")))) {
                 for (ZipEntry e; (e=zip.getNextEntry())!=null;) {
@@ -188,8 +188,8 @@ final class WindowsVm {
         if (!control.exists()) throw new IOException("The virtual TPM did not open its socket. " + tail());
         List<String> args=new ArrayList<>(Arrays.asList("-no-user-config","-nodefaults","-name","Nth-Windows-11",
                 "-machine","virt,acpi=on,gic-version=3","-accel","tcg,thread=multi,split-wx=on,tb-size=128",
-                "-cpu","max,sve=off,pauth=off","-smp","4","-m","4096","-L",new File(runtime,"share").getPath(),
-                "-drive","if=pflash,format=raw,unit=0,readonly=on,file=engine-1/uefi.fd",
+                "-cpu","neoverse-n1","-smp","4","-m","4096","-L",new File(runtime,"share").getPath(),
+                "-drive","if=pflash,format=raw,unit=0,readonly=on,file="+new File(runtime,"uefi.fd").getPath(),
                 "-drive","if=pflash,format=raw,unit=1,file=nvram.fd","-device","ramfb",
                 "-device","qemu-xhci,id=usb","-device","usb-kbd,bus=usb.0","-device","usb-tablet,bus=usb.0",
                 "-drive","if=none,id=os,format=raw,file=windows.raw,aio=threads",
@@ -201,6 +201,37 @@ final class WindowsVm {
                 "-device","usb-storage,bus=usb.0,drive=media,bootindex=1");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
+    }
+
+    void bootFromSelectedMedia(VmScreen display) {
+        if (reattached) return;
+        // The removable-media boot prompt is short and can appear before Android paints
+        // the first frame. Act only on the first firmware handoff to the USB installer.
+        Thread bootKey = new Thread(() -> {
+            File serial = new File(home, "firmware.log");
+            long until = SystemClock.elapsedRealtime() + 100_000;
+            while (!closing && running() && SystemClock.elapsedRealtime() < until) {
+                try (RandomAccessFile file = new RandomAccessFile(serial, "r")) {
+                    int size = (int) Math.min(4096, file.length());
+                    file.seek(file.length() - size);
+                    byte[] bytes = new byte[size];
+                    file.readFully(bytes);
+                    String tail = new String(bytes, StandardCharsets.US_ASCII);
+                    for (String line : tail.split("\n")) {
+                        if (line.contains("BdsDxe: starting Boot") && line.contains("USB")) {
+                            for (int i = 0; i < 6 && !closing && running(); ++i) {
+                                display.stroke(32);
+                                SystemClock.sleep(250);
+                            }
+                            return;
+                        }
+                    }
+                } catch (IOException pending) { /* Serial output starts after the machine. */ }
+                SystemClock.sleep(200);
+            }
+        }, "Windows installer boot key");
+        bootKey.setDaemon(true);
+        bootKey.start();
     }
 
     boolean running() {return reattached || (machine != null && machine.isAlive());}

@@ -12,4 +12,6 @@ and distro patches are at https://gitlab.alpinelinux.org/alpine/aports/ using
 the listed commit and main/<origin>/ or community/<origin>/ directories.
 EDK2 firmware is from Debian. See firmware-copyright.txt and
 https://deb.debian.org/debian/pool/main/e/edk2/ for the corresponding source.
+The framebuffer option ROM and its license are from Debian SeaBIOS.
+https://deb.debian.org/debian/pool/main/s/seabios/
 Windows installation media is selected separately by the user.

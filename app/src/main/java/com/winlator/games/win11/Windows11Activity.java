@@ -87,7 +87,10 @@ public final class Windows11Activity extends Activity {
                     try{connection=session.socket("screen.sock");break;}catch(IOException pending){SystemClock.sleep(100);}
                 }
                 if(connection==null)throw new IOException("Windows display did not open.");
-                display.display(connection,()->status(setup?"Windows Setup · tap Space if prompted to boot from media":"Windows 11"));
+                display.display(connection,()->{
+                    status(setup?"Windows Setup · tap Space if prompted to boot from media":"Windows 11");
+                    if(setup) session.bootFromSelectedMedia(display);
+                });
                 result="Windows session ended.";
             }catch(Exception e){result=message(e)+" "+session.exitDetail();}
             finally{session.stop();}

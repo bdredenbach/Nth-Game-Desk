@@ -94,7 +94,7 @@ jobs:
         run: |
           adb shell mkdir -p /sdcard/Download
           iso="$RUNNER_TEMP/redroid-data/media/0/Download/Windows11-arm64.iso"
-          sudo curl -fL --retry 3 --max-time 420 'https://software-static.download.prss.microsoft.com/dbazure/888969d5-f34g-4e03-ac9d-1f9786c66749/26100.1.240331-1435.ge_release_CLIENTENTERPRISEEVAL_OEMRET_A64FRE_en-us.iso' -o "$iso"
+          sudo python3 tools/windows11/fetch_test_media.py "$iso"
           echo "dad633276073f14f3e0373ef7e787569e216d54942ce522b39451c8f2d38ad43  $iso" | sudo sha256sum -c -
           sudo chmod 664 "$iso"
           sudo chown 1023:1023 "$iso"

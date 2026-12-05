@@ -9,7 +9,7 @@ permissions:
 jobs:
   pixel:
     runs-on: macos-26
-    timeout-minutes: 48
+    timeout-minutes: 85
     env:
       ANDROID_SERIAL: emulator-5554
       GAME_DESK_VERSION: 0.1.62
@@ -47,7 +47,7 @@ jobs:
           sdkmanager 'emulator' 'platform-tools' 'cmdline-tools;latest' 'build-tools;35.0.0' > evidence/sdk-tools.log
           sdkmanager --list --channel=3 > evidence/sdk-catalog.txt
           grep -E 'system-images;android-37([.]0)?;' evidence/sdk-catalog.txt | head -30 || true
-          package=$(awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$1); if($1 ~ /^system-images;android-37([.]0)?;google_apis;arm64-v8a$/){print $1; exit}}' evidence/sdk-catalog.txt)
+          package=$(awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$1); if($1 ~ /^system-images;android-37([.]0)?;default;arm64-v8a$/){print $1; exit}}' evidence/sdk-catalog.txt)
           test -n "$package"
           printf '%s\n' "$package" | tee evidence/image.txt
           sdkmanager "$package" > evidence/image-install.txt
@@ -65,11 +65,15 @@ jobs:
           fi
           echo "Selected acceleration: $accel" | tee -a evidence/hypervisor.txt
           export ANDROID_I_WANT_MY_TCG=yes
-          backend=()
-          if [ "$accel" = off ]; then backend=(-qemu -machine accel=tcg -cpu max); fi
-          nohup "$ANDROID_HOME/emulator/emulator" -show-kernel -accel "$accel" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -memory 4608 -partition-size 12000 -cores 2 "${backend[@]}" > evidence/boot.log 2>&1 < /dev/null &
+          if [ "$accel" = off ]; then
+            # Keep the SDK 37 image and Pixel 10 configuration. The front end otherwise
+            # forces HVF on ARM Macs even when started with -accel off.
+            sed -i '' '/^target=/d' "$ANDROID_AVD_HOME/BattlePixel10.avd/config.ini"
+            sed -i '' '/^target=/d' "$ANDROID_AVD_HOME/BattlePixel10.ini"
+          fi
+          nohup "$ANDROID_HOME/emulator/emulator" -accel "$accel" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -prop dalvik.vm.usejitprofiles=false -memory 4096 -partition-size 12000 -cores 3 > evidence/boot.log 2>&1 < /dev/null &
           echo $! > evidence/emulator.pid
-          for i in $(seq 1 220); do
+          for i in $(seq 1 650); do
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi
             if ! kill -0 "$(cat evidence/emulator.pid)" 2>/dev/null; then tail -65 evidence/boot.log; exit 1; fi
             sleep 3
@@ -107,6 +111,7 @@ jobs:
           cp tools/battle-setup-test/verify_private_setup.py fixtures/tools/battle-setup-test/
           adb logcat -c
           cd fixtures
+          export SCENARIO=fresh
           python3 -u tools/battle-setup-test/verify_private_setup.py
       - name: Collect Android diagnostics
         if: always()

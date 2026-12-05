@@ -123,14 +123,15 @@ def test_mesa(drive):
     visible = bool(d.wait_for(form, 180, 4))
     captured = report('battle-net')
     (out/'mesa-session.txt').write_text(captured)
-    links = d.shell('find', drive + '/Program Files (x86)/Battle.net', '-type', 'l', '-name', 'libgallium_wgl.dll')
-    assert 'Battle.net' in links, 'Missing Battle Mesa links'
+    for system in ('syswow64', 'system32'):
+        assert 'BattleMesa' in d.shell('readlink', drive + '/windows/' + system + '/libgallium_wgl.dll'), 'Missing Battle Mesa link'
     print('Mesa account form visible:', visible, flush=True)
     print('Mesa run:', captured, flush=True)
     d.home()
     assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Open Battle.net'), 45)
     assert d.wait_for(lambda: 'Opening Battle.net sign-in on its private Windows drive' in report('battle-net'), 120)
-    assert not d.shell('find', drive + '/Program Files (x86)/Battle.net', '-type', 'l', '-name', 'libgallium_wgl.dll'), 'Mesa links remained in normal mode'
+    for system in ('syswow64', 'system32'):
+        assert 'BattleMesa' not in d.shell('readlink', drive + '/windows/' + system + '/libgallium_wgl.dll'), 'Mesa links remained in normal mode'
     assert visible, 'No visible email field with Continue or Log In in Mesa sign-in'
 
 

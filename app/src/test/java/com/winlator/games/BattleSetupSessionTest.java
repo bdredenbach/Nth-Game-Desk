@@ -19,29 +19,24 @@ import static org.junit.Assert.*;
 public class BattleSetupSessionTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
 
-    @Test public void battleMesaUsesEachHelpersArchitectureAndCleansOnlyItsOwnLinks() throws Exception {
+    @Test public void battleMesaRestoresOriginalsAndPreservesUpdates() throws Exception {
         Path drive = folder.getRoot().toPath();
-        Path client = Files.createDirectories(drive.resolve("Program Files (x86)/Battle.net"));
-        Path browser = Files.createDirectory(client.resolve("Browser"));
-        for (Path exe : new Path[]{client.resolve("Battle.net.exe"), browser.resolve("Browser.exe")}) {
-            boolean x86 = exe.getParent().equals(client);
-            java.nio.ByteBuffer pe = java.nio.ByteBuffer.allocate(128).order(java.nio.ByteOrder.LITTLE_ENDIAN);
-            pe.putShort(0, (short)0x5a4d).putInt(60, 64).putInt(64, 0x4550)
-                    .putShort(68, (short)(x86 ? 0x14c : 0x8664)).putShort(86, (short)2)
-                    .putShort(88, (short)(x86 ? 0x10b : 0x20b));
-            Files.write(exe, pe.array());
-        }
+        Path x86 = Files.createDirectories(drive.resolve("windows/syswow64"));
+        Path x64 = Files.createDirectories(drive.resolve("windows/system32"));
+        Files.write(x86.resolve("opengl32.dll"), new byte[]{1});
+        Files.write(x64.resolve("opengl32.dll"), new byte[]{2});
         android.content.res.AssetManager assets = org.robolectric.RuntimeEnvironment.getApplication().getAssets();
-        assertEquals(2, BattleMesa.configure(drive.toFile(), assets, true));
-        assertTrue(client.resolve("libgallium_wgl.dll").toRealPath().toString().contains("/x86/"));
-        assertTrue(browser.resolve("libgallium_wgl.dll").toRealPath().toString().contains("/x64/"));
-        Path vendor = browser.resolve("opengl32.dll");
-        Files.delete(vendor);
-        Files.write(vendor, new byte[]{7});
+        BattleMesa.configure(drive.toFile(), assets, true);
+        assertTrue(x86.resolve("libgallium_wgl.dll").toRealPath().toString().contains("/x86/"));
+        assertTrue(x64.resolve("libgallium_wgl.dll").toRealPath().toString().contains("/x64/"));
+        Files.delete(x64.resolve("opengl32.dll"));
+        Files.write(x64.resolve("opengl32.dll"), new byte[]{7});
         BattleMesa.configure(drive.toFile(), assets, false);
-        assertArrayEquals(new byte[]{7}, Files.readAllBytes(vendor));
-        assertFalse(Files.exists(client.resolve("opengl32.dll"), LinkOption.NOFOLLOW_LINKS));
-        assertFalse(Files.exists(browser.resolve("libgallium_wgl.dll"), LinkOption.NOFOLLOW_LINKS));
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(x86.resolve("opengl32.dll")));
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(x64.resolve("opengl32.dll")));
+        assertArrayEquals(new byte[]{2}, Files.readAllBytes(x64.resolve("opengl32.dll.nth-battle-mesa-original")));
+        assertFalse(Files.exists(x86.resolve("libgallium_wgl.dll"), LinkOption.NOFOLLOW_LINKS));
+        assertFalse(Files.exists(x64.resolve("libgallium_wgl.dll"), LinkOption.NOFOLLOW_LINKS));
     }
 
     @Test public void readPrimarySignInEvidenceEvenAfterDuplicateLaunches() throws Exception {

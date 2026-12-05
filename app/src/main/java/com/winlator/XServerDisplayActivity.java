@@ -747,16 +747,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                 stage("EA will use its previous drawing mode. " + error.getMessage());
             }
         }
-        if (BattleRuntime.isPrivateDrive(container)) {
-            File drive = new File(container.getRootDir(), ".wine/drive_c");
-            boolean mesa = BattleClient.usesMesa(getIntent());
-            try {
-                int folders = BattleMesa.configure(drive, getAssets(), mesa);
-                if (mesa) stage("Prepared Mesa sign-in for " + folders + " Battle.net program folders.");
-            } catch (java.io.IOException error) {
-                throw new IllegalStateException("Battle.net Mesa setup failed: " + error.getMessage(), error);
-            }
-        }
+        if (BattleRuntime.isPrivateDrive(container)) configureBattleMesa(false);
         boolean wineprefixWasUpdated = WineUtils.isWineprefixWasUpdated(container);
         if (!container.getExtra("appVersion").equals(appVersion) || !container.getExtra("rfsVersion").equals(rfsVersion) || wineprefixWasUpdated) {
             applyGeneralPatches(container);
@@ -805,6 +796,16 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (containerDataChanged) container.saveData();
+        if (BattleRuntime.isPrivateDrive(container) && BattleClient.usesMesa(getIntent())) configureBattleMesa(true);
+    }
+
+    private void configureBattleMesa(boolean enabled) {
+        try {
+            BattleMesa.configure(new File(container.getRootDir(), ".wine/drive_c"), getAssets(), enabled);
+            if (enabled) stage("Prepared 32-bit and 64-bit Mesa drivers on the private Battle.net drive.");
+        } catch (java.io.IOException error) {
+            throw new IllegalStateException("Battle.net Mesa setup failed: " + error.getMessage(), error);
+        }
     }
 
     private void setupXEnvironment() {

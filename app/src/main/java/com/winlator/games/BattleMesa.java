@@ -11,23 +11,18 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
-/** Per-program Mesa DLLs for the private Battle drive. Both Wine architectures can run in one session. */
+/** Session-scoped Mesa DLLs in the private prefix. WoW64 selects the system directory for each process. */
 public final class BattleMesa {
     public static final String CHROMIUM_FLAGS = "--use-gl=angle --use-angle=gl --disable-features=Vulkan --ignore-gpu-blocklist";
     private static final String STORE = "ProgramData/NthGameDesk/BattleMesa/26.3.1";
@@ -76,76 +71,46 @@ public final class BattleMesa {
         }
     }
 
-    private static boolean owned(Path file, Path store) throws IOException {
-        if (!Files.isSymbolicLink(file)) return false;
-        Path dest = file.getParent().resolve(Files.readSymbolicLink(file)).normalize();
-        for (Driver driver : Driver.values()) {
-            if (dest.equals(store.resolve(driver.arch).resolve(file.getFileName()))) return true;
-        }
-        return false;
-    }
-
-    private static void inspect(Path dir, Path store, boolean enabled, Map<Path,Driver> plan) throws IOException {
-        Driver choice = null;
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir)) {
-            for (Path file : files) {
-                if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS)) {
-                    inspect(file, store, enabled, plan);
-                    continue;
+    private static void switchArchitecture(File drive, Path store, Driver driver, boolean enable) throws IOException {
+        Path system = GameImport.inside(drive, driver == Driver.X86 ? "windows/syswow64" : "windows/system32").toPath();
+        if (enable && !Files.isDirectory(system)) throw new IOException("Missing Windows system folder for " + driver.arch);
+        for (String dll : DLLS) {
+            Path link = system.resolve(dll);
+            Path target = system.relativize(store.resolve(driver.arch).resolve(dll));
+            Path backup = system.resolve(dll + ".nth-battle-mesa-original");
+            boolean saved = Files.exists(backup, LinkOption.NOFOLLOW_LINKS);
+            boolean ours = Files.isSymbolicLink(link) && Files.readSymbolicLink(link).equals(target);
+            if (enable) {
+                if (ours) continue;
+                if (Files.exists(link, LinkOption.NOFOLLOW_LINKS)) {
+                    if (saved) throw new IOException("Wine updated " + dll + " during the Mesa session.");
+                    Files.move(link, backup, StandardCopyOption.ATOMIC_MOVE);
                 }
-                String name = file.getFileName().toString().toLowerCase(Locale.ROOT);
-                if (!enabled) {
-                    if ((name.equals(DLLS[0]) || name.equals(DLLS[1])) && owned(file, store)) Files.delete(file);
-                    continue;
-                }
-                if ((!name.endsWith(".exe") && !name.equals("libcef.dll")) || !Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS))
-                    continue;
-                int machine = GameImport.windowsMachine(file.toFile());
-                if (machine == 0) continue;
-                Driver driver = machine == 0x14c ? Driver.X86 : Driver.X64;
-                if (choice != null && choice != driver) throw new IOException("Mixed Windows architectures in " + dir.getFileName());
-                choice = driver;
+                Files.createSymbolicLink(link, target);
+            } else {
+                if (ours) Files.delete(link);
+                // A Wine update can install a newer DLL. Keep it and retain the saved original.
+                if (saved && !Files.exists(link, LinkOption.NOFOLLOW_LINKS))
+                    Files.move(backup, link, StandardCopyOption.ATOMIC_MOVE);
             }
         }
-        if (choice != null) plan.put(dir, choice);
     }
 
-    public static synchronized int configure(File drive, AssetManager assets, boolean enabled) throws IOException {
+    public static synchronized void configure(File drive, AssetManager assets, boolean enabled) throws IOException {
         Path store = GameImport.inside(drive, STORE).toPath();
-        if (!enabled && !Files.exists(store)) return 0;
-        Map<Path,Driver> plan = new LinkedHashMap<>();
-        for (String parent : new String[]{"Program Files (x86)", "Program Files"}) {
-            Path root = GameImport.inside(drive, parent + "/Battle.net").toPath();
-            if (Files.isDirectory(root)) inspect(root, store, enabled, plan);
-        }
-        if (!enabled) return 0;
-        if (plan.isEmpty()) throw new IOException("No installed Battle.net Windows executable found.");
-        for (Path dir : plan.keySet()) for (String dll : DLLS) {
-            Path link = dir.resolve(dll);
-            if (Files.exists(link, LinkOption.NOFOLLOW_LINKS) && !owned(link, store))
-                throw new IOException(dir.getFileName() + " already supplies " + dll);
-        }
-        for (Driver driver : new HashSet<>(plan.values())) driver.prepare(assets, store);
-        List<Path> created = new ArrayList<>();
+        if (!enabled && !Files.exists(store)) return;
+        if (enabled) for (Driver driver : Driver.values()) driver.prepare(assets, store);
         try {
-            for (Map.Entry<Path,Driver> entry : plan.entrySet()) for (String dll : DLLS) {
-                Path dir = entry.getKey(), link = dir.resolve(dll);
-                Path relative = dir.relativize(store.resolve(entry.getValue().arch).resolve(dll));
-                if (owned(link, store)) {
-                    if (Files.readSymbolicLink(link).equals(relative)) continue;
-                    Files.delete(link);
-                }
-                Files.createSymbolicLink(link, relative);
-                created.add(link);
-            }
+            for (Driver driver : Driver.values()) switchArchitecture(drive, store, driver, enabled);
         } catch (IOException error) {
-            for (Path link : created) {
-                try { if (owned(link, store)) Files.deleteIfExists(link); }
-                catch (IOException cleanup) { error.addSuppressed(cleanup); }
+            if (enabled) {
+                for (Driver driver : Driver.values()) {
+                    try { switchArchitecture(drive, store, driver, false); }
+                    catch (IOException cleanup) { error.addSuppressed(cleanup); }
+                }
             }
             throw error;
         }
-        return plan.size();
     }
 
     // A prepared driver proves file placement. Only report a load if the process actually maps that DLL.

@@ -1,7 +1,7 @@
-name: Verify Mesa sign-in and restoration using the Pixel test APK build
+name: Replay Mesa sign-in with the APK built for device testing
 on:
   push:
-    branches: [test/battle-mesa-sign-in]
+    branches: [test/battle-mesa-sign-in, test/battle-launcher-mesa]
     paths: ['.github/workflows/verify-battle-mesa-apk.yml']
 permissions:
   contents: read
@@ -19,8 +19,8 @@ jobs:
     env:
       SCENARIO: ${{ matrix.scenario }}
       PROFILE: candidate
-      GAME_DESK_VERSION: 0.1.63
-      MESA_SIGN_IN_TEST: 1
+      GAME_DESK_VERSION: ${{ github.ref_name == 'test/battle-launcher-mesa' && '0.1.65' || '0.1.63' }}
+      BATTLE_SIGN_IN_TEST: ${{ github.ref_name == 'test/battle-launcher-mesa' && 'launcher-mesa' || 'mesa' }}
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +41,7 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           github-token: ${{ github.token }}
-          run-id: 47522521541
+          run-id: ${{ github.ref_name == 'test/battle-launcher-mesa' && '47534593282' || '47522521541' }}
           name: emulator-test-apk
           path: candidate-apk
       - name: Prepare the source-built APK
@@ -54,7 +54,7 @@ jobs:
         if: matrix.scenario == 'upgrade-private' || matrix.scenario == 'retry-mono'
         with:
           github-token: ${{ github.token }}
-          run-id: 47465353934
+          run-id: ${{ github.ref_name == 'test/battle-launcher-mesa' && '47529610988' || '47465353934' }}
           name: emulator-test-apk
           path: previous-private
       - name: Prepare a same-certificate Android upgrade fixture

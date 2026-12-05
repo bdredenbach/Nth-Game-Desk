@@ -77,12 +77,23 @@ jobs:
           path: candidate
       - name: Stage candidate
         run: mv candidate/app-debug.apk GameDesk.apk
-      - name: Boot through the app and tap through Windows Setup
+      - name: Open the Windows language page on Android
+        env:
+          STOP_AT_LANGUAGE: 1
         run: python3 -u tools/windows11/verify_setup.py
       - uses: actions/upload-artifact@v4
+        if: always()
         with:
-          name: android-windows-ui
-          path: evidence/setup-*.png
+          name: windows-language-stage
+          path: evidence/
+          retention-days: 3
+      - name: Inspect the Windows touchscreen
+        run: python3 -u tools/windows11/verify_touch.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-touch-stage
+          path: evidence/touch*
           retention-days: 3
       - name: Read the new virtual drive size inside Windows PE
         timeout-minutes: 3

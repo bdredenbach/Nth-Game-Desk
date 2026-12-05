@@ -28,7 +28,7 @@ jobs:
           mkdir -p evidence
           mv candidate/app-debug.apk GameDesk.apk
           sudo apt-get update -qq
-          sudo apt-get install -y -qq adb tesseract-ocr python3-pil
+          sudo apt-get install -y -qq adb tesseract-ocr python3-pil dosfstools mtools
       - name: Boot Android on ARM64
         run: |
           if ! sudo modprobe binder_linux devices=binder,hwbinder,vndbinder; then
@@ -71,6 +71,10 @@ jobs:
         run: python3 -u tools/windows11/verify_setup.py
       - name: Open classic Setup from the offline Windows PE guest
         run: python3 -u tools/windows11/verify_setup_tools.py
+      - name: Read Windows PE activity and test the installation source explicitly
+        if: ${{ !cancelled() }}
+        timeout-minutes: 6
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/collect.py "$RUNNER_TEMP/redroid-data"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

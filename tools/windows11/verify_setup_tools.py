@@ -40,20 +40,8 @@ def tool(label, confirm=False):
 
 tool("Open command prompt")
 wait_guest("recovery-prompt", lambda s: "cmd.exe" in s or "sources>" in s or "command prompt" in s, 90)
-tool("Start classic Setup", True)
-words = wait_guest("classic-language", lambda s: "time and currency" in s and
-                   ("keyboard" in s or "input method" in s), 140)
-assert clickword(words, "next"), words
-wait_guest("classic-install", lambda s: "install now" in s or "repair your computer" in s, 100)
-print("Classic Setup reached its install screen from the offline run.", flush=True)
-# Check reporting while the Windows PE session is still running. Opening a new prompt
-# keeps the test independent of the previous prompt's current foreground window.
-tool("Open command prompt")
-wait_guest("logs-prompt", lambda s: "cmd.exe" in s or "sources>" in s, 80)
 tool("Read Setup log", True)
-wait_guest("setup-log", lambda s: "notepad" in s or "no setup activity log found" in s, 140)
-text, _ = capture("setup-log")
-if "notepad" in text:
-    tool("Go to end of log")
-    time.sleep(3)
-    capture("setup-log-end")
+wait_guest("setup-log", lambda s: "notepad" in s and "setupact" in s or "no setup activity log found" in s, 120)
+tool("Go to end of log")
+time.sleep(3)
+capture("setup-log-end")

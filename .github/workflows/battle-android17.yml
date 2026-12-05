@@ -30,6 +30,13 @@ jobs:
             tools/battle-engine-trial
             tools/ea-window-test
             tools/storefront-graphics
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: platform-tools
       - name: Install Android tooling and select a Google API 37 system image
         run: |
           set -eu
@@ -38,7 +45,7 @@ jobs:
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android/sdk/ndk /opt/ghc
           sudo apt-get update -qq
           sudo apt-get install -y -qq tesseract-ocr python3-pil
-          sdkmanager 'emulator' 'platform-tools' 'cmdline-tools;latest' > evidence/sdk-tools.log
+          sdkmanager 'emulator' 'platform-tools' 'cmdline-tools;latest' 'build-tools;35.0.0' > evidence/sdk-tools.log
           sdkmanager --list --channel=3 > evidence/sdk-catalog.txt
           grep -E 'system-images;android-37([.]0)?;' evidence/sdk-catalog.txt | head -30 || true
           package=$(awk -F'|' '{gsub(/^[ \t]+|[ \t]+$/,"",$1); if($1 ~ /^system-images;android-37([.]0)?;google_apis;x86_64$/){print $1; exit}}' evidence/sdk-catalog.txt)

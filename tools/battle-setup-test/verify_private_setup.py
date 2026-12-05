@@ -157,6 +157,11 @@ def run():
         d.shell('am', 'force-stop', d.PKG)
         d.home()
         assert d.wait_for(lambda: d.tap('Battle'), 45)
+        logs = u.drive + '/users/xuser/AppData/Local/Battle.net/Logs'
+        def files(pattern):
+            return {f for f in d.shell('find', logs, '-type', 'f', '-iname', pattern).splitlines() if f.startswith(logs + '/')}
+        clients_before = files('battle.net-*.log')
+        browsers_before = files('libcef-*.log')
         assert d.wait_for(lambda: d.tap('Software sign-in'), 45), 'Software sign-in shelf action'
         assert d.wait_for(lambda: 'Requested software drawing for Battle.net' in report('battle-net'), 120, 3)
         assert d.wait_for(account, 360, 5), 'No account form in software mode'
@@ -164,8 +169,18 @@ def run():
         assert account(), 'Software sign-in form disappeared'
         (out/'software-account.png').write_bytes(d.adb('exec-out', 'screencap', '-p'))
         (out/'software-session.txt').write_text(report('battle-net'))
-        d.shell('am', 'force-stop', d.PKG)
-        d.home()
+        client_logs = [d.shell('cat', f) for f in sorted(files('battle.net-*.log') - clients_before)]
+        assert any('--disable-software-rasterizer' in line and '--use-gl=disabled' in line
+                   for log in client_logs for line in log.splitlines() if 'Command line arguments' in line), 'Client did not receive the new graphics switches'
+        browser_logs = [d.shell('cat', f) for f in sorted(files('libcef-*.log') - browsers_before)]
+        errors = [line for log in browser_logs for line in log.splitlines()
+                  if 'Internal Vulkan error' in line or 'eglInitialize SwANGLE failed' in line]
+        (out/'software-graphics.txt').write_text('New browser logs: ' + str(len(browser_logs)) + '\n'
+            + 'Matching graphics initialization errors: ' + str(len(errors)) + '\n' + '\n'.join(errors))
+        assert not errors, errors[:4]
+        d.shell('input', 'keyevent', '4')
+        assert d.wait_for(lambda: d.tap('Exit'), 20), 'Exit through the Game Desk display menu'
+
         assert d.wait_for(lambda: d.tap('Battle'), 45) and d.wait_for(lambda: d.tap('Last run'), 45)
         def summary():
             d.shell('uiautomator', 'dump', '/sdcard/battle-report.xml')

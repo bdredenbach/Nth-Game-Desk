@@ -17,7 +17,8 @@ import java.util.zip.*;
 final class WindowsVm {
     private static final long GIB = 1024L * 1024 * 1024;
     static final List<String> TPM_ARGS = Collections.unmodifiableList(Arrays.asList(
-            "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate"));
+            "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate",
+            "--seccomp", "action=none"));
     static final List<String> TPM_DEVICE = Collections.unmodifiableList(Arrays.asList(
             "-chardev", "socket,id=tpm,path=tpm.sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
             "-device", "tpm-tis-device,tpmdev=tpm0"));

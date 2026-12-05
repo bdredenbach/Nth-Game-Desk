@@ -113,6 +113,92 @@ def reproduce_missing_mono(drive):
     print('0.1.57 reproduced the Pixel registration failure with the Mono DLL present.', flush=True)
 
 
+def record_launcher_launch(account):
+    from threading import Event, Thread
+
+    frames = out/'live-capture'
+    frames.mkdir()
+    stopped = Event()
+    first_frame = Event()
+    origin = time.monotonic()
+    manifest = []
+    events = {}
+
+    def capture():
+        last = None
+        errors = 0
+        while not stopped.is_set():
+            before = time.monotonic()
+            try:
+                png = d.adb('exec-out', 'screencap', '-p', check=True, timeout=8)
+                if not png.startswith(b'\x89PNG') or png[-8:-4] != b'IEND':
+                    raise ValueError('Incomplete screen capture')
+            except Exception as exc:
+                print('Screen capture:', type(exc).__name__, flush=True)
+                errors += 1
+                if errors >= 4:
+                    return
+                continue
+            after = time.monotonic()
+            # Stop icon and idle desktops can be identical for many successive captures.
+            # Store each distinct consecutive frame once while retaining wall-clock timing.
+            if last != png:
+                name = f'{len(manifest):06d}.png'
+                (frames/name).write_bytes(png)
+                manifest.append({'t': (before + after)/2 - origin, 'name': name})
+                last = png
+            first_frame.set()
+            errors = 0
+            stopped.wait(max(0.0, 1/12 - (after-before)))
+
+    def button(label):
+        data = d.adb('exec-out', 'uiautomator', 'dump', '/dev/tty', timeout=15)
+        left, right = data.find(b'<?xml'), data.rfind(b'</hierarchy>')
+        if left < 0 or right < 0:
+            return None
+        for n in ElementTree.fromstring(data[left:right + len(b'</hierarchy>')]).iter('node'):
+            if n.get('text', '').casefold() == label.casefold():
+                x1, y1, x2, y2 = map(int,re.findall(r'\d+', n.get('bounds')))
+                return ((x1+x2)//2, (y1+y2)//2)
+        return None
+
+    def tap_visible(label, point):
+        x,y = map(str,point)
+        events[label] = time.monotonic() - origin
+        d.shell('input', 'swipe', x, y, x, y, '160')
+
+    battle = d.wait_for(lambda: button('Battle'), 45, 1)
+    assert battle, 'Battle shelf did not appear'
+    d.shell('settings', 'put', 'system', 'show_touches', '1')
+    origin = time.monotonic()
+    worker = Thread(target=capture, daemon=True)
+    worker.start()
+    try:
+        assert first_frame.wait(12), 'Could not start live display capture'
+        time.sleep(1.3)
+        tap_visible('Battle', battle)
+        action = d.wait_for(lambda: button('Open Battle.net'), 25, 1)
+        assert action, 'Open Battle.net action did not appear'
+        time.sleep(1.0)
+        tap_visible('Open Battle.net', action)
+        trace = 'Wine launch target · C:\\Program Files (x86)\\Battle.net\\Battle.net Launcher.exe'
+        assert d.wait_for(lambda: trace in report('battle-net'), 90, 2), report('battle-net')
+        (out/'launcher-session.txt').write_text(report('battle-net'))
+        assert d.wait_for(account, 180, 2), 'Blizzard account form did not appear'
+        events['Form verified'] = time.monotonic() - origin
+        time.sleep(3)
+        assert account(), 'Form disappeared before recording ended'
+        assert worker.is_alive(), 'Display capture stopped early'
+    finally:
+        stopped.set()
+        worker.join(10)
+        (frames/'timeline.json').write_text(json.dumps({
+            'frames': manifest, 'events': events, 'duration': time.monotonic() - origin
+        }))
+        print('Live capture:', len(manifest), 'screen changes', events, flush=True)
+        d.shell('settings', 'put', 'system', 'show_touches', '0')
+
+
 def test_mesa(drive):
     assert d.wait_for(lambda: d.tap('Battle'), 45)
     assert d.wait_for(lambda: d.tap('Mesa sign-in'), 45), 'Mesa sign-in shelf action'
@@ -166,7 +252,13 @@ def run():
     target = previous if previous_private else installation(True, auto_open=True)
     u.drive = target.split('/Program Files')[0]
     assert not target.startswith(normal+'/')
-    if os.environ.get('MESA_SIGN_IN_TEST') == '1':
+    if os.environ.get('BATTLE_SIGN_IN_TEST') == 'launcher':
+        def launcher_form():
+            words = ' '.join(w['text'] for w in u.screen('launcher-account')).casefold()
+            return ('email' in words or 'phone' in words) and ('continue' in words or 'log in' in words)
+        record_launcher_launch(launcher_form)
+        return
+    if os.environ.get('BATTLE_SIGN_IN_TEST') == 'mesa' or os.environ.get('MESA_SIGN_IN_TEST') == '1':
         test_mesa(u.drive)
         return
     if previous_private:

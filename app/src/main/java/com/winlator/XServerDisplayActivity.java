@@ -1576,12 +1576,13 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
             if (intent.hasExtra("exec_path")) {
                 execPath = WineUtils.unixToDOSPath(intent.getStringExtra("exec_path"), container);
 
-                if (BattleClient.isInstalledLaunch(intent) && BattleRuntime.isPrivateDrive(container)) {
+                // The standard Battle action must give Blizzard's launcher control of client selection.
+                if (BattleRuntime.isPrivateDrive(container)
+                        && (BattleClient.usesMesa(intent) || BattleClient.usesSoftwareSignIn(intent))) {
                     File client = new File(new File(intent.getStringExtra("exec_path")).getParentFile(), "Battle.net.exe");
                     execPath = WineUtils.unixToDOSPath(client.getAbsolutePath(), container);
                     if (BattleClient.usesMesa(intent)) execArgs = " --from-launcher " + BattleMesa.CHROMIUM_FLAGS;
-                    else execArgs = BattleClient.usesSoftwareSignIn(intent)
-                            ? BattleRuntime.SOFTWARE_BROWSER_ARGS : BattleRuntime.BROWSER_ARGS;
+                    else execArgs = BattleRuntime.SOFTWARE_BROWSER_ARGS;
                 }
                 else if (getIntent().getBooleanExtra("nth_installer", false)) {
                     execArgs = " /i \"" + execPath + "\"";
@@ -1599,6 +1600,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         }
 
         if (execPath != null) {
+            if (BattleRuntime.isPrivateDrive(container) && BattleClient.isInstalledLaunch(getIntent())) {
+                stage("Wine launch target · " + execPath);
+            }
             String execDir = FileUtils.getDirname(execPath);
             String filename = FileUtils.getName(execPath);
             int dotIndex, spaceIndex;

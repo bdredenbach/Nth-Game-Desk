@@ -1,7 +1,7 @@
 name: Build and check isolated storefront graphics
 on:
   push:
-    branches: [fix/battle-ubisoft-rendering, fix/ubisoft-connect-startup, fix/battle-private-drive-setup, test/battle-mesa-sign-in]
+    branches: [fix/battle-ubisoft-rendering, fix/ubisoft-connect-startup, fix/battle-private-drive-setup, test/battle-mesa-sign-in, test/battle-vendor-launcher]
     paths: ['app/**', '.github/workflows/storefront-build.yml', 'tools/prepare_epic_mesa.cmake', 'tools/battle-setup-test/verify_private_setup.py']
   workflow_dispatch:
 permissions:
@@ -68,8 +68,8 @@ jobs:
           name: storefront-regression-results
           path: app/build/test-results/testDebugUnitTest/
           retention-days: 7
-  mesa-sign-in:
-    if: github.ref == 'refs/heads/test/battle-mesa-sign-in'
+  battle-sign-in:
+    if: github.ref == 'refs/heads/test/battle-mesa-sign-in' || github.ref == 'refs/heads/test/battle-vendor-launcher'
     needs: build
     permissions:
       contents: read
@@ -82,8 +82,8 @@ jobs:
     env:
       SCENARIO: ${{ matrix.scenario }}
       PROFILE: candidate
-      GAME_DESK_VERSION: 0.1.63
-      MESA_SIGN_IN_TEST: 1
+      GAME_DESK_VERSION: ${{ github.ref_name == 'test/battle-vendor-launcher' && '0.1.64' || '0.1.63' }}
+      BATTLE_SIGN_IN_TEST: ${{ github.ref_name == 'test/battle-vendor-launcher' && 'launcher' || 'mesa' }}
     timeout-minutes: 38
     steps:
       - uses: actions/checkout@v4
@@ -115,7 +115,7 @@ jobs:
         if: matrix.scenario == 'upgrade-private' || matrix.scenario == 'retry-mono'
         with:
           github-token: ${{ github.token }}
-          run-id: 47465353934
+          run-id: ${{ github.ref_name == 'test/battle-vendor-launcher' && '47522521541' || '47465353934' }}
           name: emulator-test-apk
           path: previous-private
       - name: Prepare a same-certificate Android upgrade fixture

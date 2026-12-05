@@ -16,7 +16,6 @@ import java.nio.file.StandardCopyOption;
 
 public final class BattleRuntime {
     static final String DRIVE_OWNER = "nthBattleOwner";
-    public static final String BROWSER_ARGS = " --from-launcher --disable-gpu-compositing --in-process-gpu --use-gl=swiftshader";
     // Chromium can still start SwiftShader for WebGL when only --disable-gpu is supplied.
     public static final String SOFTWARE_BROWSER_ARGS = " --from-launcher --disable-gpu --disable-gpu-compositing"
             + " --disable-software-rasterizer --disable-webgl --use-gl=disabled --disable-features=Vulkan";

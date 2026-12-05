@@ -56,26 +56,11 @@ jobs:
       - name: Create and boot the Pixel 10 virtual device
         run: |
           set -eu
-          avdtool="$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager"
-          "$avdtool" list device > evidence/profiles.txt
-          grep -i -C2 'Pixel 10' evidence/profiles.txt || true
-          profile=$(awk -F'"' '/^id:.*"pixel_10"$/{print $2; exit}' evidence/profiles.txt)
-          if [ -z "$profile" ]; then
-            profile=$(awk -F'"' '/^id:.*"pixel_9"$/{print $2; exit}' evidence/profiles.txt)
-            if [ -z "$profile" ]; then profile=pixel_6; fi
-            echo "Available base profile $profile, using Pixel 10 display geometry" | tee evidence/profile-result.txt
-          else
-            echo "SDK built-in Pixel 10 hardware profile" | tee evidence/profile-result.txt
-          fi
-          echo no | "$avdtool" create avd --force -n BattlePixel10 -k "$PIXEL_IMAGE" --device "$profile"
-          config="$HOME/.android/avd/BattlePixel10.avd/config.ini"
-          if [ "$profile" != pixel_10 ]; then
-            sed -i -E '/^hw.lcd.(width|height|density)[ =]/d' "$config"
-            printf 'hw.lcd.width=1080\nhw.lcd.height=2424\nhw.lcd.density=420\n' >> "$config"
-          fi
-          cp "$config" evidence/avd-config.ini
+          export ANDROID_USER_HOME="$HOME/.android"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          python3 tools/battle-setup-test/create_pixel10.py
           "$ANDROID_HOME/emulator/emulator" -version | head -3
-          nohup "$ANDROID_HOME/emulator/emulator" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader_indirect -memory 6144 -partition-size 12000 -cores 2 > evidence/boot.log 2>&1 < /dev/null &
+          nohup "$ANDROID_HOME/emulator/emulator" @BattlePixel10 -no-window -no-boot-anim -no-audio -no-snapshot -gpu swiftshader -memory 6144 -partition-size 12000 -cores 2 > evidence/boot.log 2>&1 < /dev/null &
           echo $! > evidence/emulator.pid
           for i in $(seq 1 160); do
             if [ "$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')" = 1 ]; then break; fi

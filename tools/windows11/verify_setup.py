@@ -46,11 +46,14 @@ def verify():
                 d.shell('input','tap',str((r+x)//2),str((y+b)//2));break
         return False
     assert d.wait_for(select,65,1),labels()
-    deadline=time.monotonic()+1000;last='';clicked=False;before=''
+    smoke = os.environ.get('FIRMWARE_ONLY') == '1'
+    deadline=time.monotonic()+(120 if smoke else 1000);last='';clicked=False;before=''
     while time.monotonic()<deadline:
         data,words=screen();txt=' '.join(w[0] for w in words).lower()
         (out/'latest.png').write_bytes(data)
         if txt!=last:print('Display:',txt[:400],flush=True);last=txt
+        if smoke and any(term in txt for term in ('uefi shell','boot manager','edk ii','interactive shell','bdsdxe','start pxe','boot maintenance')):
+            print('Guest firmware displayed inside the Android app.',flush=True);return
         if 'press any key' in txt:d.tap('Space')
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)

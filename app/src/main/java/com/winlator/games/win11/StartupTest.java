@@ -48,6 +48,7 @@ final class StartupTest {
             line(log, "Nth Game Desk " + version + " · Windows 11 startup test");
             line(log, new Date() + "\n" + Build.MODEL + " · Android " + Build.VERSION.RELEASE
                     + " · API " + Build.VERSION.SDK_INT + " · " + Build.ID);
+            line(log, "Engine: Android-native ARM64 QEMU (Bionic)");
             File work = null;
             File output = null;
             Process engine = null;
@@ -104,7 +105,9 @@ final class StartupTest {
                 Thread.currentThread().interrupt();
             } catch (IOException e) {
                 line(log, "FAIL · " + stage + " · " + e.getMessage());
-                if (engine != null && !engine.isAlive()) line(log, "QEMU exit status " + engine.exitValue());
+                if (engine != null && !engine.isAlive() && engine.exitValue() != 0) {
+                    line(log, "QEMU exit status " + engine.exitValue());
+                }
                 if (output != null && output.isFile()) {
                     String detail = outputTail(output);
                     if (!detail.isEmpty()) line(log, detail);
@@ -143,7 +146,7 @@ final class StartupTest {
     }
 
     private static void checkExit(Process engine) throws IOException {
-        if (engine.exitValue() != 0) throw new IOException("QEMU exited with status " + engine.exitValue() + ".");
+        if (engine.exitValue() != 0) throw new IOException("QEMU did not exit cleanly.");
     }
 
     private static String outputTail(File output) throws IOException {

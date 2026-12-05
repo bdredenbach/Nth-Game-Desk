@@ -68,6 +68,33 @@ def deb_payload(path):
         pos += size + size%2
     raise ValueError('Missing firmware')
 
+def android_qemu(packages, archives, native, entries):
+    """Install the Android PIE and its private, page-aligned Bionic library bundle."""
+    prefix = './data/data/com.termux/files/usr/'
+    bundle = io.BytesIO()
+    with zipfile.ZipFile(bundle, 'w', zipfile.ZIP_STORED) as libs:
+        for pkg, path in zip(packages, archives):
+            with deb_payload(path) as deb:
+                for name, source in pkg['files'].items():
+                    blob = deb.extractfile(prefix + source).read()
+                    if name == 'qemu-system-aarch64':
+                        (native / 'libwin11qemu.so').write_bytes(blob)
+                        continue
+                    # Android's linker maps uncompressed ZIP members at page boundaries.
+                    info = zipfile.ZipInfo('lib/' + name)
+                    padding = -(bundle.tell() + 30 + len(info.filename) + 4) % 16384
+                    info.extra = struct.pack('<HH', 0xFFFF, padding) + bytes(padding)
+                    libs.writestr(info, blob)
+                for member in deb:
+                    if member.isfile() and '/share/doc/' in member.name and any(
+                            marker in PurePosixPath(member.name).name.lower()
+                            for marker in ('license', 'copyright', 'copying', 'notice')):
+                        name = member.name.split('/share/doc/', 1)[1]
+                        entries['licenses/termux/' + name] = deb.extractfile(member).read()
+    entries['android-qemu-libs.zip'] = bundle.getvalue()
+    entries['android-qemu-sources.json'] = (HERE/'android-qemu-lock.json').read_bytes()
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('output', type=Path)
@@ -75,15 +102,18 @@ def main():
     args = ap.parse_args()
     args.cache.mkdir(exist_ok=True, parents=True)
     pkgs = json.loads((HERE/'runtime-lock.json').read_text())
+    android_pkgs = json.loads((HERE/'android-qemu-lock.json').read_text())
     with ThreadPoolExecutor(6) as pool:
         archives = list(pool.map(lambda p: fetch(p,args.cache), [*pkgs, EFI_CODE, EFI, VIDEO]))
+        android_archives = list(pool.map(lambda p: fetch(p,args.cache), android_pkgs))
     entries, libraries = {}, {}
-    executables = {'qemu-system-aarch64':'libwin11qemu.so', 'swtpm':'libwin11tpm.so',
+    executables = {'swtpm':'libwin11tpm.so',
                    'ld-musl-aarch64.so.1':'libwin11musl.so'}
     native = args.output/'jni/arm64-v8a'
     assets = args.output/'assets/windows11'
     native.mkdir(parents=True, exist_ok=True)
     assets.mkdir(parents=True, exist_ok=True)
+    android_qemu(android_pkgs, android_archives, native, entries)
     roots = []
     for path in archives[:-3]:
         with tarfile.open(path,ignore_zeros=True) as tar:

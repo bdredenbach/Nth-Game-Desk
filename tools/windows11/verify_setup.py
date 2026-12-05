@@ -50,7 +50,7 @@ def clickword(words, wanted):
     return False
 
 def verify():
-    d.adb('install','-g','GameDesk.apk',check=True,timeout=180)
+    d.adb('install','-r','-g','GameDesk.apk',check=True,timeout=180)
     d.home()
     def open_picker():
         if d.tap('Choose ARM64 ISO'):return True

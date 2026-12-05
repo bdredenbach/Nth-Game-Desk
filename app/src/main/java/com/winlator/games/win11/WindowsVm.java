@@ -25,7 +25,7 @@ final class WindowsVm {
     WindowsVm(Context app) {
         this.app = app.getApplicationContext();
         home = new File(app.getNoBackupFilesDir(), "windows11");
-        runtime = new File(home, "engine-2");
+        runtime = new File(home, "engine-3");
         disk = new File(home, "windows.raw");
         iso = new File(home, "setup.iso");
         log = new File(home, "last-boot.txt");
@@ -123,6 +123,9 @@ final class WindowsVm {
                     if (!dest.startsWith(stage.toPath())) throw new IOException("Invalid VM runtime file.");
                     Files.createDirectories(dest.getParent());
                     Files.copy(zip,dest,StandardCopyOption.REPLACE_EXISTING);
+                    if ("android-qemu-libs.zip".equals(e.getName()) && !dest.toFile().setReadOnly()) {
+                        throw new IOException("Could not finalize the Android QEMU libraries.");
+                    }
                 }
             }
             Files.move(stage.toPath(),runtime.toPath(),StandardCopyOption.ATOMIC_MOVE);
@@ -159,11 +162,19 @@ final class WindowsVm {
 
     ProcessBuilder command(String executable, List<String> args, File directory, File output) {
         String nativeDir=app.getApplicationInfo().nativeLibraryDir;
-        List<String> cmd=new ArrayList<>(Arrays.asList(nativeDir+"/libwin11musl.so","--library-path",
-                new File(runtime,"lib").getPath(),nativeDir+"/"+executable));
+        boolean androidQemu = "libwin11qemu.so".equals(executable);
+        List<String> cmd = new ArrayList<>();
+        if (!androidQemu) {
+            Collections.addAll(cmd, nativeDir + "/libwin11musl.so", "--library-path",
+                    new File(runtime, "lib").getPath());
+        }
+        cmd.add(nativeDir + "/" + executable);
         cmd.addAll(args);
         ProcessBuilder builder=new ProcessBuilder(cmd).directory(directory).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(output));
+        if (androidQemu) {
+            builder.environment().put("LD_LIBRARY_PATH", new File(runtime, "android-qemu-libs.zip").getPath() + "!/lib");
+        }
         builder.environment().remove("LD_PRELOAD");
         builder.environment().put("TMPDIR",directory.getPath());
         return builder;

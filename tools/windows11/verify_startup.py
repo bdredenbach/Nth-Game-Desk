@@ -23,7 +23,7 @@ assert d.wait_for(lambda: d.tap("Copy report"), 90, 1), "Result dialog unavailab
 report = d.shell("run-as", d.PKG, "cat", report_path)
 Path("evidence/startup-report.txt").write_text(report)
 print(report, flush=True)
-for expected in ("PASS · QEMU emulator version", "PASS · monitor confirmed paused CPU",
+for expected in ("Engine: Android-native ARM64 QEMU (Bionic)", "PASS · QEMU emulator version 11.1.4", "PASS · monitor confirmed paused CPU",
                  "PASS · display replied RFB 003.008", "Startup test passed."):
     assert expected in report, expected
 assert d.tap("Last startup test"), "Cannot reopen saved report"

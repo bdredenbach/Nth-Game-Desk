@@ -2,6 +2,12 @@ Nth Game Desk Windows 11 virtual machine runtime
 
 QEMU is distributed under GPL-2.0 and component-specific licenses.
 https://www.qemu.org/download/
+The Android QEMU executable and its Bionic dependencies come from Termux.
+android-qemu-sources.json lists the binary packages, hashes and ELF members.
+Termux packaging recipes and upstream source locations are available at
+https://github.com/termux/termux-packages/tree/3713573421c06236cf8f538867183ecc6bd70ba5/packages
+The QEMU recipe is qemu-system-x86-64-headless (ARM64 subpackage).
+Packaged distribution notices are under licenses/termux/.
 swtpm and libtpms provide the software TPM.
 https://github.com/stefanberger/swtpm
 https://github.com/stefanberger/libtpms

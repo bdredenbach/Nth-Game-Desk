@@ -65,6 +65,27 @@ public class BattleSetupSessionTest {
         assertFalse(BattleSignInLogs.shelfReport(app, folder.newFolder(), regular).contains("Previous software sign-in"));
     }
 
+    @Test public void manualRelaunchCannotReplaceTheShelfsLoginResult() throws Exception {
+        Path drive = folder.getRoot().toPath();
+        Path logs = Files.createDirectories(drive.resolve("users/" + com.winlator.xenvironment.RootFS.USER + "/AppData/Local/Battle.net/Logs"));
+        String started = java.text.DateFormat.getDateTimeInstance().format(
+                java.util.Date.from(java.time.Instant.parse("2026-12-05T01:12:27Z")));
+        String request = started + "\ndevice\nRequested Battle.net Launcher.exe\n";
+        Files.write(logs.resolve("battle.net-20261205T011229.log"),
+                ("UAuth: begin loading: private-url\nUAuth: finished loading. statusCode=503 state=Login")
+                        .getBytes(StandardCharsets.UTF_8));
+        Files.write(logs.resolve("battle.net-20261205T012130.log"),
+                "UAuth: finished loading. statusCode=200 state=Login".getBytes(StandardCharsets.UTF_8));
+        Files.write(logs.resolve("libcef-20261205T012131.log"),
+                "Internal Vulkan error (-4)".getBytes(StandardCharsets.UTF_8));
+        String result = BattleSignInLogs.report(request, drive.toFile());
+        assertTrue(result.contains("began loading"));
+        assertTrue(result.contains("status 503"));
+        assertFalse(result.contains("private-url"));
+        assertFalse(result.contains("HTTP 200"));
+        assertFalse(result.contains("lost its Vulkan device"));
+    }
+
     @Test public void openOnlyAfterCurrentSetupConfirmsDeliveryAndLauncherExists() throws Exception {
         Container container = new Container(2);
         container.setRootDir(folder.getRoot());

@@ -813,6 +813,9 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
 
         EpicLaunch epicStorefront = container != null && EpicLaunch.isStorefront(getIntent())
                 ? new EpicLaunch(getIntent(), container) : null;
+        NetworkInfoUpdateComponent network = new NetworkInfoUpdateComponent(
+                epicStorefront == null ? null : this::stage,
+                BattleRuntime.isPrivateDrive(container) && epicStorefront == null ? this::stage : null);
         activeEpic = epicStorefront;
         if (container != null) {
             if (container.getHUDMode() == FrameRating.Mode.FULL.ordinal()) envVars.put("X11_WND_GPU_INFO", "1");
@@ -832,6 +835,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
                         + " " + getWineStartCommand());
                 guestProgramLauncherComponent.setGuestProgram(new String[]{"wineserver", "-w"}, rootFS.getRootDir(), null);
                 guestProgramLauncherComponent.setPreparation(command -> {
+                    network.awaitBattleStartupDns();
                     battleDesktopExit = command.run(desktopCommand);
                     if (!installer || battleDesktopExit != 0) {
                         stage("Blizzard’s " + (installer ? "setup" : "launch") + " desktop exited with status "
@@ -880,7 +884,7 @@ public class XServerDisplayActivity extends AppCompatActivity implements Navigat
         environment = new XEnvironment(this, rootFS);
         environment.addComponent(new SysVSharedMemoryComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.SYSVSHM_SERVER_PATH)));
         environment.addComponent(new XServerComponent(xServer, UnixSocketConfig.create(rootPath, UnixSocketConfig.XSERVER_PATH)));
-        environment.addComponent(new NetworkInfoUpdateComponent(epicStorefront == null ? null : this::stage));
+        environment.addComponent(network);
 
         if (audioDriver.equals(AudioDrivers.ALSA)) {
             envVars.put("ANDROID_ALSA_SERVER", rootPath+UnixSocketConfig.ALSA_SERVER_PATH);

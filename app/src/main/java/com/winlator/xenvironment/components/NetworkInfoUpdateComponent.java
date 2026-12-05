@@ -47,6 +47,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     };
 
     private static final String[] EA_ACCOUNT_HOSTS = {"accounts.ea.com", "signin.ea.com"};
+    private static final String[] BATTLE_HOSTS = {"account.battle.net", "distribution.version.battle.net"};
     private static final String LOOPBACK = "127.0.0.1\tlocalhost\n::1\tlocalhost\n";
 
     interface Lookup {
@@ -54,6 +55,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     }
 
     private final Consumer<String> epicReport;
+    private final Consumer<String> battleReport;
     private Consumer<String> sessionReport;
     private boolean eaLauncher;
     private NetworkHelper networkHelper;
@@ -71,7 +73,12 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     public NetworkInfoUpdateComponent() { this(null); }
 
     public NetworkInfoUpdateComponent(Consumer<String> epicReport) {
+        this(epicReport, null);
+    }
+
+    public NetworkInfoUpdateComponent(Consumer<String> epicReport, Consumer<String> battleReport) {
         this.epicReport = epicReport;
+        this.battleReport = battleReport;
     }
 
     private final ConnectivityManager.NetworkCallback networkChanges = new ConnectivityManager.NetworkCallback() {
@@ -83,8 +90,9 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
     public synchronized void start() {
         networkHelper = new NetworkHelper(environment.getContext());
         connectivity = environment.getContext().getSystemService(ConnectivityManager.class);
-        sessionReport = epicReport != null ? epicReport : EaDisplaySession.networkReporter(environment.getContext());
-        eaLauncher = epicReport == null && sessionReport != null;
+        sessionReport = epicReport != null ? epicReport : battleReport;
+        if (sessionReport == null) sessionReport = EaDisplaySession.networkReporter(environment.getContext());
+        eaLauncher = epicReport == null && battleReport == null && sessionReport != null;
         if (sessionReport != null) {
             resolver = new ScheduledThreadPoolExecutor(1);
             resolver.setRemoveOnCancelPolicy(true);
@@ -113,6 +121,18 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         localHosts = localEntries(sessionReport != null, networkHelper.getIPv4Address());
         boolean wroteLocal = resolver != null && sameNetwork || writeHosts(localHosts);
         if (resolver == null) return;
+        if (battleReport != null) {
+            if (!sameNetwork) report(wroteLocal ? "Wine localhost uses loopback for the Battle.net update agent."
+                    : "Game Desk could not write the Battle.net loopback mapping.");
+            if (network == null) {
+                finishStartupLookup("Battle.net is starting without an active Android network.");
+                report(startupDnsResult);
+            } else {
+                refresh = resolver.scheduleWithFixedDelay(() -> resolveForBattle(network, current), 0, 60, TimeUnit.SECONDS);
+                resolver.execute(() -> checkAccountHttps(network, current, BATTLE_HOSTS[0], "/login/en/login.app?app=app"));
+            }
+            return;
+        }
         if (eaLauncher && !sameNetwork) {
             report(wroteLocal ? "Wine localhost uses loopback for this EA session."
                     : "Could not write Wine’s localhost entry for EA.");
@@ -125,7 +145,9 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         }
         if (eaLauncher) {
             refresh = resolver.scheduleWithFixedDelay(() -> resolveForEa(network, current), 0, 60, TimeUnit.SECONDS);
-            resolver.execute(() -> checkEaHttps(network, current));
+            resolver.execute(() -> {
+                for (String host : EA_ACCOUNT_HOSTS) checkAccountHttps(network, current, host, "/");
+            });
         } else {
             refresh = resolver.scheduleWithFixedDelay(() -> resolveForEpic(network, current), 0, 60, TimeUnit.SECONDS);
         }
@@ -152,22 +174,32 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
         return resolveServices(lookup, entries, EA_ACCOUNT_HOSTS);
     }
 
-    private void checkEaHttps(Network network, int current) {
-        for (String host : EA_ACCOUNT_HOSTS) {
-            synchronized (this) {
-                if (!isCurrent(network, current)) return;
-            }
-            String result;
-            try {
-                URL url = new URL("https://" + host + "/");
-                result = checkHttps((HttpsURLConnection) network.openConnection(url));
-            } catch (IOException | SecurityException e) {
-                result = "connection unavailable";
-            }
-            synchronized (this) {
-                if (!isCurrent(network, current)) return;
-                sessionReport.accept("Android HTTPS · " + host + " · " + result);
-            }
+    private void resolveForBattle(Network network, int current) {
+        StringBuilder entries = new StringBuilder();
+        int found = resolveServices(network::getAllByName, entries, BATTLE_HOSTS);
+        synchronized (this) {
+            if (!isCurrent(network, current)) return;
+            String result = writeHosts(localHosts + entries)
+                    ? "Android supplied Wine with " + found + "/" + BATTLE_HOSTS.length + " Battle.net login and catalog hostnames."
+                    : "Game Desk could not publish Battle.net hostnames to Wine.";
+            finishStartupLookup(result);
+            report(result);
+        }
+    }
+
+    private void checkAccountHttps(Network network, int current, String host, String path) {
+        synchronized (this) {
+            if (!isCurrent(network, current)) return;
+        }
+        String result;
+        try {
+            URL url = new URL("https://" + host + path);
+            result = checkHttps((HttpsURLConnection) network.openConnection(url));
+        } catch (IOException | SecurityException e) {
+            result = "connection unavailable";
+        }
+        synchronized (this) {
+            if (isCurrent(network, current)) sessionReport.accept("Android HTTPS · " + host + " · " + result);
         }
     }
 
@@ -240,6 +272,17 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
 
     synchronized void awaitEpicStartupDns(long timeoutMs) throws InterruptedException {
         if (epicReport == null) return;
+        String result = awaitStartupLookup(timeoutMs);
+        epicReport.accept(result != null ? result
+                : "Epic’s startup DNS lookup is still running. Continuing launch after " + timeoutMs + " ms.");
+    }
+
+    public synchronized void awaitBattleStartupDns() throws InterruptedException {
+        if (battleReport != null && awaitStartupLookup(4000) == null)
+            battleReport.accept("Battle.net DNS lookup is still running. Continuing launch.");
+    }
+
+    private String awaitStartupLookup(long timeoutMs) throws InterruptedException {
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs);
         updateNetwork();
         while (connectivity != null && startupDnsResult == null) {
@@ -248,8 +291,7 @@ public class NetworkInfoUpdateComponent extends EnvironmentComponent {
             TimeUnit.NANOSECONDS.timedWait(this, remaining);
         }
         if (connectivity == null) throw new InterruptedException("Windows session closed");
-        epicReport.accept(startupDnsResult != null ? startupDnsResult
-                : "Epic’s startup DNS lookup is still running. Continuing launch after " + timeoutMs + " ms.");
+        return startupDnsResult;
     }
 
     private boolean isCurrent(Network network, int current) {

@@ -15,11 +15,14 @@ import java.util.Comparator;
 import java.util.Date;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Report recognized events only. Blizzard logs may also contain private account data. */
 final class BattleSignInLogs {
     private static final int BLOCK = 128 * 1024;
     private static final String DUPLICATE = "Leaving because another instance of battle.net is running";
+    private static final Pattern LOGIN_RESULT = Pattern.compile("UAuth: finished loading\\. statusCode=(-?\\d{1,4}) state=Login\\b");
 
     private BattleSignInLogs() {}
 
@@ -60,19 +63,23 @@ final class BattleSignInLogs {
         File[] files = logs.listFiles((dir, name) -> name.matches("(?:battle\\.net|libcef)-[0-9]{8}T[0-9]{6}(?:\\.[0-9]+)?\\.log"));
         StringBuilder details = new StringBuilder(previous).append(DETAILS);
         if (files == null) files = new File[0];
-        Arrays.sort(files, Comparator.comparing(File::getName).reversed());
+        Arrays.sort(files, Comparator.comparing(BattleSignInLogs::timestamp));
         String primary = null, browser = null;
         int duplicates = 0;
         for (File file : files) {
             String name = file.getName();
-            String stamp = name.substring(name.indexOf('-') + 1, name.indexOf('-') + 16);
+            String stamp = timestamp(file);
             if (stamp.compareTo(from) < 0 || !file.isFile()) continue;
             boolean client = name.startsWith("battle.net-");
-            if (client ? primary != null : browser != null) continue;
+            if (!client && browser != null) continue;
             try {
                 String content = sample(file);
                 if (client && content.contains(DUPLICATE)) duplicates++;
-                else if (client && !content.isEmpty()) primary = content;
+                else if (client && !content.isEmpty()) {
+                    // A later full client log belongs to another launch, possibly from Explorer.
+                    if (primary != null) break;
+                    primary = content;
+                }
                 else if (!client && !content.isEmpty()) browser = content;
             } catch (IOException ignored) { /* Blizzard may be rotating the file. */ }
         }
@@ -85,7 +92,12 @@ final class BattleSignInLogs {
             if (primary.contains("AgentClient failed to connect, CURL error=7"))
                 details.append("\nThe client reported an unsuccessful connection to its update agent (curl 7).");
             if (primary.contains("EnableNonClientDpiScaling() failed")) details.append("\nQt reported an unavailable Windows DPI function.");
-            if (primary.contains("statusCode=200 state=Login")) details.append("\nBlizzard reported that the sign-in page loaded (HTTP 200).");
+            if (primary.contains("UAuth: begin loading:")) details.append("\nBlizzard’s sign-in browser began loading a page.");
+            Matcher login = LOGIN_RESULT.matcher(primary);
+            String status = null;
+            while (login.find()) status = login.group(1);
+            if ("200".equals(status)) details.append("\nBlizzard reported that the sign-in page loaded (HTTP 200).");
+            else if (status != null) details.append("\nBlizzard’s sign-in browser finished with status ").append(status).append('.');
             else details.append("\nThe inspected entries contain no confirmation that the sign-in page loaded.");
         }
         if (browser == null) details.append("\nNo browser log entries found for this run.");
@@ -101,6 +113,11 @@ final class BattleSignInLogs {
                 details.append("\nThe browser reported a TLS handshake error.");
         }
         return details.toString();
+    }
+
+    private static String timestamp(File file) {
+        String name = file.getName();
+        return name.substring(name.indexOf('-') + 1, name.length() - 4);
     }
 
     private static String sample(File file) throws IOException {

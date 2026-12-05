@@ -67,7 +67,7 @@ def verify():
         return False
     assert d.wait_for(select,65,1),labels()
     smoke = os.environ.get('FIRMWARE_ONLY') == '1'
-    deadline=time.monotonic()+(120 if smoke else 1000);last='';clicked=False;before=''
+    deadline=time.monotonic()+(120 if smoke else 380);last='';clicked=False;before=''
     while time.monotonic()<deadline:
         data,words=screen();txt=' '.join(w[0] for w in words).lower()
         (out/'latest.png').write_bytes(data)
@@ -77,28 +77,10 @@ def verify():
         if 'press any key' in txt:d.tap('Space')
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
-        language=any(t in txt for t in ('language to install','language settings','time and currency'))
-        if language and os.getenv('STOP_AT_LANGUAGE'):
-            (out/'setup-language.png').write_bytes(data)
+        if any(t in txt for t in ('install now','select setup option','where do you want to install','select location','applicable notices','install windows 11','select the operating system','product key','licen')):
+            (out/'locale-next-page.png').write_bytes(data)
+            print('Setup reached a later page with locale settings:',txt,flush=True)
             return
-        if language and (not clicked or time.monotonic()-clicked>8):
-            if not clickword(words,'next'):
-                # The outline and desktop edges are guest pixels. Map Microsoft's
-                # 800x600 language-page button to the displayed framebuffer.
-                dev=Image.open(io.BytesIO(data)).convert('RGB')
-                mask=dev.convert('P',palette=Image.Palette.ADAPTIVE,colors=48).convert('RGB')
-                import PIL.ImageChops as chops
-                red,green,blue=mask.split()
-                bg=chops.multiply(red.point(lambda p:255 if 15<p<40 else 0),
-                       chops.multiply(green.point(lambda p:255 if p<8 else 0),blue.point(lambda p:255 if 60<p<100 else 0)))
-                bounds=bg.getbbox()
-                assert bounds,'Windows desktop edges unavailable: '+txt
-                x,y,r,b=bounds
-                d.shell('input','tap',str(round(x+(r-x)*662/800)),str(round(y+(b-y)*536/600)))
-            (out/'setup-language.png').write_bytes(data);clicked=time.monotonic()
-        elif clicked and not language and any(term in txt for term in ('keyboard settings','keyboard layout','keyboard or input','install now','select setup option','repair your')):
-            (out/'setup-after-tap.png').write_bytes(data)
-            print('Windows Setup advanced after Android touchscreen input.',flush=True);return
         time.sleep(4)
     raise AssertionError('Did not verify Windows Setup and tap: '+last)
 

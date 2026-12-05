@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Date;
@@ -52,6 +53,7 @@ final class StartupTest {
             File work = null;
             File output = null;
             Process engine = null;
+            Process helper = null;
             String stage = "Prepare runtime";
             try {
                 line(log, stage);
@@ -73,11 +75,12 @@ final class StartupTest {
                 stage = "2. Paused VM monitor";
                 status.accept(stage);
                 line(log, stage + " · 1 CPU · 128 MiB · no ISO, disk or TPM");
-                engine = start(Arrays.asList("-S", "-no-user-config", "-nodefaults",
+                List<String> paused = Arrays.asList("-S", "-no-user-config", "-nodefaults",
                         "-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi,split-wx=on,tb-size=16",
                         "-cpu", "neoverse-n1", "-smp", "1", "-m", "128",
                         "-L", new File(vm.runtime, "share").getPath(), "-device", "ramfb", "-nic", "none",
-                        "-monitor", "unix:monitor.sock,server=on,wait=off", "-vnc", "unix:screen.sock"), work, output);
+                        "-monitor", "unix:monitor.sock,server=on,wait=off", "-vnc", "unix:screen.sock");
+                engine = start(paused, work, output);
                 try (LocalSocket monitor = awaitSocket(work, "monitor.sock", engine)) {
                     WindowsVm.readMonitorReply(monitor.getInputStream());
                     monitor.getOutputStream().write("info status\n".getBytes(StandardCharsets.US_ASCII));
@@ -99,6 +102,33 @@ final class StartupTest {
                 }
                 if (!engine.waitFor(5, TimeUnit.SECONDS)) throw new IOException("Timed out waiting for QEMU to exit.");
                 checkExit(engine);
+                stage = "4. Virtual TPM 2.0 connection";
+                status.accept(stage);
+                line(log, stage + " · temporary TPM state");
+                engine = null;
+                Files.delete(output.toPath());
+                Files.deleteIfExists(new File(work, "monitor.sock").toPath());
+                Files.deleteIfExists(new File(work, "screen.sock").toPath());
+                Files.createDirectory(new File(work, "tpm").toPath());
+                helper = vm.command("libwin11tpm.so", WindowsVm.TPM_ARGS, work, output).start();
+                vm.awaitTpm(work, helper);
+                List<String> withTpm = new ArrayList<>(paused);
+                withTpm.addAll(WindowsVm.TPM_DEVICE);
+                engine = start(withTpm, work, output);
+                try (LocalSocket monitor = awaitSocket(work, "monitor.sock", engine)) {
+                    WindowsVm.readMonitorReply(monitor.getInputStream());
+                    monitor.getOutputStream().write("info tpm\n".getBytes(StandardCharsets.US_ASCII));
+                    String devices = WindowsVm.readMonitorReply(monitor.getInputStream());
+                    if (!devices.contains("tpm0") || !devices.contains("type=emulator")) {
+                        throw new IOException("QEMU did not report the virtual TPM.");
+                    }
+                    line(log, "PASS · QEMU connected to the Android-native TPM 2.0 helper");
+                    monitor.getOutputStream().write("quit\n".getBytes(StandardCharsets.US_ASCII));
+                }
+                if (!engine.waitFor(5, TimeUnit.SECONDS)) throw new IOException("Test VM shutdown timed out.");
+                checkExit(engine);
+                if (!helper.waitFor(5, TimeUnit.SECONDS)) throw new IOException("Virtual TPM shutdown timed out.");
+                if (helper.exitValue() != 0) throw new IOException("Virtual TPM did not exit cleanly.");
                 line(log, "Startup test passed.");
             } catch (InterruptedException e) {
                 line(log, "Canceled during " + stage + ".");
@@ -108,14 +138,20 @@ final class StartupTest {
                 if (engine != null && !engine.isAlive() && engine.exitValue() != 0) {
                     line(log, "QEMU exit status " + engine.exitValue());
                 }
+                if (helper != null) line(log, helper.isAlive() ? "Virtual TPM was still running." : "Virtual TPM exit status " + helper.exitValue());
                 if (output != null && output.isFile()) {
                     String detail = outputTail(output);
                     if (!detail.isEmpty()) line(log, detail);
                 }
             } finally {
                 if (engine != null && engine.isAlive()) engine.destroyForcibly();
+                if (helper != null && helper.isAlive()) helper.destroyForcibly();
                 if (work != null) {
-                    for (String name : new String[]{"monitor.sock", "screen.sock", "qemu.txt"}) {
+                    File tempState = new File(work, "tpm");
+                    File[] files = tempState.listFiles();
+                    if (files != null) for (File file : files) file.delete();
+                    tempState.delete();
+                    for (String name : new String[]{"monitor.sock", "screen.sock", "tpm.sock", "qemu.txt"}) {
                         new File(work, name).delete();
                     }
                     work.delete();

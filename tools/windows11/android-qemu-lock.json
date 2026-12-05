@@ -78,6 +78,15 @@
     }
   },
   {
+    "name": "json-glib",
+    "version": "1.10.8",
+    "url": "https://packages.termux.dev/apt/termux-main/pool/main/j/json-glib/json-glib_1.10.8_aarch64.deb",
+    "sha256": "d8904abf3c80fc8712680385fb67ca04ba6c6e734772a0fd11dd22913b6cc130",
+    "files": {
+      "libjson-glib-1.0.so": "lib/libjson-glib-1.0.so"
+    }
+  },
+  {
     "name": "libandroid-execinfo",
     "version": "0.1-3",
     "url": "https://packages.termux.dev/apt/termux-main/pool/main/liba/libandroid-execinfo/libandroid-execinfo_0.1-3_aarch64.deb",
@@ -377,6 +386,15 @@
     }
   },
   {
+    "name": "libseccomp",
+    "version": "2.6.2",
+    "url": "https://packages.termux.dev/apt/termux-main/pool/main/libs/libseccomp/libseccomp_2.6.2_aarch64.deb",
+    "sha256": "4784392cabe10068defe8279de31e9d456ba45558f273cdd76889bff9447aab8",
+    "files": {
+      "libseccomp.so": "lib/libseccomp.so"
+    }
+  },
+  {
     "name": "libslirp",
     "version": "4.9.7",
     "url": "https://packages.termux.dev/apt/termux-main/pool/main/libs/libslirp/libslirp_4.9.7_aarch64.deb",
@@ -428,6 +446,15 @@
     "sha256": "1d02de3a7e5ef4ff7d893597091176b8ddf135f1ddfacff951f76c18711a7342",
     "files": {
       "libtasn1.so": "lib/libtasn1.so"
+    }
+  },
+  {
+    "name": "libtpms",
+    "version": "0.10.3",
+    "url": "https://packages.termux.dev/apt/termux-main/pool/main/libt/libtpms/libtpms_0.10.3_aarch64.deb",
+    "sha256": "fe0642c8b3b58e830cc7e809164afe0671f4e819f39a2f5ee8aef02be0a5efc5",
+    "files": {
+      "libtpms.so": "lib/libtpms.so"
     }
   },
   {
@@ -521,6 +548,16 @@
     "sha256": "0bc8b546142793b989cebf49c2d25bd3e8939579769b34a0f938fe39194ee0a9",
     "files": {
       "qemu-system-aarch64": "bin/qemu-system-aarch64"
+    }
+  },
+  {
+    "name": "swtpm",
+    "version": "0.10.2",
+    "url": "https://packages.termux.dev/apt/termux-main/pool/main/s/swtpm/swtpm_0.10.2_aarch64.deb",
+    "sha256": "1029262313025d5cab32f0d3e3211818f6af7d89b29c5ff8adabdb72c43bc54f",
+    "files": {
+      "libswtpm_libtpms.so": "lib/swtpm/libswtpm_libtpms.so",
+      "swtpm": "bin/swtpm"
     }
   },
   {

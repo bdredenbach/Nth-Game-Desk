@@ -67,7 +67,7 @@ def verify():
         return False
     assert d.wait_for(select,65,1),labels()
     smoke = os.environ.get('FIRMWARE_ONLY') == '1'
-    deadline=time.monotonic()+(120 if smoke else 330 if os.getenv('STOP_AT_LANGUAGE') else 1000);last='';clicked=False;before=''
+    deadline=time.monotonic()+(120 if smoke else 1000);last='';clicked=False;before=''
     while time.monotonic()<deadline:
         data,words=screen();txt=' '.join(w[0] for w in words).lower()
         (out/'latest.png').write_bytes(data)

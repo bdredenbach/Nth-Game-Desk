@@ -16,6 +16,11 @@ import java.util.zip.*;
 
 final class WindowsVm {
     private static final long GIB = 1024L * 1024 * 1024;
+    static final List<String> TPM_ARGS = Collections.unmodifiableList(Arrays.asList(
+            "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate"));
+    static final List<String> TPM_DEVICE = Collections.unmodifiableList(Arrays.asList(
+            "-chardev", "socket,id=tpm,path=tpm.sock", "-tpmdev", "emulator,id=tpm0,chardev=tpm",
+            "-device", "tpm-tis-device,tpmdev=tpm0"));
     private final Context app;
     final File home, runtime, disk, iso, log;
     private volatile Process machine, tpm;
@@ -25,7 +30,7 @@ final class WindowsVm {
     WindowsVm(Context app) {
         this.app = app.getApplicationContext();
         home = new File(app.getNoBackupFilesDir(), "windows11");
-        runtime = new File(home, "engine-3");
+        runtime = new File(home, "engine-4");
         disk = new File(home, "windows.raw");
         iso = new File(home, "setup.iso");
         log = new File(home, "last-boot.txt");
@@ -162,19 +167,12 @@ final class WindowsVm {
 
     ProcessBuilder command(String executable, List<String> args, File directory, File output) {
         String nativeDir=app.getApplicationInfo().nativeLibraryDir;
-        boolean androidQemu = "libwin11qemu.so".equals(executable);
         List<String> cmd = new ArrayList<>();
-        if (!androidQemu) {
-            Collections.addAll(cmd, nativeDir + "/libwin11musl.so", "--library-path",
-                    new File(runtime, "lib").getPath());
-        }
         cmd.add(nativeDir + "/" + executable);
         cmd.addAll(args);
         ProcessBuilder builder=new ProcessBuilder(cmd).directory(directory).redirectErrorStream(true)
                 .redirectOutput(ProcessBuilder.Redirect.appendTo(output));
-        if (androidQemu) {
-            builder.environment().put("LD_LIBRARY_PATH", new File(runtime, "android-qemu-libs.zip").getPath() + "!/lib");
-        }
+        builder.environment().put("LD_LIBRARY_PATH", new File(runtime, "android-qemu-libs.zip").getPath() + "!/lib");
         builder.environment().remove("LD_PRELOAD");
         builder.environment().put("TMPDIR",directory.getPath());
         return builder;
@@ -206,14 +204,8 @@ final class WindowsVm {
                 + (setup ? "Starting installation media\n" : "Starting installed Windows\n")).getBytes(StandardCharsets.UTF_8));
         for (String name:new String[]{"screen.sock","monitor.sock","tpm.sock"}) Files.deleteIfExists(new File(home,name).toPath());
         status.accept("Starting the virtual TPM…");
-        Process security=launch("libwin11tpm.so",Arrays.asList("socket","--tpm2","--tpmstate","dir=tpm",
-                "--ctrl","type=unixio,path=tpm.sock","--terminate","--seccomp","action=none"),true);
-        File control=new File(home,"tpm.sock");
-        for (int i=0; i<120 && !control.exists();i++) {
-            if (!security.isAlive() || closing) throw new IOException("The virtual TPM stopped. " + tail());
-            SystemClock.sleep(50);
-        }
-        if (!control.exists()) throw new IOException("The virtual TPM did not open its socket. " + tail());
+        Process security = launch("libwin11tpm.so", TPM_ARGS, true);
+        awaitTpm(home, security);
         List<String> args=new ArrayList<>(Arrays.asList("-no-user-config","-nodefaults","-name","Nth-Windows-11",
                 "-machine","virt,acpi=on,gic-version=3","-accel","tcg,thread=multi,split-wx=on,tb-size=128",
                 "-cpu","neoverse-n1","-smp","4","-m","4096","-L",new File(runtime,"share").getPath(),
@@ -222,14 +214,25 @@ final class WindowsVm {
                 "-device","qemu-xhci,id=usb,p2=8,p3=8","-device","usb-kbd,bus=usb.0","-device","usb-tablet,bus=usb.0",
                 "-drive","if=none,id=os,format=raw,file=windows.raw,aio=threads",
                 "-device","nvme,drive=os,serial=NTHWIN11,bootindex="+(setup?"2":"1"),
-                "-chardev","socket,id=tpm,path=tpm.sock","-tpmdev","emulator,id=tpm0,chardev=tpm",
-                "-device","tpm-tis-device,tpmdev=tpm0","-netdev","user,id=net",
+                "-netdev","user,id=net",
                 "-vnc","unix:screen.sock","-monitor","unix:monitor.sock,server=on,wait=off","-serial","file:firmware.log"));
+        args.addAll(TPM_DEVICE);
         if (!setup) Collections.addAll(args,"-device","usb-net,id=windows-net,netdev=net,bus=usb.0,port=4");
         if (setup) Collections.addAll(args,"-drive","if=none,id=media,media=cdrom,format=raw,readonly=on,file=setup.iso",
                 "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
+    }
+
+    void awaitTpm(File directory, Process helper) throws IOException, InterruptedException {
+        File control = new File(directory, "tpm.sock");
+        long until = SystemClock.elapsedRealtime() + 6000;
+        while (!control.exists()) {
+            if (closing) throw new InterruptedIOException();
+            if (!helper.isAlive()) throw new IOException("The virtual TPM exited with status " + helper.exitValue() + " before opening its socket.");
+            if (SystemClock.elapsedRealtime() >= until) throw new IOException("The virtual TPM did not open its socket.");
+            Thread.sleep(50);
+        }
     }
 
     void connectNetwork() throws IOException {
@@ -292,9 +295,12 @@ final class WindowsVm {
 
     boolean running() {return reattached || (machine != null && machine.isAlive());}
     String exitDetail() {
-        Process p=machine;
-        if (p!=null && !p.isAlive()) return "QEMU exited with status "+p.exitValue()+".";
-        return "";
+        List<String> detail = new ArrayList<>();
+        Process p = machine, helper = tpm;
+        if (p != null && !p.isAlive()) detail.add("QEMU exited with status " + p.exitValue() + ".");
+        if (helper != null) detail.add(helper.isAlive() ? "Virtual TPM was still running."
+                : "Virtual TPM exited with status " + helper.exitValue() + ".");
+        return String.join(" ", detail);
     }
 
     String tail() {

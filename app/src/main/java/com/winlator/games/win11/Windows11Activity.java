@@ -57,7 +57,7 @@ public final class Windows11Activity extends Activity {
             catch(ActivityNotFoundException e){menu("Open "+DOWNLOAD+" in your browser.");}
         });
         if(!vm.iso.isFile())text(column,"Download Microsoft’s ARM64 ISO, then choose it here. Game Desk copies it to this app’s private storage.",14);
-        if(vm.log.isFile())button(column,"Last boot",()->new AlertDialog.Builder(this).setTitle("Windows 11 last boot").setMessage(vm.tail()).setPositiveButton("Close",null).show());
+        if(vm.log.isFile())button(column,"Last boot",()->showReport("Windows 11 last boot", vm.tail()));
     }
     private void runStartupTest() {
         testing = true;
@@ -90,12 +90,15 @@ public final class Windows11Activity extends Activity {
             menu(message(e));
             return;
         }
-        final String content = report;
-        new AlertDialog.Builder(this).setTitle("Windows 11 startup test").setMessage(content)
+        showReport("Windows 11 startup test", report);
+    }
+
+    private void showReport(String title, String content) {
+        new AlertDialog.Builder(this).setTitle(title).setMessage(content)
                 .setPositiveButton("Copy report", (dialog, which) -> {
                     getSystemService(ClipboardManager.class).setPrimaryClip(
-                            ClipData.newPlainText("Windows 11 startup test", content));
-                    Toast.makeText(this, "Startup report copied", Toast.LENGTH_SHORT).show();
+                            ClipData.newPlainText(title, content));
+                    Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show();
                 }).setNegativeButton("Close", null).show();
     }
 
@@ -152,10 +155,19 @@ public final class Windows11Activity extends Activity {
                     if(setup) session.bootFromSelectedMedia(display);
                 });
                 result="Windows session ended.";
-            }catch(Exception e){result=message(e)+" "+session.exitDetail();}
+            }catch(Exception e){
+                result = (message(e) + " " + session.exitDetail()).trim();
+                if (session.log.isFile()) {
+                    try {
+                        java.nio.file.Files.write(session.log.toPath(),
+                                ("\n" + result + "\n").getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                                java.nio.file.StandardOpenOption.APPEND);
+                    } catch (IOException ignored) { /* The error is also shown on the shelf. */ }
+                }
+            }
             finally{session.stop();}
             String report=session.tail();
-            String ending=result+(report.isEmpty()?"":"\n"+report);
+            String ending = report.endsWith(result) ? report : result + (report.isEmpty() ? "" : "\n" + report);
             ui(()->{vm=new WindowsVm(this);menu(ending);});
         });
     }

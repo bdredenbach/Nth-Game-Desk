@@ -42,18 +42,6 @@ def fetch(pkg, cache):
                 raise
             time.sleep(attempt + 1)
 
-def dependencies(elf):
-    # Dynamic section virtual addresses are mapped to file offsets by PT_LOAD.
-    phoff = struct.unpack_from('<Q', elf, 32)[0]
-    width, count = struct.unpack_from('<HH', elf, 54)
-    segments = [struct.unpack_from('<IIQQQQQQ', elf, phoff+i*width) for i in range(count)]
-    dynamic = next(p for p in segments if p[0] == 2)
-    tags = list(struct.iter_unpack('<qQ', elf[dynamic[2]:dynamic[2]+dynamic[5]]))
-    address = next(value for kind,value in tags if kind == 5)
-    seg = next(p for p in segments if p[0] == 1 and p[3] <= address < p[3]+p[5])
-    table = seg[2] + address - seg[3]
-    return [elf[table+v:elf.index(b'\0',table+v)].decode() for k,v in tags if k == 1]
-
 def deb_payload(path):
     data = path.read_bytes()
     if not data.startswith(b'!<arch>\n'):
@@ -69,16 +57,17 @@ def deb_payload(path):
     raise ValueError('Missing firmware')
 
 def android_qemu(packages, archives, native, entries):
-    """Install the Android PIE and its private, page-aligned Bionic library bundle."""
+    """Install the two Android executables and their private Bionic libraries."""
     prefix = './data/data/com.termux/files/usr/'
+    programs = {'qemu-system-aarch64': 'libwin11qemu.so', 'swtpm': 'libwin11tpm.so'}
     bundle = io.BytesIO()
     with zipfile.ZipFile(bundle, 'w', zipfile.ZIP_STORED) as libs:
         for pkg, path in zip(packages, archives):
             with deb_payload(path) as deb:
                 for name, source in pkg['files'].items():
                     blob = deb.extractfile(prefix + source).read()
-                    if name == 'qemu-system-aarch64':
-                        (native / 'libwin11qemu.so').write_bytes(blob)
+                    if name in programs:
+                        (native / programs.pop(name)).write_bytes(blob)
                         continue
                     # Android's linker maps uncompressed ZIP members at page boundaries.
                     info = zipfile.ZipInfo('lib/' + name)
@@ -91,6 +80,8 @@ def android_qemu(packages, archives, native, entries):
                             for marker in ('license', 'copyright', 'copying', 'notice')):
                         name = member.name.split('/share/doc/', 1)[1]
                         entries['licenses/termux/' + name] = deb.extractfile(member).read()
+    if programs:
+        raise ValueError('Missing Android executables: ' + ', '.join(programs))
     entries['android-qemu-libs.zip'] = bundle.getvalue()
     entries['android-qemu-sources.json'] = (HERE/'android-qemu-lock.json').read_bytes()
 
@@ -106,40 +97,18 @@ def main():
     with ThreadPoolExecutor(6) as pool:
         archives = list(pool.map(lambda p: fetch(p,args.cache), [*pkgs, EFI_CODE, EFI, VIDEO]))
         android_archives = list(pool.map(lambda p: fetch(p,args.cache), android_pkgs))
-    entries, libraries = {}, {}
-    executables = {'swtpm':'libwin11tpm.so',
-                   'ld-musl-aarch64.so.1':'libwin11musl.so'}
+    entries = {}
     native = args.output/'jni/arm64-v8a'
     assets = args.output/'assets/windows11'
     native.mkdir(parents=True, exist_ok=True)
     assets.mkdir(parents=True, exist_ok=True)
     android_qemu(android_pkgs, android_archives, native, entries)
-    roots = []
     for path in archives[:-3]:
-        with tarfile.open(path,ignore_zeros=True) as tar:
-            for m in tar:
-                p = PurePosixPath(m.name)
-                if m.isfile() and p.name in executables and p.parent.as_posix() in ('usr/bin','lib'):
-                    blob = tar.extractfile(m).read()
-                    (native/executables[p.name]).write_bytes(blob)
-                    roots.append(blob)
-                if p.parent.as_posix() in ('lib','usr/lib','usr/lib/swtpm') and '.so' in p.name:
-                    if m.isfile(): libraries[p.name] = tar.extractfile(m).read()
-                    elif m.issym() or m.islnk(): libraries[p.name] = PurePosixPath(m.linkname).name
-                if m.isfile() and str(p).startswith('usr/share/qemu/keymaps/'):
-                    entries['share/'+str(p.relative_to('usr/share/qemu'))] = tar.extractfile(m).read()
-    if len(roots) != len(executables):
-        raise ValueError('Incomplete executable set')
-    queue = [dep for blob in roots for dep in dependencies(blob)]
-    while queue:
-        name = queue.pop()
-        key = 'lib/'+name
-        if key in entries: continue
-        blob = libraries[name]
-        while isinstance(blob,str):
-            blob = libraries[blob]
-        entries[key] = blob
-        queue.extend(dependencies(blob))
+        with tarfile.open(path, ignore_zeros=True) as tar:
+            for member in tar:
+                path = PurePosixPath(member.name)
+                if member.isfile() and str(path).startswith('usr/share/qemu/keymaps/'):
+                    entries['share/' + str(path.relative_to('usr/share/qemu'))] = tar.extractfile(member).read()
     with deb_payload(archives[-3]) as code:
         entries['uefi.fd'] = code.extractfile('./usr/share/AAVMF/AAVMF_CODE.fd').read()
         entries['licenses/firmware-code-copyright.txt'] = code.extractfile('./usr/share/doc/qemu-efi-aarch64/copyright').read()

@@ -2,7 +2,7 @@ Nth Game Desk Windows 11 virtual machine runtime
 
 QEMU is distributed under GPL-2.0 and component-specific licenses.
 https://www.qemu.org/download/
-The Android QEMU executable and its Bionic dependencies come from Termux.
+The Android QEMU and swtpm executables and their Bionic libraries come from Termux.
 android-qemu-sources.json lists the binary packages, hashes and ELF members.
 Termux packaging recipes and upstream source locations are available at
 https://github.com/termux/termux-packages/tree/3713573421c06236cf8f538867183ecc6bd70ba5/packages
@@ -12,7 +12,7 @@ swtpm and libtpms provide the software TPM.
 https://github.com/stefanberger/swtpm
 https://github.com/stefanberger/libtpms
 
-sources.json records the exact Alpine binary packages, licenses, source package
+sources.json records the Alpine keyboard data package, licenses, source package
 names and packaging commits. Their matching source recipes, upstream source URLs
 and distro patches are at https://gitlab.alpinelinux.org/alpine/aports/ using
 the listed commit and main/<origin>/ or community/<origin>/ directories.

@@ -30,7 +30,7 @@ def wait(tag, terms, seconds, every=4):
             last=text
         if 'press any key to boot from' in text: d.tap('Space')
         if any(s in text for s in terms):return text
-        if tag in ('winpe','prompt','first-boot'):
+        if tag in ('winpe','prompt','first-boot','image-ready','copying','oobe'):
             data, words = screen()
             guest = ' '.join(w.lower() for w,_ in words)
             if any(s in guest for s in terms):
@@ -73,7 +73,7 @@ def run(stage):
         wait('copying',['applying windows','applying image','windows image ready'],150)
         return
     if stage=='ready':
-        wait('image-ready',['windows image ready','image is already installed'],3000,15)
+        wait('image-ready',['image ready','image is already installed','boot image-installed windows','close this vm and choose'],3000,15)
         return
     if stage=='boot':
         d.shell('input','keyevent','4');tap('Close')

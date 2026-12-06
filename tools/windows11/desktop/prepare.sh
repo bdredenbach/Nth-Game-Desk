@@ -12,12 +12,12 @@ test -d "$root" && test ! -e "$disk" && test ! -e "$helper"
 loop=""
 cleanup() {
     mountpoint -q "$work/os" && umount "$work/os"
-    mountpoint -q "$work/media" && umount "$work/media"
     if [[ -n "$loop" ]]; then losetup -d "$loop"; fi
+    rm -f "$work/media/install.wim"
 }
 trap cleanup EXIT
-mount -o loop,ro "$iso" "$work/media"
-wim="$work/media/sources/install.wim"
+7z e -y -o"$work/media" "$iso" sources/install.wim >/dev/null
+wim="$work/media/install.wim"
 wiminfo "$wim" 1
 truncate -s 80G "$disk"
 sgdisk -n 1:2048:+260M -t 1:ef00 -n 2:0:+16M -t 2:0c01 -n 3:0:0 -t 3:0700 "$disk"

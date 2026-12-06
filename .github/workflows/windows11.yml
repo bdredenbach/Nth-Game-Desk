@@ -111,7 +111,7 @@ jobs:
       - name: Apply Microsoft's ARM64 image to a fresh test drive
         if: github.ref_name == 'test/windows11-desktop'
         run: |
-          sudo apt-get install -y -qq wimtools ntfs-3g gdisk dosfstools mtools
+          sudo apt-get install -y -qq wimtools ntfs-3g gdisk dosfstools mtools p7zip-full
           adb install -r -g GameDesk.apk
           adb shell run-as com.nthwinpc mkdir -p no_backup/windows11/image-install
           iso="$RUNNER_TEMP/redroid-data/media/0/Download/Windows11-arm64.iso"
@@ -182,6 +182,9 @@ jobs:
             evidence/windows-desktop-android.png
             evidence/windows-version-android.png
           retention-days: 3
+      - name: Check installed Windows setup progress and the emulator state
+        if: always() && github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=RUNNER_TEMP,ANDROID_SERIAL python3 -u tools/windows11/desktop/guest_state.py
       - name: Require an interactive Windows desktop
         if: github.ref_name == 'test/windows11-desktop'
         run: test -s evidence/desktop-verified.txt

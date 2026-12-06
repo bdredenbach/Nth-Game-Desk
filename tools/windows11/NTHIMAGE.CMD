@@ -1,12 +1,14 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 set "guide="
+set "report=%~dp0NTHLOG.TXT"
+set "dismLog=/LogPath:%~dp0NTHDISM.LOG /LogLevel:2"
 if /i "%~1"=="/guided" (
   if exist X:\nth-guide-active goto :eof
   set "guide=%~dp0NTHLOG.TXT"
   >X:\nth-guide-active echo active
-  >"!guide!" echo @START
 )
+>"!report!" echo @START
 title Nth Game Desk - Windows image installer
 echo Windows image installer
 echo This installs Windows from your ISO onto Game Desk's dedicated image-install drive.
@@ -22,7 +24,7 @@ for %%D in (C D E F G H I J K L M N O P Q R T U V Y Z) do (
   )
 )
 if not defined source (
-  if defined guide >>"!guide!" echo @ERROR The ISO has no Windows installation image. Choose a Windows 11 ARM64 ISO.
+  >>"!report!" echo @ERROR The ISO has no Windows installation image. Choose a Windows 11 ARM64 ISO.
   echo Could not find a Windows installation image on the attached ISO.
   exit /b 1
 )
@@ -36,8 +38,10 @@ if defined guide (
       if not errorlevel 1 goto ready
     )
   )
-  dism /English /Get-ImageInfo /ImageFile:!source! >X:\nth-editions.txt 2>&1
-  if errorlevel 1 goto failed
+  set "action=List Windows editions"
+  dism /English !dismLog! /Get-ImageInfo /ImageFile:!source! >X:\nth-editions.txt 2>&1
+  set "code=!errorlevel!"
+  if not "!code!"=="0" goto toolfailed
   type X:\nth-editions.txt >>"!guide!"
   >>"!guide!" echo @PICK
   set /p "index=Choose your edition in Game Desk: "
@@ -46,15 +50,19 @@ if defined guide (
   if not defined index goto invalid
   >>"!guide!" echo @CHECK
 ) else (
-  dism /English /Get-ImageInfo /ImageFile:!source!
-  if errorlevel 1 goto failed
+  set "action=List Windows editions"
+  dism /English !dismLog! /Get-ImageInfo /ImageFile:!source!
+  set "code=!errorlevel!"
+  if not "!code!"=="0" goto toolfailed
   set /p "index=Image index [1]: "
   if not defined index set "index=1"
 )
 for /f "delims=0123456789" %%I in ("!index!") do goto invalid
 if not "!index:~3!"=="" goto invalid
-dism /English /Get-ImageInfo /ImageFile:!source! /Index:!index!
-if errorlevel 1 goto invalid
+set "action=Read selected edition !index!"
+dism /English !dismLog! /Get-ImageInfo /ImageFile:!source! /Index:!index!
+set "code=!errorlevel!"
+if not "!code!"=="0" goto toolfailed
 for %%F in (!source!) do set "identity=!index! %%~zF %%~nxF"
 (echo select disk 0&echo detail disk&echo list partition&echo exit)>"%work%\inspect.txt"
 diskpart /s "%work%\inspect.txt" >"%work%\disk.txt"
@@ -70,7 +78,11 @@ call :confirm
 if errorlevel 1 exit /b 0
 (echo select disk 0&echo convert gpt&echo create partition efi size=260&echo format quick fs=fat32 label=NTH_EFI&echo assign letter=S&echo create partition msr size=16&echo create partition primary&echo format quick fs=ntfs label=NTH_WIN&echo assign letter=W&echo exit)>"%work%\new.txt"
 diskpart /s "%work%\new.txt"
-if errorlevel 1 goto failed
+set "code=!errorlevel!"
+if not "!code!"=="0" (
+  set "action=Prepare Windows partitions"
+  goto toolfailed
+)
 if not exist S:\ goto failed
 if not exist W:\ goto failed
 set "os=W:"
@@ -92,7 +104,7 @@ if not defined os goto unknown
 set "pending="
 set /p pending=<"!os!\NTH-PENDING.TXT"
 if not "!pending!"=="!identity!" (
-  if defined guide >>"!guide!" echo @ERROR To resume, choose the same ISO and edition used for the interrupted installation.
+  >>"!report!" echo @ERROR To resume, choose the same ISO and edition used for the interrupted installation.
   echo The interrupted installation used a different image. Select the original ISO and edition index.
   exit /b 1
 )
@@ -112,14 +124,18 @@ if errorlevel 1 goto unknown
 call :label !os! NTH_WIN
 if errorlevel 1 goto unknown
 if not exist "!os!\NthScratch\" md "!os!\NthScratch"
-if defined guide >>"!guide!" echo @APPLY
+>>"!report!" echo @APPLY
 echo Applying Windows. Keep this VM open until the completion message.
-dism /English /Apply-Image /ImageFile:!source! !split! /Index:!index! /ApplyDir:!os!\ /ScratchDir:!os!\NthScratch
-if errorlevel 1 goto failed
+set "action=Apply Windows image"
+dism /English !dismLog! /Apply-Image /ImageFile:!source! !split! /Index:!index! /ApplyDir:!os!\ /ScratchDir:!os!\NthScratch
+set "code=!errorlevel!"
+if not "!code!"=="0" goto toolfailed
 if not exist "!os!\Windows\System32\winload.efi" goto failed
-if defined guide >>"!guide!" echo @BOOTFILES
+>>"!report!" echo @BOOTFILES
+set "action=Create Windows boot files"
 bcdboot !os!\Windows /s !efi! /f UEFI
-if errorlevel 1 goto failed
+set "code=!errorlevel!"
+if not "!code!"=="0" goto toolfailed
 if not exist "!efi!\EFI\Microsoft\Boot\BCD" goto failed
 if not exist "!efi!\EFI\Boot\bootaa64.efi" (
   if not exist "!efi!\EFI\Boot\" md "!efi!\EFI\Boot"
@@ -130,8 +146,8 @@ move /y "!os!\NTH-PENDING.TXT" "!os!\NTH-DONE.TXT" >nul
 if errorlevel 1 goto failed
 echo.
 :ready
+>>"!report!" echo @READY
 if defined guide (
-  >>"!guide!" echo @READY
   wpeutil shutdown
   if errorlevel 1 goto failed
   exit /b 0
@@ -147,21 +163,25 @@ if /i "!answer!"=="INSTALL" exit /b 0
 echo Installation canceled.
 exit /b 1
 :invalid
-if defined guide >>"!guide!" echo @ERROR Choose a listed Windows edition and try again.
+>>"!report!" echo @ERROR Choose a listed Windows edition and try again.
 echo The selected image index is unavailable.
 exit /b 1
 :letters
-if defined guide >>"!guide!" echo @ERROR Windows could not assign the setup drive letters.
+>>"!report!" echo @ERROR Windows could not assign the setup drive letters.
 echo The required temporary drive letters S and W are already in use.
 exit /b 1
 :unknown
-if defined guide >>"!guide!" echo @ERROR The virtual drive contains an unrecognized installation. Open the Windows drive or use the manual installer.
+>>"!report!" echo @ERROR The virtual drive contains an unrecognized installation. Open the Windows drive or use the manual installer.
 echo The guest could not verify a blank target or an interrupted Game Desk image installation.
 echo No drive was reformatted. See the disk details below.
 type "%work%\disk.txt"
 exit /b 1
+:toolfailed
+>>"!report!" echo @ERROR !action! returned !code!. Open Windows diagnostics for the log.
+echo !action! returned !code!.
+exit /b 1
 :failed
-if defined guide >>"!guide!" echo @ERROR Windows could not complete this step. The guest window shows the error.
+>>"!report!" echo @ERROR Windows could not complete this step. The guest window shows the error.
 echo Image installation stopped. Read the Windows error above.
 exit /b 1
 

@@ -71,6 +71,7 @@ final class GuidedInstall {
                     }
                 } else if (!current.equals(previous)) {
                     previous=current;
+                    WindowsDiagnostics.record(vm, current);
                     if (current.equals("@START")) listener.status("Reading the Windows editions on your ISO…");
                     else if (current.equals("@PICK")) {
                         Map<Integer,String> choices=editions(log);
@@ -99,6 +100,12 @@ final class GuidedInstall {
 
     /** Read a short, plain 8.3 file from our own FAT16 superfloppy without mounting it on Android. */
     static String readLog(File file) throws IOException {
+        String log=readGuestFile(file,"NTHLOG  TXT",65536,StandardCharsets.ISO_8859_1);
+        // A concurrent guest write may not have committed its last line yet.
+        return log.substring(0,log.lastIndexOf('\n')+1);
+    }
+
+    static String readGuestFile(File file,String name,int limit,java.nio.charset.Charset fallback) throws IOException {
         if (!file.isFile()) return "";
         try (RandomAccessFile f=new RandomAccessFile(file,"r")) {
             byte[] boot=new byte[64];
@@ -112,24 +119,35 @@ final class GuidedInstall {
             byte[] directory=new byte[entries*32];f.seek(root);f.readFully(directory);
             for(int i=0;i<directory.length;i+=32) {
                 if(directory[i]==0) break;
-                if(!new String(directory,i,11,StandardCharsets.US_ASCII).equals("NTHLOG  TXT")) continue;
-                int size=u16(directory,i+28)+(u16(directory,i+30)<<16);
-                if(size<=0 || size>65536) return "";
-                byte[] log=new byte[size];
+                if(!new String(directory,i,11,StandardCharsets.US_ASCII).equals(name)) continue;
+                long length=u16(directory,i+28)+((long)u16(directory,i+30)<<16);
+                if(length==0 || length>f.length()-data) return "";
+                int size=(int)length, start=Math.max(0,size-limit);
+                byte[] tail=new byte[size-start];
                 int id=u16(directory,i+26), at=0;
+                java.nio.charset.Charset encoding=fallback;
                 while(at<size) {
-                    if(id<2 || id>=0xfff0) return "";
+                    if(id<2 || id>=0xfff0 || 2L*id+2>fatSize*(long)sector) return "";
                     long offset=data+(long)(id-2)*cluster*sector;
                     int count=Math.min(size-at,cluster*sector);
                     if(offset+count>f.length()) return "";
-                    f.seek(offset);f.readFully(log,at,count);at+=count;
+                    if(at==0 && count>=2) {
+                        f.seek(offset);
+                        if(f.readUnsignedByte()==255 && f.readUnsignedByte()==254) encoding=StandardCharsets.UTF_16LE;
+                    }
+                    int copyAt=Math.max(at,start);
+                    if(copyAt<at+count) {
+                        f.seek(offset+copyAt-at);
+                        f.readFully(tail,copyAt-start,at+count-copyAt);
+                    }
+                    at+=count;
                     if(at<size) {
                         f.seek(fat+2L*id);id=f.readUnsignedByte() | (f.readUnsignedByte()<<8);
                     }
                 }
-                // Ignore a partially written final line. The guest terminates every status with CRLF.
-                String value=new String(log,StandardCharsets.ISO_8859_1);
-                return value.substring(0,value.lastIndexOf('\n')+1);
+                int skip=(encoding==StandardCharsets.UTF_16LE) ? (start&1) : 0;
+                String value=new String(tail,skip,tail.length-skip,encoding);
+                return value.startsWith("\uFEFF") ? value.substring(1) : value;
             }
             return "";
         }

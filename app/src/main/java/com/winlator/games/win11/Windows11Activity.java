@@ -14,7 +14,8 @@ import com.winlator.games.win11.WindowsVm.BootMode;
 
 /** Full-system emulator on the dedicated Windows 11 disk. All guest files live outside Wine. */
 public final class Windows11Activity extends Activity {
-    private static final int MEDIA=11, GUIDED_MEDIA=12;
+    private static final int MEDIA=11, GUIDED_MEDIA=12, SAVE_DIAGNOSTICS=13;
+    private String exportFilename;
     private static final String DOWNLOAD="https://www.microsoft.com/software-download/windows11arm64";
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private WindowsVm vm;
@@ -33,6 +34,7 @@ public final class Windows11Activity extends Activity {
     @Override public void onCreate(Bundle saved){
         super.onCreate(saved);vm=new WindowsVm(this); startup=new StartupTest(this, vm);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (saved!=null) exportFilename=saved.getString("windowsReport");
         menu(null);
     }
     private int dp(int n){return Math.round(getResources().getDisplayMetrics().density*n);}
@@ -61,6 +63,7 @@ public final class Windows11Activity extends Activity {
                 else pick(GUIDED_MEDIA);
             });
         }
+        button(column,"Windows diagnostics",this::showDiagnostics);
         button(column,"Run startup test",this::runStartupTest);
         if(startup.report.isFile())button(column,"Last startup test",this::showStartupReport);
         if(vm.iso.isFile()) {
@@ -122,6 +125,52 @@ public final class Windows11Activity extends Activity {
                 }).setNegativeButton("Close", null).show();
     }
 
+    @Override protected void onSaveInstanceState(Bundle state) {
+        super.onSaveInstanceState(state);
+        state.putString("windowsReport", exportFilename);
+    }
+
+    private void showExportError(Exception failure) {
+        new AlertDialog.Builder(this).setTitle("Could not save Windows log").setMessage(message(failure))
+                .setPositiveButton("Close",null).show();
+    }
+
+    private void showDiagnostics() {
+        new Thread(() -> {
+            String report = WindowsDiagnostics.report(this);
+            ui(() -> new AlertDialog.Builder(this).setTitle("Windows diagnostics")
+                    .setMessage("Save a text file with the available installer logs, Windows emulator output, and recent Android app exits. You can send it after Game Desk closes.")
+                    .setPositiveButton("Save log file", (dialog, which) -> saveDiagnostics(report))
+                    .setNeutralButton("Copy report", (dialog, which) -> {
+                        getSystemService(ClipboardManager.class).setPrimaryClip(
+                                ClipData.newPlainText("Windows diagnostics", report));
+                        Toast.makeText(this, "Report copied", Toast.LENGTH_SHORT).show();
+                    }).setNegativeButton("Close", null).show());
+        }, "Read Windows diagnostics").start();
+    }
+
+    private void saveDiagnostics(String report) {
+        new Thread(() -> {
+            try {
+                File snapshot = File.createTempFile("windows-report-", ".txt", getCacheDir());
+                java.nio.file.Files.write(snapshot.toPath(), report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                ui(() -> {
+                    exportFilename = snapshot.getName();
+                    String stamp = new java.text.SimpleDateFormat("yyyyMMdd-HHmmss", java.util.Locale.US).format(new java.util.Date());
+                    Intent intent = new Intent(Intent.ACTION_CREATE_DOCUMENT).setType("text/plain")
+                            .addCategory(Intent.CATEGORY_OPENABLE)
+                            .putExtra(Intent.EXTRA_TITLE,"Nth-Game-Desk-Windows-" + stamp + ".txt");
+                    try { startActivityForResult(intent, SAVE_DIAGNOSTICS); }
+                    catch (ActivityNotFoundException failure) {
+                        snapshot.delete();
+                        exportFilename = null;
+                        showExportError(failure);
+                    }
+                });
+            } catch (IOException failure) { ui(() -> showExportError(failure)); }
+        }, "Prepare Windows log").start();
+    }
+
     private void pick(){pick(MEDIA);}
     private void pick(int request){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
@@ -129,10 +178,28 @@ public final class Windows11Activity extends Activity {
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
+        if (req == SAVE_DIAGNOSTICS) {
+            File report = exportFilename == null ? null : new File(getCacheDir(), exportFilename);
+            exportFilename = null;
+            if (report != null && result == RESULT_OK && data != null && data.getData() != null) {
+                Uri target = data.getData();
+                new Thread(() -> {
+                    try (OutputStream output = getContentResolver().openOutputStream(target, "wt")) {
+                        if (output == null) throw new IOException("Android could not open the selected file.");
+                        java.nio.file.Files.copy(report.toPath(), output);
+                    } catch (Exception failure) {
+                        ui(() -> showExportError(failure));
+                        return;
+                    } finally { report.delete(); }
+                    ui(() -> Toast.makeText(this, "Windows log saved", Toast.LENGTH_LONG).show());
+                }, "Save Windows log").start();
+            } else if (report != null) report.delete();
+            return;
+        }
         if((req!=MEDIA && req!=GUIDED_MEDIA) || result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri uri=data.getData();busy=true;
         column=layout();setContentView(column);status=text(column,"Opening installation media…",18);
-        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(req==GUIDED_MEDIA ? BootMode.GUIDED : BootMode.SETUP));}catch(Exception e){ui(()->menu(message(e)));}});
+        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(req==GUIDED_MEDIA ? BootMode.GUIDED : BootMode.SETUP));}catch(Exception e){WindowsDiagnostics.record(vm,"ISO import failed: "+message(e));ui(()->menu(message(e)));}});
     }
     private void ui(Runnable r){runOnUiThread(()->{if(!closing&&!isDestroyed())r.run();});}
     private void status(String s){ui(()->status.setText(s));}
@@ -277,6 +344,7 @@ public final class Windows11Activity extends Activity {
                 }, "Windows network").start();
             });
         }
+        button(keys,"Windows diagnostics",this::showDiagnostics);
         button(keys,"Close",this::onBackPressed);
         display.requestFocus();
         WindowsVm session=vm;
@@ -330,6 +398,7 @@ public final class Windows11Activity extends Activity {
                 ui(()->{guide=null;if(editionDialog!=null)editionDialog.dismiss();boot(BootMode.IMAGE_DRIVE);});
                 return;
             }
+            WindowsDiagnostics.record(session, result);
             String report=session.tail();
             String ending = report.endsWith(result) ? report : result + (report.isEmpty() ? "" : "\n" + report);
             ui(()->{guide=null;if(editionDialog!=null)editionDialog.dismiss();vm=new WindowsVm(this);menu(ending);});

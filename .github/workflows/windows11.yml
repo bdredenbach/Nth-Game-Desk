@@ -1,7 +1,7 @@
 name: Build Game Desk and boot Windows 11 ARM64 Setup
 on:
   push:
-    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install, test/windows11-guided-install]
+    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install, test/windows11-guided-install, test/windows11-diagnostics]
   workflow_dispatch:
 permissions:
   contents: read
@@ -93,6 +93,12 @@ jobs:
       - name: Verify startup test from the shelf without installation media
         if: github.ref_name == 'test/windows11-startup'
         run: python3 -u tools/windows11/verify_startup.py
+      - name: Export legacy guided logs after a cold relaunch
+        if: github.ref_name == 'test/windows11-diagnostics'
+        run: |
+          sudo apt-get install -y -qq mtools
+          adb install -r -g GameDesk.apk
+          python3 -u tools/windows11/verify_diagnostics.py legacy
       - name: Place genuine Microsoft evaluation media in Android Downloads
         run: |
           adb shell mkdir -p /sdcard/Download
@@ -102,6 +108,12 @@ jobs:
           sudo chmod 664 "$iso"
           sudo chown 1023:1023 "$iso"
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Windows11-arm64.iso
+      - name: Capture a Windows image tool error on the disposable guest and export it after closure
+        if: github.ref_name == 'test/windows11-diagnostics'
+        run: |
+          python3 -u tools/windows11/verify_guided_install.py choose
+          sudo python3 tools/windows11/verify_diagnostics.py inject "$RUNNER_TEMP/redroid-data"
+          python3 -u tools/windows11/verify_diagnostics.py error
       - name: Reach the license terms from the English (US) Setup shelf option
         if: github.ref_name == 'test/windows11-startup'
         env:

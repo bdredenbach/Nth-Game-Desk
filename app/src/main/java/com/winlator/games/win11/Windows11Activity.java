@@ -14,12 +14,16 @@ import com.winlator.games.win11.WindowsVm.BootMode;
 
 /** Full-system emulator on the dedicated Windows 11 disk. All guest files live outside Wine. */
 public final class Windows11Activity extends Activity {
-    private static final int MEDIA=11;
+    private static final int MEDIA=11, GUIDED_MEDIA=12;
     private static final String DOWNLOAD="https://www.microsoft.com/software-download/windows11arm64";
     private final ExecutorService worker=Executors.newSingleThreadExecutor();
     private WindowsVm vm;
     private VmScreen screen;
     private StartupTest startup;
+    private GuidedInstall guide;
+    private AlertDialog editionDialog;
+    private Button pickEdition;
+    private java.util.Map<Integer,String> choices;
     private boolean testing;
     private TextView status;
     private LinearLayout column;
@@ -48,6 +52,15 @@ public final class Windows11Activity extends Activity {
         text(column,"Windows 11",24);
         text(column,"ARM64 · 4 GiB memory · dedicated expanding 80 GiB drive",15);
         if(failure!=null){TextView detail=text(column,failure,15);detail.setTextIsSelectable(true);}
+        WindowsVm imageDrive=new WindowsVm(this,true);
+        if (imageDrive.disk.isFile() && imageDrive.installedMarker().isFile()) {
+            button(column,"Start Windows",()->boot(BootMode.IMAGE_DRIVE));
+        } else {
+            button(column,"Guided Windows install",()->{
+                if(vm.iso.isFile()) boot(BootMode.GUIDED);
+                else pick(GUIDED_MEDIA);
+            });
+        }
         button(column,"Run startup test",this::runStartupTest);
         if(startup.report.isFile())button(column,"Last startup test",this::showStartupReport);
         if(vm.iso.isFile()) {
@@ -109,16 +122,17 @@ public final class Windows11Activity extends Activity {
                 }).setNegativeButton("Close", null).show();
     }
 
-    private void pick(){
+    private void pick(){pick(MEDIA);}
+    private void pick(int request){
         Intent i=new Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE);
-        try{startActivityForResult(i,MEDIA);}catch(ActivityNotFoundException e){menu("Android’s document picker is unavailable.");}
+        try{startActivityForResult(i,request);}catch(ActivityNotFoundException e){menu("Android’s document picker is unavailable.");}
     }
     @Override protected void onActivityResult(int req,int result,Intent data){
         super.onActivityResult(req,result,data);
-        if(req!=MEDIA || result!=RESULT_OK || data==null || data.getData()==null)return;
+        if((req!=MEDIA && req!=GUIDED_MEDIA) || result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri uri=data.getData();busy=true;
         column=layout();setContentView(column);status=text(column,"Opening installation media…",18);
-        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(BootMode.SETUP));}catch(Exception e){ui(()->menu(message(e)));}});
+        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(req==GUIDED_MEDIA ? BootMode.GUIDED : BootMode.SETUP));}catch(Exception e){ui(()->menu(message(e)));}});
     }
     private void ui(Runnable r){runOnUiThread(()->{if(!closing&&!isDestroyed())r.run();});}
     private void status(String s){ui(()->status.setText(s));}
@@ -162,16 +176,67 @@ public final class Windows11Activity extends Activity {
                 .setPositiveButton("Start image installer", (dialog, which) -> boot(BootMode.IMAGE_INSTALL)).show();
     }
 
+    private void showEditions() {
+        GuidedInstall current=guide;
+        if (current==null || choices==null || editionDialog!=null) return;
+        Integer[] indices=choices.keySet().toArray(new Integer[0]);
+        if(indices.length==0) return;
+        String[] names=choices.values().toArray(new String[0]);
+        int[] selected={0};
+        long free=getNoBackupFilesDir().getUsableSpace()/(1024L*1024*1024);
+        LinearLayout header=layout();
+        text(header,"Install Windows",22);
+        text(header,"Choose the edition for your license. Game Desk will install it from your ISO onto its Windows drive and start it automatically. Your phone has "+free+" GiB free.",15);
+        AlertDialog dialog=new AlertDialog.Builder(this).setCustomTitle(header)
+                .setSingleChoiceItems(names,0,(d,i)->selected[0]=i)
+                .setNegativeButton("Back",null)
+                .setPositiveButton("Install",(d,w)->{
+                    pickEdition.setEnabled(false);
+                    status("Checking the selected edition…");
+                    int index=indices[selected[0]];
+                    new Thread(()->{
+                        try {current.select(index);}
+                        catch(IOException failure){ui(()->{if(guide==current){status(message(failure));pickEdition.setEnabled(true);}});}
+                    },"Windows edition selection").start();
+                }).create();
+        editionDialog=dialog;
+        dialog.setOnDismissListener(d->{if(editionDialog==dialog)editionDialog=null;});
+        dialog.show();
+    }
+
     private void boot(BootMode mode){
+        boolean guided = mode == BootMode.GUIDED;
         boolean imageInstall = mode == BootMode.IMAGE_INSTALL;
         boolean setup = mode != BootMode.DRIVE && mode != BootMode.IMAGE_DRIVE;
-        if (imageInstall || mode == BootMode.IMAGE_DRIVE) vm = new WindowsVm(this, true);
+        if (imageInstall || guided || mode == BootMode.IMAGE_DRIVE) vm = new WindowsVm(this, true);
         busy=true;column=layout();setContentView(column);status=text(column,"Starting Windows 11…",14);
         VmScreen display=new VmScreen(this);screen=display;column.addView(display,new LinearLayout.LayoutParams(-1,0,1));
         HorizontalScrollView keyBar=new HorizontalScrollView(this);column.addView(keyBar);
         LinearLayout keys=new LinearLayout(this);keyBar.addView(keys);
-        button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
-        button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
+        if (guided) {
+            display.setEnabled(false);
+            choices=null;
+            pickEdition=button(keys,"Choose edition",this::showEditions);
+            pickEdition.setVisibility(View.GONE);
+            guide=new GuidedInstall(vm,display,new GuidedInstall.Listener(){
+                public void status(String msg){ui(()->{
+                    if(guide==null)return;
+                    Windows11Activity.this.status.setText(msg);
+                    pickEdition.setVisibility(View.GONE);
+                    if(editionDialog!=null)editionDialog.dismiss();
+                });}
+                public void editions(java.util.Map<Integer,String> available){ui(()->{
+                    if(guide==null)return;
+                    choices=available;
+                    Windows11Activity.this.status.setText("Choose the edition of Windows to install.");
+                    pickEdition.setVisibility(View.VISIBLE);
+                    showEditions();
+                });}
+            });
+        } else {
+            button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
+            button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
+        }
         if (imageInstall) {
             WindowsVm imageSession = vm;
             Button installer = new Button(this);
@@ -192,7 +257,7 @@ public final class Windows11Activity extends Activity {
                             })
                     .setNegativeButton("Close", null).show());
         }
-        if (setup || mode == BootMode.IMAGE_DRIVE) {
+        if (!guided && (setup || mode == BootMode.IMAGE_DRIVE)) {
             Button toolsButton = new Button(this);
             toolsButton.setText("Setup tools"); toolsButton.setAllCaps(false); keys.addView(toolsButton);
             WindowsVm activeSession = vm;
@@ -215,8 +280,11 @@ public final class Windows11Activity extends Activity {
         button(keys,"Close",this::onBackPressed);
         display.requestFocus();
         WindowsVm session=vm;
+        GuidedInstall guidedSession=guide;
         worker.execute(()->{
             String result;
+            boolean startInstalled=false;
+            boolean displayOpened=false;
             try{
                 session.start(mode,this::status);
                 LocalSocket connection=null;
@@ -224,8 +292,10 @@ public final class Windows11Activity extends Activity {
                     try{connection=session.socket("screen.sock");break;}catch(IOException pending){SystemClock.sleep(100);}
                 }
                 if(connection==null)throw new IOException("Windows display did not open.");
+                displayOpened=true;
                 display.display(connection,()->{
-                    if (imageInstall) status("When Windows Setup appears, tap Image installer and open the command prompt.");
+                    if(guided){status("Opening the Windows installer. This can take several minutes…");guidedSession.start();}
+                    else if (imageInstall) status("When Windows Setup appears, tap Image installer and open the command prompt.");
                     else if (mode == BootMode.IMAGE_DRIVE) status("Windows image drive · offline");
                     else if (mode == BootMode.SETUP_US) status("Windows Setup · English (US) · offline");
                     else status(setup?"Windows Setup · offline · tap Network when you need a connection":"Windows 11");
@@ -242,10 +312,27 @@ public final class Windows11Activity extends Activity {
                     } catch (IOException ignored) { /* The error is also shown on the shelf. */ }
                 }
             }
-            finally{session.stop();}
+            finally{
+                if(guidedSession!=null)guidedSession.close();
+                if(guided && displayOpened && !closing) {
+                    try {
+                        String phase=GuidedInstall.stage(GuidedInstall.readLog(session.guideDisk()));
+                        if ((guidedSession.ready || phase.equals("@READY")) && session.awaitGuestShutdown()) {
+                            java.nio.file.Files.write(session.installedMarker().toPath(),new byte[]{1});
+                            startInstalled=true;
+                        }
+                    } catch(IOException ignored) { /* Keep the disk available for a manual boot. */ }
+                    catch(InterruptedException ended) {Thread.currentThread().interrupt();}
+                }
+                session.stop();
+            }
+            if(startInstalled){
+                ui(()->{guide=null;if(editionDialog!=null)editionDialog.dismiss();boot(BootMode.IMAGE_DRIVE);});
+                return;
+            }
             String report=session.tail();
             String ending = report.endsWith(result) ? report : result + (report.isEmpty() ? "" : "\n" + report);
-            ui(()->{vm=new WindowsVm(this);menu(ending);});
+            ui(()->{guide=null;if(editionDialog!=null)editionDialog.dismiss();vm=new WindowsVm(this);menu(ending);});
         });
     }
     @Override public void onBackPressed(){
@@ -255,7 +342,7 @@ public final class Windows11Activity extends Activity {
                 .setNegativeButton("Keep open",null).setPositiveButton("Close", (d,w)->finish()).show();
     }
     @Override protected void onDestroy(){
-        closing=true;if(screen!=null)screen.disconnect();
+        closing=true;if(guide!=null)guide.close();if(editionDialog!=null)editionDialog.dismiss();if(screen!=null)screen.disconnect();
         WindowsVm session=vm;new Thread(session::stop,"Windows VM stop").start();
         worker.shutdownNow();super.onDestroy();
     }

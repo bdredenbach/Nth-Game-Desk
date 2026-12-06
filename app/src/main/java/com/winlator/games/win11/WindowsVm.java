@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 import java.util.zip.*;
 
 final class WindowsVm {
-    enum BootMode { DRIVE, SETUP, SETUP_US, IMAGE_INSTALL, IMAGE_DRIVE }
+    enum BootMode { DRIVE, SETUP, SETUP_US, IMAGE_INSTALL, GUIDED, IMAGE_DRIVE }
     private static final long GIB = 1024L * 1024 * 1024;
     static final List<String> TPM_ARGS = Collections.unmodifiableList(Arrays.asList(
             "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate",
@@ -42,6 +42,9 @@ final class WindowsVm {
         iso = new File(base, "setup.iso");
         log = new File(home, "last-boot.txt");
     }
+
+    File guideDisk() { return new File(home,"guided-v1.img"); }
+    File installedMarker() { return new File(home,"guided-installed"); }
 
     void importIso(Uri uri, Consumer<String> status) throws IOException {
         Files.createDirectories(home.toPath());
@@ -195,7 +198,8 @@ final class WindowsVm {
 
     void start(BootMode mode, Consumer<String> status) throws IOException, InterruptedException {
         boolean setup = mode != BootMode.DRIVE && mode != BootMode.IMAGE_DRIVE;
-        boolean imageInstall = mode == BootMode.IMAGE_INSTALL;
+        boolean guided = mode == BootMode.GUIDED;
+        boolean imageInstall = mode == BootMode.IMAGE_INSTALL || guided;
         // Android can reclaim the UI process while its native guest is still shutting down.
         // A live monitor belongs to this app-private VM and its existing disk writer.
         if (new File(home, "monitor.sock").exists()) {
@@ -210,7 +214,7 @@ final class WindowsVm {
                         monitor.getOutputStream().write("info block\n".getBytes(StandardCharsets.US_ASCII));
                         String drives = readMonitorReply(monitor.getInputStream());
                         boolean matches = mode == BootMode.IMAGE_DRIVE ? !drives.contains("setup.iso")
-                                : drives.contains(imageInstall ? "image-tools-v2.img" : "setup-us-v1.img");
+                                : drives.contains(guided ? guideDisk().getName() : imageInstall ? "image-tools-v2.img" : "setup-us-v1.img");
                         if (!matches) throw new IOException("Close the other running Windows session before switching boot modes.");
                     }
                     reattached = true;
@@ -244,8 +248,8 @@ final class WindowsVm {
                 "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
         if (mode == BootMode.SETUP_US || imageInstall) {
             String asset = imageInstall ? "windows11/image-install.img" : "windows11/setup-us.img";
-            Path localeImage = new File(home, imageInstall ? "image-tools-v2.img" : "setup-us-v1.img").toPath();
-            if (!Files.isRegularFile(localeImage)) {
+            Path localeImage = (guided ? guideDisk() : new File(home, imageInstall ? "image-tools-v2.img" : "setup-us-v1.img")).toPath();
+            if (guided || !Files.isRegularFile(localeImage)) {
                 Path part = Files.createTempFile(home.toPath(), "setup-us-", ".part");
                 // Android packages .gz source assets under their decompressed names.
                 try (InputStream input = app.getAssets().open(asset)) {
@@ -256,7 +260,8 @@ final class WindowsVm {
                 }
             }
         }
-        if (imageInstall) Collections.addAll(args, "-drive", "if=none,id=helper,format=raw,file=image-tools-v2.img,readonly=on",
+        if (imageInstall) Collections.addAll(args, "-drive", "if=none,id=helper,format=raw,file="
+                + (guided ? guideDisk().getName()+",cache=writethrough" : "image-tools-v2.img,readonly=on"),
                 "-device", "usb-storage,id=image-tools,drive=helper,bus=usb.0,port=5,removable=on");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
@@ -364,6 +369,16 @@ final class WindowsVm {
     }
 
     boolean running() {return reattached || (machine != null && machine.isAlive());}
+    boolean awaitGuestShutdown() throws InterruptedException {
+        Process p=machine;
+        if (p!=null) return p.waitFor(60,java.util.concurrent.TimeUnit.SECONDS) && p.exitValue()==0;
+        if (!reattached) return false;
+        for (int i=0;i<120 && !closing;i++) {
+            try (LocalSocket active=socket("monitor.sock")) { Thread.sleep(500); }
+            catch(IOException stopped) { return true; }
+        }
+        return false;
+    }
     String exitDetail() {
         List<String> detail = new ArrayList<>();
         Process p = machine, helper = tpm;

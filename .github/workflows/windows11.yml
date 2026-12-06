@@ -1,7 +1,7 @@
 name: Build Game Desk and boot Windows 11 ARM64 Setup
 on:
   push:
-    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install]
+    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install, test/windows11-guided-install]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
   windows-setup:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 90
+    timeout-minutes: 115
     steps:
       - uses: actions/checkout@v4
         with:
@@ -152,6 +152,37 @@ jobs:
       - name: Boot Windows from the independent image drive
         if: github.ref_name == 'test/windows11-image-install'
         run: python3 -u tools/windows11/verify_image_install.py boot
+      - name: Open the guided installer and select the ISO through Android
+        if: github.ref_name == 'test/windows11-guided-install'
+        run: |
+          adb install -r -g GameDesk.apk
+          python3 -u tools/windows11/verify_guided_install.py choose
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-guided-install'
+        with:
+          name: guided-choose
+          path: evidence/
+          retention-days: 7
+      - name: Confirm the displayed edition and start installation
+        if: github.ref_name == 'test/windows11-guided-install'
+        run: |
+          python3 -u tools/windows11/verify_guided_install.py install
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-guided-install'
+        with:
+          name: guided-install
+          path: evidence/
+          retention-days: 7
+      - name: Automatically start Windows from the completed drive
+        if: github.ref_name == 'test/windows11-guided-install'
+        run: |
+          python3 -u tools/windows11/verify_guided_install.py boot
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-guided-install'
+        with:
+          name: guided-boot
+          path: evidence/
+          retention-days: 7
       - uses: actions/upload-artifact@v4
         if: always()
         with:

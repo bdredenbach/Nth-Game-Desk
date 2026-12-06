@@ -23,6 +23,26 @@ final class VmScreen extends View {
 
     VmScreen(Context app) {super(app);setFocusableInTouchMode(true);setBackgroundColor(0xff000000);}
 
+    static final int SETUP_WINDOW=1, PROMPT_WINDOW=2;
+    int setupWindow() {
+        synchronized(frameLock) {
+            if(frame==null) return 0;
+            int purple=0, paper=0, console=0;
+            for(int y=0;y<24;y++) for(int x=0;x<32;x++) {
+                int rgb=frame.getPixel((2*x+1)*width/64,(2*y+1)*height/48);
+                int red=Color.red(rgb), green=Color.green(rgb), blue=Color.blue(rgb);
+                if(red<55 && green<24 && blue>52 && blue<140) purple++;
+                if(red>228 && green>228 && blue>228) paper++;
+                if(red>=5 && red<=32 && Math.abs(red-green)<4 && Math.abs(green-blue)<4) console++;
+            }
+            // The Setup desktop surrounds both windows. Firmware and first boot have black backgrounds.
+            if(purple<10) return 0;
+            if(console>165) return PROMPT_WINDOW;
+            if(paper>185) return SETUP_WINDOW;
+            return 0;
+        }
+    }
+
     void disconnect() {
         LocalSocket s=connected;
         if (s!=null) try {s.close();} catch(IOException ignored) {}

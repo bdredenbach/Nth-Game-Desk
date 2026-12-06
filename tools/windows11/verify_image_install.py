@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 from PIL import Image
-from verify_setup import d, labels, out, vm
+from verify_setup import d, labels, out, vm, screen
 
 def tap(label):
     assert d.wait_for(lambda: d.tap(label), 60, 1), (label, labels())
@@ -30,6 +30,13 @@ def wait(tag, terms, seconds, every=4):
             last=text
         if 'press any key to boot from' in text: d.tap('Space')
         if any(s in text for s in terms):return text
+        if tag in ('winpe','prompt','first-boot'):
+            data, words = screen()
+            guest = ' '.join(w.lower() for w,_ in words)
+            if any(s in guest for s in terms):
+                (out/(tag+'.png')).write_bytes(data)
+                (out/(tag+'.txt')).write_text(guest)
+                return guest
         if any(s in text for s in ['image installation stopped','could not verify a blank','could not find a windows installation','required temporary drive letters']):
             raise AssertionError(text)
         time.sleep(every)
@@ -52,9 +59,9 @@ def run(stage):
         tap('Start image installer')
         assert d.wait_for(lambda:any('When Windows Setup appears' in x for x in labels()), 130, 1), labels()
         # Locate the WinPE desktop first. The Android status itself also says Windows Setup.
-        wait('winpe', ['microsoft','legal','support'], 440)
+        wait('winpe', ['windows 11 setup','microsoft','legal','support'], 440)
         image_tool('Open command prompt')
-        wait('prompt',['cmd.exe','sources>','sources >'],90)
+        wait('prompt',['cmd.exe','sources>','sources >','icrosoft windows [version'],90)
         image_tool('Run installer at prompt')
         wait('editions',['image index','index [1','index [l','index [i'],180)
         return

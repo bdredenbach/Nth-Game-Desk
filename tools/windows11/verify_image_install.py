@@ -30,7 +30,7 @@ def wait(tag, terms, seconds, every=4):
             last=text
         if 'press any key to boot from' in text: d.tap('Space')
         if any(s in text for s in terms):return text
-        if tag in ('winpe','prompt','first-boot'):
+        if tag in ('winpe','prompt','first-boot','image-ready','copying','oobe'):
             data, words = screen()
             guest = ' '.join(w.lower() for w,_ in words)
             if any(s in guest for s in terms):
@@ -72,8 +72,14 @@ def run(stage):
         tap('Install')
         wait('copying',['applying windows','applying image','windows image ready'],150)
         return
+    if stage=='progress':
+        time.sleep(270)
+        capture('progress')
+        blocks=d.shell('run-as',d.PKG,'du','-h',vm+'/image-install/windows.raw')
+        (out/'progress-disk.txt').write_text(blocks)
+        return
     if stage=='ready':
-        wait('image-ready',['windows image ready','image is already installed'],3000,15)
+        wait('image-ready',['image ready','image is already installed','boot image-installed windows','close this vm and choose'],3000,15)
         return
     if stage=='boot':
         d.shell('input','keyevent','4');tap('Close')
@@ -82,6 +88,11 @@ def run(stage):
         wait('first-boot',['country or region','getting ready','getting devices','just a moment','keyboard layout',
             'why did my pc restart','is this the right','getting things ready','please keep your computer on',
             'select your region','start over','select your country'],850)
+        return
+    if stage=='oobe':
+        wait('oobe',['country or region','keyboard layout','right country','select your region',
+              'select your country','connect you to a network','license agreement','license terms',
+              'right keyboard','second keyboard','let’s connect',"let's connect"],1100,12)
         return
     raise ValueError(stage)
 

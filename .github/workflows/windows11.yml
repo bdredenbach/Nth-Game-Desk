@@ -1,7 +1,7 @@
-name: Check WinPE initialization and deploy to a blank disposable Windows drive
+name: Verify classic Windows Setup from a running offline WinPE prompt
 on:
   push:
-    branches: [verify/windows11-winpe-image]
+    branches: [verify/windows11-legacy-setup]
   workflow_dispatch:
 permissions:
   contents: read
@@ -9,7 +9,7 @@ permissions:
 jobs:
   windows-setup:
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 85
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,18 +73,8 @@ jobs:
           adb shell run-as com.nthwinpc mkdir -p no_backup/windows11
           adb shell "cat /sdcard/Download/Windows11-arm64.iso | run-as com.nthwinpc sh -c 'cat > no_backup/windows11/setup.iso'"
           python3 -u tools/windows11/reach_winpe.py
-      - name: Gather WinPE state and apply the Microsoft image on the disposable drive
-        timeout-minutes: 8
-        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/image_trial.py "$RUNNER_TEMP/redroid-data" start
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: winpe-initial-state
-          path: evidence/
-          retention-days: 3
-      - name: Verify Windows image application, UEFI files and first boot
-        timeout-minutes: 65
-        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/image_trial.py "$RUNNER_TEMP/redroid-data" finish
+      - name: Launch the classic installer and verify that Windows responds
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/legacy_ui.py "$RUNNER_TEMP/redroid-data"
       - uses: actions/upload-artifact@v4
         if: always()
         with:

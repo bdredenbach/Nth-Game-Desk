@@ -245,13 +245,41 @@ final class WindowsVm {
                     Files.deleteIfExists(part);
                 }
             }
-            Collections.addAll(args, "-drive", "if=none,id=locale,format=raw,file=setup-us-v1.img,readonly=on",
-                    "-device", "usb-storage,id=locale-usb,drive=locale,bus=usb.0,port=5,removable=on");
-            Files.write(log.toPath(), "Setup language and keyboard: English (US)\n".getBytes(StandardCharsets.UTF_8),
-                    StandardOpenOption.APPEND);
         }
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
+        if (mode == BootMode.SETUP_US) attachSetupDefaults();
+    }
+
+    private void attachSetupDefaults() throws IOException, InterruptedException {
+        long deadline = SystemClock.elapsedRealtime() + 10000;
+        LocalSocket connected = null;
+        while (!closing && running() && SystemClock.elapsedRealtime() < deadline) {
+            try {
+                connected = socket("monitor.sock");
+                break;
+            } catch (IOException starting) {
+                Thread.sleep(50);
+            }
+        }
+        if (connected == null) throw new IOException("Windows could not attach the English Setup settings.");
+        try (LocalSocket monitor = connected) {
+            monitor.setSoTimeout(3500);
+            InputStream input = monitor.getInputStream();
+            readMonitorReply(input);
+            String[] commands = {
+                    "drive_add 0 if=none,id=locale,format=raw,file=setup-us-v1.img,readonly=on",
+                    "device_add usb-storage,id=locale-usb,drive=locale,bus=usb.0,port=5,removable=on"
+            };
+            for (String command : commands) {
+                monitor.getOutputStream().write((command + "\n").getBytes(StandardCharsets.US_ASCII));
+                String reply = readMonitorReply(input);
+                if (reply.contains("Error:") || reply.contains("could not") || reply.contains("Could not"))
+                    throw new IOException("Windows could not attach the English Setup settings.");
+            }
+        }
+        Files.write(log.toPath(), "Attached Setup language and keyboard: English (US)\n".getBytes(StandardCharsets.UTF_8),
+                StandardOpenOption.APPEND);
     }
 
     void awaitTpm(File directory, Process helper) throws IOException, InterruptedException {

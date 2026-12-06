@@ -1,8 +1,11 @@
 import time
 from verify_setup import d, labels, out, screen, vm
 d.home()
-assert d.wait_for(lambda:d.tap('Windows 11'),120,1),labels()
-assert d.wait_for(lambda:d.tap('Start Setup with English (US)'),90,1),labels()
+def enter_setup():
+    if d.tap('Start Setup with English (US)'): return True
+    if 'PC games' in labels(): d.tap('Windows 11')
+    return False
+assert d.wait_for(enter_setup,240,1),labels()
 assert d.wait_for(lambda:'Windows Setup · English (US) · offline' in labels(),120,1),labels()
 last=None
 end=time.monotonic()+420

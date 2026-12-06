@@ -194,6 +194,38 @@ jobs:
       - name: Require an interactive Windows desktop
         if: github.ref_name == 'test/windows11-desktop'
         run: test -s evidence/desktop-verified.txt
+      - name: Test extracting the installed drive after a clean shutdown
+        if: github.ref_name == 'test/windows11-desktop'
+        run: |
+          sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 - <<'PY'
+          import sys
+          import time
+          from pathlib import Path
+          import subprocess
+          import tempfile
+
+          sys.path.insert(0, 'tools/windows11/desktop')
+          from trial import home, live, monitor
+
+          assert live(), 'The verified guest stopped before shutdown could be requested'
+          try:
+              monitor('system_powerdown')
+          except EOFError:
+              pass
+          deadline = time.monotonic() + 300
+          while live():
+              if time.monotonic() >= deadline:
+                  raise SystemExit('The guest did not shut down within five minutes')
+              time.sleep(5)
+          source = home / 'windows.raw'
+          with tempfile.TemporaryDirectory() as directory:
+              extracted = Path(directory) / 'windows.raw'
+              subprocess.run(['cp', '--sparse=always', source, extracted], check=True)
+              subprocess.run(['cmp', source, extracted], check=True)
+              Path('evidence/drive-extraction.txt').write_text(
+                  f'Extracted a matching sparse drive on the runner ({extracted.stat().st_size} logical bytes).\n'
+              )
+          PY
       - name: Capture a Windows image tool error on the disposable guest and export it after closure
         if: github.ref_name == 'test/windows11-diagnostics'
         run: |

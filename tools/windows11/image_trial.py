@@ -43,29 +43,31 @@ def snap(label):
 # Diagnostic-only removable media on this disposable runner, never the system disk.
 import shutil
 img=Path.cwd()/'nth-diagnostics.img'
-with img.open('wb') as f:f.truncate(32*1024*1024)
-sp.run(['mkfs.fat','-n','NTHLOGS',str(img)],check=True)
-# This private VM started with a new sparse Windows target and the evaluation ISO.
-target=Path('windows.raw')
-with target.open('rb') as f:
-    if target.stat().st_size != 80*1024**3 or any(f.read(2*1024**2)):
-        raise RuntimeError('Expected a new blank virtual disk on the disposable runner.')
-batch=out/'collect.cmd'
-src=Path(os.environ['GITHUB_WORKSPACE'])/'tools/windows11/image-test.cmd'
-batch.write_bytes(src.read_text().replace('\r\n','\n').replace('\n','\r\n').encode('ascii'))
-sp.run(['mcopy','-i',str(img),str(batch),'::collect.cmd'],check=True)
-ref=os.stat('windows.raw')
-os.chown(img,ref.st_uid,ref.st_gid);os.chmod(img,0o600)
-print(hmp('drive_add 0 if=none,id=probe,file=nth-diagnostics.img,format=raw,cache=writethrough'),flush=True)
-print(hmp('device_add usb-storage,id=probeusb,drive=probe,bus=usb.0,port=6,removable=on'),flush=True)
-time.sleep(8)
-current=snap('before-collector')
-if 'notepad' in current and (' - notepad' in current or 'file edit' in current or 'setupact -' in current or 'setupact.log -' in current):
-    key('alt-f4');time.sleep(4)
-current=snap('before-collector-prompt')
-if 'cmd.exe' not in current and 'sources>' not in current:
-    key('shift-f10');time.sleep(6)
-enter(r'for %d in (c d e f g h i) do @if exist %d:\collect.cmd call %d:\collect.cmd')
+early = len(sys.argv) > 2 and sys.argv[2] == 'start'
+if early:
+    with img.open('wb') as f:f.truncate(32*1024*1024)
+    sp.run(['mkfs.fat','-n','NTHLOGS',str(img)],check=True)
+    # This private VM started with a new sparse Windows target and the evaluation ISO.
+    target=Path('windows.raw')
+    with target.open('rb') as f:
+        if target.stat().st_size != 80*1024**3 or any(f.read(2*1024**2)):
+            raise RuntimeError('Expected a new blank virtual disk on the disposable runner.')
+    batch=out/'collect.cmd'
+    src=Path(os.environ['GITHUB_WORKSPACE'])/'tools/windows11/image-test.cmd'
+    batch.write_bytes(src.read_text().replace('\r\n','\n').replace('\n','\r\n').encode('ascii'))
+    sp.run(['mcopy','-i',str(img),str(batch),'::collect.cmd'],check=True)
+    ref=os.stat('windows.raw')
+    os.chown(img,ref.st_uid,ref.st_gid);os.chmod(img,0o600)
+    print(hmp('drive_add 0 if=none,id=probe,file=nth-diagnostics.img,format=raw,cache=writethrough'),flush=True)
+    print(hmp('device_add usb-storage,id=probeusb,drive=probe,bus=usb.0,port=6,removable=on'),flush=True)
+    time.sleep(8)
+    current=snap('before-collector')
+    if 'notepad' in current and (' - notepad' in current or 'file edit' in current or 'setupact -' in current or 'setupact.log -' in current):
+        key('alt-f4');time.sleep(4)
+    current=snap('before-collector-prompt')
+    if 'cmd.exe' not in current and 'sources>' not in current:
+        key('shift-f10');time.sleep(6)
+    enter(r'for %d in (c d e f g h i) do @if exist %d:\collect.cmd call %d:\collect.cmd')
 last=None
 for _ in range(440):
     time.sleep(7)
@@ -73,12 +75,16 @@ for _ in range(440):
     if lines and lines!=last:
         print('Windows PE:',lines,flush=True);last=lines
     if sp.run(['mdir','-i',str(img),'::done.txt'],capture_output=True).returncode==0:break
+    if early and 'PARTITIONS_READY' in lines:break
 snap('deployment-console')
 sp.run(['mcopy','-o','-i',str(img),'::*.txt',str(out)+'/'],capture_output=True)
 for name in ('names.txt','wpeinit.txt','disk-info.txt','disk-create.txt','image-info.txt','apply.txt','boot-files.txt','status.txt'):
     f=out/name
     if f.is_file():
         b=f.read_bytes();print(name,b.decode('utf-16' if b.startswith((b'\xff\xfe',b'\xfe\xff')) else 'utf-8',errors='replace')[-2500:],flush=True)
+if early:
+    if (out/'done.txt').exists() and 'FAILED' in (out/'done.txt').read_text():raise AssertionError('Initial guest checks failed')
+    sys.exit(0)
 done=out/'done.txt'
 assert done.is_file() and done.read_text().strip()=='OK', 'Inspect the last stage and the retained guest logs.'
 # Power down, then boot the same verified disposable disk using the public drive button.

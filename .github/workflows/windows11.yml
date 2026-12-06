@@ -74,8 +74,17 @@ jobs:
           adb shell "cat /sdcard/Download/Windows11-arm64.iso | run-as com.nthwinpc sh -c 'cat > no_backup/windows11/setup.iso'"
           python3 -u tools/windows11/reach_winpe.py
       - name: Gather WinPE state and apply the Microsoft image on the disposable drive
-        timeout-minutes: 60
-        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/image_trial.py "$RUNNER_TEMP/redroid-data"
+        timeout-minutes: 8
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/image_trial.py "$RUNNER_TEMP/redroid-data" start
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: winpe-initial-state
+          path: evidence/
+          retention-days: 3
+      - name: Verify Windows image application, UEFI files and first boot
+        timeout-minutes: 65
+        run: sudo --preserve-env=ANDROID_SERIAL,GITHUB_WORKSPACE env ADB_SERVER_SOCKET=tcp:localhost:5037 python3 -u tools/windows11/image_trial.py "$RUNNER_TEMP/redroid-data" finish
       - uses: actions/upload-artifact@v4
         if: always()
         with:

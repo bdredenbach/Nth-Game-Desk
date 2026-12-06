@@ -213,15 +213,15 @@ final class WindowsVm {
         status.accept("Preparing the Windows 11 drive…");
         prepare();
         if (closing) throw new InterruptedIOException();
-        Files.write(log.toPath(), ("Windows 11 ARM64 · QEMU software CPU · 4 GiB RAM · 80 GiB disk\n"
+        Files.write(log.toPath(), ("Windows 11 ARM64 · QEMU Cortex-A710 · 2 cores · 4 GiB RAM · 80 GiB disk\n"
                 + (setup ? "Starting installation media\n" : "Starting installed Windows\n")).getBytes(StandardCharsets.UTF_8));
         for (String name:new String[]{"screen.sock","monitor.sock","tpm.sock"}) Files.deleteIfExists(new File(home,name).toPath());
         status.accept("Starting the virtual TPM…");
         Process security = launch("libwin11tpm.so", TPM_ARGS, true);
         awaitTpm(home, security);
         List<String> args=new ArrayList<>(Arrays.asList("-no-user-config","-nodefaults","-name","Nth-Windows-11",
-                "-machine","virt,acpi=on,gic-version=3","-accel","tcg,thread=multi,split-wx=on,tb-size=128",
-                "-cpu","neoverse-n1","-smp","4","-m","4096","-L",new File(runtime,"share").getPath(),
+                "-machine","virt,acpi=on,gic-version=3","-accel","tcg,thread=single,split-wx=on,tb-size=128",
+                "-cpu","cortex-a710","-smp","2,sockets=1,cores=2,threads=1","-m","4096","-L",new File(runtime,"share").getPath(),
                 "-drive","if=pflash,format=raw,unit=0,readonly=on,file="+new File(runtime,"uefi.fd").getPath(),
                 "-drive","if=pflash,format=raw,unit=1,file=nvram.fd","-device","ramfb",
                 "-device","qemu-xhci,id=usb,p2=8,p3=8","-device","usb-kbd,bus=usb.0","-device","usb-tablet,bus=usb.0",

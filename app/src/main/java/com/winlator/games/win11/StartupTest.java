@@ -76,8 +76,8 @@ final class StartupTest {
                 status.accept(stage);
                 line(log, stage + " · 1 CPU · 128 MiB · no ISO, disk or TPM");
                 List<String> paused = Arrays.asList("-S", "-no-user-config", "-nodefaults",
-                        "-machine", "virt,gic-version=3", "-accel", "tcg,thread=multi,split-wx=on,tb-size=16",
-                        "-cpu", "neoverse-n1", "-smp", "1", "-m", "128",
+                        "-machine", "virt,gic-version=3", "-accel", "tcg,thread=single,split-wx=on,tb-size=16",
+                        "-cpu", "cortex-a710", "-smp", "1", "-m", "128",
                         "-L", new File(vm.runtime, "share").getPath(), "-device", "ramfb", "-nic", "none",
                         "-monitor", "unix:monitor.sock,server=on,wait=off", "-vnc", "unix:screen.sock");
                 engine = start(paused, work, output);

@@ -42,8 +42,13 @@ def image_tool(label):
 def run(stage):
     if stage=='open':
         d.home()
-        tap('Windows 11')
-        tap('Install Windows from image')
+        def enter_image_shelf():
+            if d.tap('Install Windows from image'):
+                return True
+            if 'PC games' in labels():
+                d.tap('Windows 11')
+            return False
+        assert d.wait_for(enter_image_shelf,240,1),labels()
         tap('Start image installer')
         assert d.wait_for(lambda:any('When Windows Setup appears' in x for x in labels()), 130, 1), labels()
         # Locate the WinPE desktop first. The Android status itself also says Windows Setup.

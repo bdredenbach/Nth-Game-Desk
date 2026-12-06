@@ -53,7 +53,10 @@ public final class Windows11Activity extends Activity {
         if(vm.iso.isFile()) {
             button(column,"Start Windows Setup",()->boot(BootMode.SETUP));
             button(column,"Start Setup with English (US)",()->boot(BootMode.SETUP_US));
+            button(column,"Install Windows from image",this::showImageInstall);
         }
+        if(new WindowsVm(this, true).disk.isFile())
+            button(column,"Boot image-installed Windows",()->boot(BootMode.IMAGE_DRIVE));
         if(vm.disk.isFile())button(column,"Boot Windows drive",()->boot(BootMode.DRIVE));
         button(column,vm.iso.isFile()?"Choose another ARM64 ISO":"Choose ARM64 ISO",this::pick);
         button(column,"Get ISO from Microsoft",()->{
@@ -150,15 +153,46 @@ public final class Windows11Activity extends Activity {
         }, "Windows Setup keyboard").start();
     }
 
+    private void showImageInstall() {
+        long freeGiB = getNoBackupFilesDir().getUsableSpace() / (1024L * 1024 * 1024);
+        new AlertDialog.Builder(this).setTitle("Install Windows from image")
+                .setMessage("Use the imported ISO and a separate expanding 80 GiB drive. Android currently has "
+                        + freeGiB + " GiB free. You will choose the Windows edition and confirm before files are applied.")
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Start image installer", (dialog, which) -> boot(BootMode.IMAGE_INSTALL)).show();
+    }
+
     private void boot(BootMode mode){
-        boolean setup = mode != BootMode.DRIVE;
+        boolean imageInstall = mode == BootMode.IMAGE_INSTALL;
+        boolean setup = mode != BootMode.DRIVE && mode != BootMode.IMAGE_DRIVE;
+        if (imageInstall || mode == BootMode.IMAGE_DRIVE) vm = new WindowsVm(this, true);
         busy=true;column=layout();setContentView(column);status=text(column,"Starting Windows 11…",14);
         VmScreen display=new VmScreen(this);screen=display;column.addView(display,new LinearLayout.LayoutParams(-1,0,1));
         HorizontalScrollView keyBar=new HorizontalScrollView(this);column.addView(keyBar);
         LinearLayout keys=new LinearLayout(this);keyBar.addView(keys);
         button(keys,"Space",()->display.stroke(32));button(keys,"Enter",()->display.stroke(0xff0d));
         button(keys,"Keyboard",()->{display.requestFocus();getSystemService(InputMethodManager.class).showSoftInput(display,InputMethodManager.SHOW_IMPLICIT);});
-        if (setup) {
+        if (imageInstall) {
+            WindowsVm imageSession = vm;
+            Button installer = new Button(this);
+            installer.setText("Image installer"); installer.setAllCaps(false); keys.addView(installer);
+            installer.setOnClickListener(v -> new AlertDialog.Builder(this).setTitle("Windows image installer")
+                    .setItems(new String[]{"Open command prompt", "Run installer at prompt", "Confirm selected edition"},
+                            (dialog, choice) -> {
+                                if (choice == 2) {
+                                    new AlertDialog.Builder(this).setTitle("Install the selected Windows edition?")
+                                            .setMessage("Continue when the Windows prompt asks you to type INSTALL. Files will be written to the separate image-install drive.")
+                                            .setNegativeButton("Cancel", null)
+                                            .setPositiveButton("Install", (d, w) ->
+                                                    runSetupTool(installer, imageSession, new String[]{"install"}, true)).show();
+                                } else {
+                                    runSetupTool(installer, imageSession, choice == 0 ? new String[]{"shift-f10"}
+                                            : SetupKeys.IMAGE_INSTALL, choice == 1);
+                                }
+                            })
+                    .setNegativeButton("Close", null).show());
+        }
+        if (setup || mode == BootMode.IMAGE_DRIVE) {
             Button toolsButton = new Button(this);
             toolsButton.setText("Setup tools"); toolsButton.setAllCaps(false); keys.addView(toolsButton);
             WindowsVm activeSession = vm;
@@ -191,7 +225,9 @@ public final class Windows11Activity extends Activity {
                 }
                 if(connection==null)throw new IOException("Windows display did not open.");
                 display.display(connection,()->{
-                    if (mode == BootMode.SETUP_US) status("Windows Setup · English (US) · offline");
+                    if (imageInstall) status("When Windows Setup appears, tap Image installer and open the command prompt.");
+                    else if (mode == BootMode.IMAGE_DRIVE) status("Windows image drive · offline");
+                    else if (mode == BootMode.SETUP_US) status("Windows Setup · English (US) · offline");
                     else status(setup?"Windows Setup · offline · tap Network when you need a connection":"Windows 11");
                     if(setup) session.bootFromSelectedMedia(display);
                 });

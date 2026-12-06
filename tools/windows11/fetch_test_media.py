@@ -1,5 +1,6 @@
 """Fetch and verify Microsoft's public ARM64 evaluation ISO for the device test."""
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
 import hashlib, os, sys, time
 from urllib.request import Request, urlopen
 from pathlib import Path
@@ -22,7 +23,7 @@ with open(temp,'w+b') as f:
                     data=resp.read()
                 if len(data)!=end-pos+1 or os.pwrite(f.fileno(),data,pos)!=len(data):raise IOError('Incomplete range')
                 return
-            except OSError:
+            except (OSError, IncompleteRead):
                 if attempt==2:raise
                 time.sleep(2+2*attempt)
     with ThreadPoolExecutor(8) as pool:

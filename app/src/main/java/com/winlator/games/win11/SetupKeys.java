@@ -10,6 +10,9 @@ import java.nio.charset.StandardCharsets;
 
 /** Fixed Windows PE actions, sent through the VM's local keyboard monitor. */
 final class SetupKeys {
+    static final String[] IMAGE_INSTALL = {
+            "for %d in (c d e f g h i j k l m n o p q r s t u v w y z) do @if exist %d:\\nthimage.cmd call %d:\\nthimage.cmd"
+    };
     static final String[] LOG = {
             "set nthlog=",
             "for /r x:\\ %f in (setupact*.log) do @set \"nthlog=%f\"",

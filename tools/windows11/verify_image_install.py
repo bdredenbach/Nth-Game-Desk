@@ -1,0 +1,78 @@
+"""Exercise the image installer and first disk boot in the disposable ARM64 Android guest."""
+import io
+import subprocess
+import sys
+import time
+from PIL import Image
+from verify_setup import d, labels, out, vm
+
+def tap(label):
+    assert d.wait_for(lambda: d.tap(label), 60, 1), (label, labels())
+
+def capture(tag):
+    data = d.adb('exec-out', 'screencap', '-p')
+    (out/(tag+'.png')).write_bytes(data)
+    img = Image.open(io.BytesIO(data)).convert('RGB')
+    buf=io.BytesIO()
+    img.resize((img.width*2,img.height*2)).save(buf,format='PNG')
+    result = subprocess.run(['tesseract','stdin','stdout','--psm','6'],input=buf.getvalue(),capture_output=True)
+    text=result.stdout.decode(errors='replace').lower()
+    (out/(tag+'.txt')).write_text(text)
+    return ' '.join(text.split())
+
+def wait(tag, terms, seconds, every=4):
+    end=time.monotonic()+seconds
+    last=None
+    while time.monotonic()<end:
+        text=capture(tag)
+        if text!=last:
+            print(tag, text[-640:],flush=True)
+            last=text
+        if 'press any key to boot from' in text: d.tap('Space')
+        if any(s in text for s in terms):return text
+        if any(s in text for s in ['image installation stopped','could not verify a blank','could not find a windows installation','required temporary drive letters']):
+            raise AssertionError(text)
+        time.sleep(every)
+    raise AssertionError((tag,last))
+
+def image_tool(label):
+    tap('Image installer')
+    tap(label)
+
+def run(stage):
+    if stage=='open':
+        d.home()
+        tap('Windows 11')
+        tap('Install Windows from image')
+        tap('Start image installer')
+        assert d.wait_for(lambda:any('When Windows Setup appears' in x for x in labels()), 130, 1), labels()
+        # Locate the WinPE desktop first. The Android status itself also says Windows Setup.
+        wait('winpe', ['microsoft','legal','support'], 440)
+        image_tool('Open command prompt')
+        wait('prompt',['cmd.exe','sources>','sources >'],90)
+        image_tool('Run installer at prompt')
+        wait('editions',['image index','index [1','index [l','index [i'],180)
+        return
+    if stage=='apply':
+        tap('Enter')
+        wait('confirm',['to continue','type install and','press enter to'],130)
+        image_tool('Confirm selected edition')
+        tap('Install')
+        text=wait('copying',['applying windows','applying image','windows image ready'],120)
+        if 'windows image ready' not in text:
+            wait('image-ready',['windows image ready','image is already installed'],3000,15)
+        return
+    if stage=='boot':
+        tap('Close');tap('Close')
+        time.sleep(4)
+        d.home();tap('Windows 11');tap('Boot image-installed Windows')
+        wait('first-boot',['country or region','getting ready','getting devices','just a moment','keyboard layout',
+            'why did my pc restart','is this the right','getting things ready','please keep your computer on',
+            'select your region','start over','select your country'],850)
+        return
+    raise ValueError(stage)
+
+if __name__=='__main__':
+    try: run(sys.argv[1])
+    finally:
+        (out/('image-'+sys.argv[1]+'-boot.txt')).write_text(d.shell('run-as',d.PKG,'cat',vm+'/image-install/last-boot.txt'))

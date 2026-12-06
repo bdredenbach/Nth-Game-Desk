@@ -1,7 +1,7 @@
 name: Build Game Desk and boot Windows 11 ARM64 Setup
 on:
   push:
-    branches: [test/windows11-drive, test/windows11-startup]
+    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
   windows-setup:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 36
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,16 +108,35 @@ jobs:
           SETUP_US: 1
         run: python3 -u tools/windows11/verify_setup.py
       - name: Open the Windows language page from the shelf
-        if: github.ref_name != 'test/windows11-startup'
+        if: github.ref_name == 'test/windows11-drive'
         env:
           STOP_AT_LANGUAGE: 1
         run: python3 -u tools/windows11/verify_setup.py
       - name: Tap Next and verify the Windows keyboard settings page
-        if: github.ref_name != 'test/windows11-startup'
+        if: github.ref_name == 'test/windows11-drive'
         run: python3 -u tools/windows11/verify_touch.py
       - name: Read the Windows Setup activity log using the toolbar
         if: github.ref_name == 'test/windows11-startup'
         run: python3 -u tools/windows11/verify_setup_tools.py
+      - name: Open the image installer and list editions from an already imported ISO
+        if: github.ref_name == 'test/windows11-image-install'
+        run: |
+          adb install -r -g GameDesk.apk
+          adb shell run-as com.nthwinpc mkdir -p no_backup/windows11
+          adb shell "cat /sdcard/Download/Windows11-arm64.iso | run-as com.nthwinpc sh -c 'cat > no_backup/windows11/setup.iso'"
+          python3 -u tools/windows11/verify_image_install.py open
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-image-install'
+        with:
+          name: windows-image-editions
+          path: evidence/
+          retention-days: 7
+      - name: Apply the selected edition and build the EFI boot files on an isolated disk
+        if: github.ref_name == 'test/windows11-image-install'
+        run: python3 -u tools/windows11/verify_image_install.py apply
+      - name: Boot Windows from the independent image drive
+        if: github.ref_name == 'test/windows11-image-install'
+        run: python3 -u tools/windows11/verify_image_install.py boot
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -15,7 +15,7 @@ import java.util.function.Consumer;
 import java.util.zip.*;
 
 final class WindowsVm {
-    enum BootMode { DRIVE, SETUP, SETUP_US }
+    enum BootMode { DRIVE, SETUP, SETUP_US, IMAGE_INSTALL, IMAGE_DRIVE }
     private static final long GIB = 1024L * 1024 * 1024;
     static final List<String> TPM_ARGS = Collections.unmodifiableList(Arrays.asList(
             "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate",
@@ -30,11 +30,16 @@ final class WindowsVm {
     private volatile boolean reattached;
 
     WindowsVm(Context app) {
+        this(app, false);
+    }
+
+    WindowsVm(Context app, boolean imageDrive) {
         this.app = app.getApplicationContext();
-        home = new File(app.getNoBackupFilesDir(), "windows11");
-        runtime = new File(home, "engine-4");
+        File base = new File(app.getNoBackupFilesDir(), "windows11");
+        home = imageDrive ? new File(base, "image-install") : base;
+        runtime = new File(base, "engine-4");
         disk = new File(home, "windows.raw");
-        iso = new File(home, "setup.iso");
+        iso = new File(base, "setup.iso");
         log = new File(home, "last-boot.txt");
     }
 
@@ -141,6 +146,7 @@ final class WindowsVm {
 
     private void prepare() throws IOException {
         prepareRuntime();
+        Files.createDirectories(home.toPath());
         File vars=new File(home,"nvram.fd");
         if (!vars.exists()) {
             Path part=new File(home,"nvram.part").toPath();
@@ -188,7 +194,8 @@ final class WindowsVm {
     }
 
     void start(BootMode mode, Consumer<String> status) throws IOException, InterruptedException {
-        boolean setup = mode != BootMode.DRIVE;
+        boolean setup = mode != BootMode.DRIVE && mode != BootMode.IMAGE_DRIVE;
+        boolean imageInstall = mode == BootMode.IMAGE_INSTALL;
         // Android can reclaim the UI process while its native guest is still shutting down.
         // A live monitor belongs to this app-private VM and its existing disk writer.
         if (new File(home, "monitor.sock").exists()) {
@@ -197,12 +204,14 @@ final class WindowsVm {
             catch (IOException staleSocket) { /* The previous process has exited. */ }
             if (active != null) {
                 try (LocalSocket monitor = active) {
-                    if (mode == BootMode.SETUP_US) {
+                    if (mode == BootMode.SETUP_US || imageInstall || mode == BootMode.IMAGE_DRIVE) {
                         monitor.setSoTimeout(3500);
                         readMonitorReply(monitor.getInputStream());
                         monitor.getOutputStream().write("info block\n".getBytes(StandardCharsets.US_ASCII));
-                        if (!readMonitorReply(monitor.getInputStream()).contains("setup-us-v1.img"))
-                            throw new IOException("Open the running Windows session and close it before starting Setup with English (US).");
+                        String drives = readMonitorReply(monitor.getInputStream());
+                        boolean matches = mode == BootMode.IMAGE_DRIVE ? !drives.contains("setup.iso")
+                                : drives.contains(imageInstall ? "image-tools-v1.img" : "setup-us-v1.img");
+                        if (!matches) throw new IOException("Close the other running Windows session before switching boot modes.");
                     }
                     reattached = true;
                     status.accept("Reconnecting to the running Windows 11 drive…");
@@ -230,15 +239,16 @@ final class WindowsVm {
                 "-netdev","user,id=net",
                 "-vnc","unix:screen.sock","-monitor","unix:monitor.sock,server=on,wait=off","-serial","file:firmware.log"));
         args.addAll(TPM_DEVICE);
-        if (!setup) Collections.addAll(args,"-device","usb-net,id=windows-net,netdev=net,bus=usb.0,port=4");
-        if (setup) Collections.addAll(args,"-drive","if=none,id=media,media=cdrom,format=raw,readonly=on,file=setup.iso",
+        if (mode == BootMode.DRIVE) Collections.addAll(args,"-device","usb-net,id=windows-net,netdev=net,bus=usb.0,port=4");
+        if (setup) Collections.addAll(args,"-drive","if=none,id=media,media=cdrom,format=raw,readonly=on,file=" + iso.getAbsolutePath(),
                 "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
-        if (mode == BootMode.SETUP_US) {
-            Path localeImage = new File(home, "setup-us-v1.img").toPath();
+        if (mode == BootMode.SETUP_US || imageInstall) {
+            String asset = imageInstall ? "windows11/image-install.img" : "windows11/setup-us.img";
+            Path localeImage = new File(home, imageInstall ? "image-tools-v1.img" : "setup-us-v1.img").toPath();
             if (!Files.isRegularFile(localeImage)) {
                 Path part = Files.createTempFile(home.toPath(), "setup-us-", ".part");
                 // Android packages .gz source assets under their decompressed names.
-                try (InputStream input = app.getAssets().open("windows11/setup-us.img")) {
+                try (InputStream input = app.getAssets().open(asset)) {
                     Files.copy(input, part, StandardCopyOption.REPLACE_EXISTING);
                     Files.move(part, localeImage, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } finally {
@@ -246,6 +256,8 @@ final class WindowsVm {
                 }
             }
         }
+        if (imageInstall) Collections.addAll(args, "-drive", "if=none,id=helper,format=raw,file=image-tools-v1.img,readonly=on",
+                "-device", "usb-storage,id=image-tools,drive=helper,bus=usb.0,port=5,removable=on");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
         if (mode == BootMode.SETUP_US) attachSetupDefaults();

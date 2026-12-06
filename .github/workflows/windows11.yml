@@ -1,7 +1,7 @@
 name: Build Game Desk and boot Windows 11 ARM64 Setup
 on:
   push:
-    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install, test/windows11-guided-install, test/windows11-diagnostics]
+    branches: [test/windows11-drive, test/windows11-startup, test/windows11-image-install, test/windows11-guided-install, test/windows11-diagnostics, test/windows11-desktop]
   workflow_dispatch:
 permissions:
   contents: read
@@ -43,7 +43,7 @@ jobs:
   windows-setup:
     needs: build
     runs-on: ubuntu-24.04-arm
-    timeout-minutes: 115
+    timeout-minutes: ${{ github.ref_name == 'test/windows11-desktop' && 200 || 115 }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -108,6 +108,83 @@ jobs:
           sudo chmod 664 "$iso"
           sudo chown 1023:1023 "$iso"
           adb shell am broadcast -a android.intent.action.MEDIA_SCANNER_SCAN_FILE -d file:///sdcard/Download/Windows11-arm64.iso
+      - name: Apply Microsoft's ARM64 image to a fresh test drive
+        if: github.ref_name == 'test/windows11-desktop'
+        run: |
+          sudo apt-get install -y -qq wimtools ntfs-3g gdisk dosfstools mtools
+          adb install -r -g GameDesk.apk
+          adb shell run-as com.nthwinpc mkdir -p no_backup/windows11/image-install
+          iso="$RUNNER_TEMP/redroid-data/media/0/Download/Windows11-arm64.iso"
+          root="$RUNNER_TEMP/redroid-data/data/com.nthwinpc/no_backup/windows11"
+          if ! sudo test -d "$root/image-install"; then root="$RUNNER_TEMP/redroid-data/user/0/com.nthwinpc/no_backup/windows11"; fi
+          sudo cp --reflink=auto "$iso" "$root/setup.iso"
+          sudo chown --reference="$root" "$root/setup.iso"
+          sudo bash tools/windows11/desktop/prepare.sh "$root/image-install" "$iso"
+      - name: Install the guest EFI boot files with Windows PE
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py efi
+      - name: Boot the prepared disk in Game Desk with the ISO disconnected
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py boot
+      - name: Observe first sign-in and test the interactive desktop (1)
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py observe 480
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'test/windows11-desktop' && always()
+        with:
+          name: desktop-observation-1
+          path: |
+            evidence/current.png
+            evidence/timeline.txt
+            evidence/desktop-verified.txt
+            evidence/windows-desktop-android.png
+            evidence/windows-version-android.png
+          retention-days: 3
+      - name: Observe first sign-in and test the interactive desktop (2)
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py observe 1100
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'test/windows11-desktop' && always()
+        with:
+          name: desktop-observation-2
+          path: |
+            evidence/current.png
+            evidence/timeline.txt
+            evidence/desktop-verified.txt
+            evidence/windows-desktop-android.png
+            evidence/windows-version-android.png
+          retention-days: 3
+      - name: Observe first sign-in and test the interactive desktop (3)
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py observe 2300
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'test/windows11-desktop' && always()
+        with:
+          name: desktop-observation-3
+          path: |
+            evidence/current.png
+            evidence/timeline.txt
+            evidence/desktop-verified.txt
+            evidence/windows-desktop-android.png
+            evidence/windows-version-android.png
+          retention-days: 3
+      - name: Observe first sign-in and test the interactive desktop (4)
+        if: github.ref_name == 'test/windows11-desktop'
+        run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py observe 3000
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'test/windows11-desktop' && always()
+        with:
+          name: desktop-observation-4
+          path: |
+            evidence/current.png
+            evidence/timeline.txt
+            evidence/desktop-verified.txt
+            evidence/windows-desktop-android.png
+            evidence/windows-version-android.png
+          retention-days: 3
+      - name: Require an interactive Windows desktop
+        if: github.ref_name == 'test/windows11-desktop'
+        run: test -s evidence/desktop-verified.txt
       - name: Capture a Windows image tool error on the disposable guest and export it after closure
         if: github.ref_name == 'test/windows11-diagnostics'
         run: |

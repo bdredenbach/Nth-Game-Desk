@@ -10,7 +10,6 @@ import java.nio.charset.StandardCharsets;
 
 /** Fixed Windows PE actions, sent through the VM's local keyboard monitor. */
 final class SetupKeys {
-    static final String[] CLASSIC = {"x:\\setup.exe"};
     static final String[] LOG = {
             "set nthlog=",
             "for /r x:\\ %f in (setupact*.log) do @set \"nthlog=%f\"",

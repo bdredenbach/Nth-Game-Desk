@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 import java.util.zip.*;
 
 final class WindowsVm {
+    enum BootMode { DRIVE, SETUP, SETUP_US }
     private static final long GIB = 1024L * 1024 * 1024;
     static final List<String> TPM_ARGS = Collections.unmodifiableList(Arrays.asList(
             "socket", "--tpm2", "--tpmstate", "dir=tpm", "--ctrl", "type=unixio,path=tpm.sock", "--terminate",
@@ -186,16 +187,27 @@ final class WindowsVm {
         return p;
     }
 
-    void start(boolean setup, Consumer<String> status) throws IOException, InterruptedException {
+    void start(BootMode mode, Consumer<String> status) throws IOException, InterruptedException {
+        boolean setup = mode != BootMode.DRIVE;
         // Android can reclaim the UI process while its native guest is still shutting down.
         // A live monitor belongs to this app-private VM and its existing disk writer.
         if (new File(home, "monitor.sock").exists()) {
-            try (LocalSocket monitor = socket("monitor.sock")) {
-                reattached = true;
-                status.accept("Reconnecting to the running Windows 11 drive…");
-                return;
-            } catch (IOException staleSocket) {
-                // The previous process exited and left its socket file behind.
+            LocalSocket active = null;
+            try { active = socket("monitor.sock"); }
+            catch (IOException staleSocket) { /* The previous process has exited. */ }
+            if (active != null) {
+                try (LocalSocket monitor = active) {
+                    if (mode == BootMode.SETUP_US) {
+                        monitor.setSoTimeout(3500);
+                        readMonitorReply(monitor.getInputStream());
+                        monitor.getOutputStream().write("info block\n".getBytes(StandardCharsets.US_ASCII));
+                        if (!readMonitorReply(monitor.getInputStream()).contains("setup-us-v1.img"))
+                            throw new IOException("Open the running Windows session and close it before starting Setup with English (US).");
+                    }
+                    reattached = true;
+                    status.accept("Reconnecting to the running Windows 11 drive…");
+                    return;
+                }
             }
         }
         status.accept("Preparing the Windows 11 drive…");
@@ -221,6 +233,22 @@ final class WindowsVm {
         if (!setup) Collections.addAll(args,"-device","usb-net,id=windows-net,netdev=net,bus=usb.0,port=4");
         if (setup) Collections.addAll(args,"-drive","if=none,id=media,media=cdrom,format=raw,readonly=on,file=setup.iso",
                 "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
+        if (mode == BootMode.SETUP_US) {
+            Path localeImage = new File(home, "setup-us-v1.img").toPath();
+            if (!Files.isRegularFile(localeImage)) {
+                Path part = Files.createTempFile(home.toPath(), "setup-us-", ".part");
+                try (InputStream input = new GZIPInputStream(app.getAssets().open("windows11/setup-us.img.gz"))) {
+                    Files.copy(input, part, StandardCopyOption.REPLACE_EXISTING);
+                    Files.move(part, localeImage, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                } finally {
+                    Files.deleteIfExists(part);
+                }
+            }
+            Collections.addAll(args, "-drive", "if=none,id=locale,format=raw,file=setup-us-v1.img,readonly=on",
+                    "-device", "usb-storage,id=locale-usb,drive=locale,bus=usb.0,port=5,removable=on");
+            Files.write(log.toPath(), "Setup language and keyboard: English (US)\n".getBytes(StandardCharsets.UTF_8),
+                    StandardOpenOption.APPEND);
+        }
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);
     }

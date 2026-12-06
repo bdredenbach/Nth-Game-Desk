@@ -66,6 +66,16 @@ def verify():
                 d.shell('input','tap',str((r+x)//2),str((y+b)//2));break
         return False
     assert d.wait_for(select,65,1),labels()
+    use_defaults = os.environ.get('SETUP_US') == '1'
+    if use_defaults:
+        assert d.wait_for(lambda: any('offline' in v for v in labels()), 150, 1), labels()
+        for label in ('Close', 'Close'):
+            assert d.tap(label), labels()
+        time.sleep(3)
+        d.home()
+        assert d.wait_for(lambda: d.tap('Windows 11'), 120, 1), labels()
+        assert d.wait_for(lambda: d.tap('Start Setup with English (US)'), 60, 1), labels()
+        assert d.wait_for(lambda: 'Windows Setup · English (US) · offline' in labels(), 150, 1), labels()
     smoke = os.environ.get('FIRMWARE_ONLY') == '1'
     deadline=time.monotonic()+(120 if smoke else 1000);last='';clicked=False;before=''
     while time.monotonic()<deadline:
@@ -77,6 +87,13 @@ def verify():
         if 'press any key' in txt:d.tap('Space')
         if 'windows 11' in txt and 'last boot' in txt and ('stopped' in txt or 'did not open' in txt or 'closed' in txt or 'choose another' in txt or 'exited with status' in txt):
             raise AssertionError(txt)
+        if use_defaults:
+            if 'license terms' in txt or 'applicable notices' in txt:
+                (out/'english-setup-license.png').write_bytes(data)
+                print('English (US) shelf option reached the license page with the adapter offline.', flush=True)
+                return
+            time.sleep(3)
+            continue
         language=any(t in txt for t in ('language to install','language settings','time and currency'))
         if language and os.getenv('STOP_AT_LANGUAGE'):
             (out/'setup-language.png').write_bytes(data)

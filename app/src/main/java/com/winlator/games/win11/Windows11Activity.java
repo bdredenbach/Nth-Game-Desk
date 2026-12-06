@@ -10,6 +10,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.*;
 import java.io.*;
 import java.util.concurrent.*;
+import com.winlator.games.win11.WindowsVm.BootMode;
 
 /** Full-system emulator on the dedicated Windows 11 disk. All guest files live outside Wine. */
 public final class Windows11Activity extends Activity {
@@ -49,8 +50,11 @@ public final class Windows11Activity extends Activity {
         if(failure!=null){TextView detail=text(column,failure,15);detail.setTextIsSelectable(true);}
         button(column,"Run startup test",this::runStartupTest);
         if(startup.report.isFile())button(column,"Last startup test",this::showStartupReport);
-        if(vm.iso.isFile())button(column,"Start Windows Setup",()->boot(true));
-        if(vm.disk.isFile())button(column,"Boot Windows drive",()->boot(false));
+        if(vm.iso.isFile()) {
+            button(column,"Start Windows Setup",()->boot(BootMode.SETUP));
+            button(column,"Start Setup with English (US)",()->boot(BootMode.SETUP_US));
+        }
+        if(vm.disk.isFile())button(column,"Boot Windows drive",()->boot(BootMode.DRIVE));
         button(column,vm.iso.isFile()?"Choose another ARM64 ISO":"Choose ARM64 ISO",this::pick);
         button(column,"Get ISO from Microsoft",()->{
             try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(DOWNLOAD)));}
@@ -111,31 +115,25 @@ public final class Windows11Activity extends Activity {
         if(req!=MEDIA || result!=RESULT_OK || data==null || data.getData()==null)return;
         Uri uri=data.getData();busy=true;
         column=layout();setContentView(column);status=text(column,"Opening installation media…",18);
-        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(true));}catch(Exception e){ui(()->menu(message(e)));}});
+        worker.execute(()->{try{vm.importIso(uri,this::status);ui(()->boot(BootMode.SETUP));}catch(Exception e){ui(()->menu(message(e)));}});
     }
     private void ui(Runnable r){runOnUiThread(()->{if(!closing&&!isDestroyed())r.run();});}
     private void status(String s){ui(()->status.setText(s));}
     private String message(Exception e){return e.getMessage()==null?e.getClass().getSimpleName():e.getMessage();}
     private void showSetupTools(Button toolsButton, WindowsVm session) {
-        String[] names = {"Open command prompt", "Start classic Setup", "Read Setup log", "Go to end of log"};
+        String[] names = {"Open command prompt", "Read Setup log", "Go to end of log"};
         new AlertDialog.Builder(this).setTitle("Windows Setup tools")
                 .setItems(names, (dialog, choice) -> {
-                    String[] keys;
-                    switch (choice) {
-                        case 0: keys = new String[]{"shift-f10"}; break;
-                        case 3: keys = new String[]{"ctrl-end"}; break;
-                        default:
-                            boolean classic = choice == 1;
-                            new AlertDialog.Builder(this).setTitle(names[choice])
-                                    .setMessage(classic
-                                        ? "Use this on the blank first Setup page. Open the command prompt first and wait for the black window with an X: prompt."
-                                        : "Open the command prompt first and wait for the black window with an X: prompt. This opens a Windows Setup activity log in Notepad when available.")
-                                    .setPositiveButton("Run at prompt", (d, which) -> runSetupTool(
-                                            toolsButton, session, classic ? SetupKeys.CLASSIC : SetupKeys.LOG, true))
-                                    .setNegativeButton("Cancel", null).show();
-                            return;
+                    if (choice == 1) {
+                        new AlertDialog.Builder(this).setTitle("Read Setup log")
+                                .setMessage("Open the command prompt first and wait for the black window with an X: prompt. Game Desk will open the activity log in Windows Notepad.")
+                                .setPositiveButton("Run at prompt", (d, which) ->
+                                        runSetupTool(toolsButton, session, SetupKeys.LOG, true))
+                                .setNegativeButton("Cancel", null).show();
+                    } else {
+                        String key = choice == 0 ? "shift-f10" : "ctrl-end";
+                        runSetupTool(toolsButton, session, new String[]{key}, false);
                     }
-                    runSetupTool(toolsButton, session, keys, false);
                 }).setNegativeButton("Cancel", null).show();
     }
 
@@ -152,7 +150,8 @@ public final class Windows11Activity extends Activity {
         }, "Windows Setup keyboard").start();
     }
 
-    private void boot(boolean setup){
+    private void boot(BootMode mode){
+        boolean setup = mode != BootMode.DRIVE;
         busy=true;column=layout();setContentView(column);status=text(column,"Starting Windows 11…",14);
         VmScreen display=new VmScreen(this);screen=display;column.addView(display,new LinearLayout.LayoutParams(-1,0,1));
         HorizontalScrollView keyBar=new HorizontalScrollView(this);column.addView(keyBar);
@@ -185,14 +184,15 @@ public final class Windows11Activity extends Activity {
         worker.execute(()->{
             String result;
             try{
-                session.start(setup,this::status);
+                session.start(mode,this::status);
                 LocalSocket connection=null;
                 for(int i=0;i<300 && session.running() && !closing;i++){
                     try{connection=session.socket("screen.sock");break;}catch(IOException pending){SystemClock.sleep(100);}
                 }
                 if(connection==null)throw new IOException("Windows display did not open.");
                 display.display(connection,()->{
-                    status(setup?"Windows Setup · offline · tap Network when you need a connection":"Windows 11");
+                    if (mode == BootMode.SETUP_US) status("Windows Setup · English (US) · offline");
+                    else status(setup?"Windows Setup · offline · tap Network when you need a connection":"Windows 11");
                     if(setup) session.bootFromSelectedMedia(display);
                 });
                 result="Windows session ended.";

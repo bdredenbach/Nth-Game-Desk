@@ -49,9 +49,22 @@ if early:
     sp.run(['mkfs.fat','-n','NTHLOGS',str(img)],check=True)
     # This private VM started with a new sparse Windows target and the evaluation ISO.
     target=Path('windows.raw')
+    import struct
     with target.open('rb') as f:
-        if target.stat().st_size != 80*1024**3 or any(f.read(2*1024**2)):
-            raise RuntimeError('Expected a new blank virtual disk on the disposable runner.')
+        header=f.read(2*1024**2)
+    kinds=[header[n+4] for n in range(446,510,16)]
+    print('Disposable target bytes:',target.stat().st_size,'allocated:',target.stat().st_blocks*512,
+          'MBR partition types:',kinds,'GPT header:',header[512:520].hex(),flush=True)
+    if target.stat().st_size != 80*1024**3: raise RuntimeError('Unexpected target capacity')
+    if any(kinds):
+        if sorted(kinds) != [0,0,0,238] or header[512:520]!=b'EFI PART':
+            raise RuntimeError('Refusing a disk containing a partition')
+        lba=struct.unpack_from('<Q',header,512+72)[0]
+        count,item=struct.unpack_from('<II',header,512+80)
+        if not (1<=count<=4096 and 128<=item<=1024 and (lba*512+count*item)<=len(header)):
+            raise RuntimeError('Unexpected GPT layout')
+        if any(any(header[lba*512+i*item:lba*512+i*item+16]) for i in range(count)):
+            raise RuntimeError('Refusing a populated GPT on the disposable runner')
     batch=out/'collect.cmd'
     src=Path(os.environ['GITHUB_WORKSPACE'])/'tools/windows11/image-test.cmd'
     batch.write_bytes(src.read_text().replace('\r\n','\n').replace('\n','\r\n').encode('ascii'))

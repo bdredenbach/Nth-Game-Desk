@@ -237,7 +237,8 @@ final class WindowsVm {
             Path localeImage = new File(home, "setup-us-v1.img").toPath();
             if (!Files.isRegularFile(localeImage)) {
                 Path part = Files.createTempFile(home.toPath(), "setup-us-", ".part");
-                try (InputStream input = new GZIPInputStream(app.getAssets().open("windows11/setup-us.img.gz"))) {
+                // Android packages .gz source assets under their decompressed names.
+                try (InputStream input = app.getAssets().open("windows11/setup-us.img")) {
                     Files.copy(input, part, StandardCopyOption.REPLACE_EXISTING);
                     Files.move(part, localeImage, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                 } finally {

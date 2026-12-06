@@ -60,7 +60,8 @@ def save(stage):
 
 def enter_bad_edition(directory):
     # The test types an unlisted edition in this disposable guest, before any target-disk write.
-    monitor=Path(directory)/'user/0'/d.PKG/'no_backup/windows11/image-install'
+    homes=[Path(directory)/part/d.PKG/'no_backup/windows11/image-install' for part in ('data','user/0')]
+    monitor=next(p for p in homes if (p/'monitor.sock').exists())
     os.chdir(monitor)
     with socket.socket(socket.AF_UNIX) as s:
         s.settimeout(5)
@@ -83,6 +84,11 @@ if __name__=='__main__':
     if stage=='legacy':
         seed()
         save(stage)
+    elif stage=='open':
+        d.home()
+        tap('Windows 11')
+        tap('Guided Windows install')
+        assert d.wait_for(lambda: 'Windows 11 Enterprise Evaluation' in labels(),700,3),labels()
     elif stage=='inject':
         enter_bad_edition(sys.argv[2])
     elif stage=='error':

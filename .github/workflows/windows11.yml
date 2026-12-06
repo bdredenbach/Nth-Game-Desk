@@ -111,7 +111,8 @@ jobs:
       - name: Capture a Windows image tool error on the disposable guest and export it after closure
         if: github.ref_name == 'test/windows11-diagnostics'
         run: |
-          python3 -u tools/windows11/verify_guided_install.py choose
+          adb shell "cat /sdcard/Download/Windows11-arm64.iso | run-as com.nthwinpc sh -c 'cat > no_backup/windows11/setup.iso'"
+          python3 -u tools/windows11/verify_diagnostics.py open
           sudo python3 tools/windows11/verify_diagnostics.py inject "$RUNNER_TEMP/redroid-data"
           python3 -u tools/windows11/verify_diagnostics.py error
       - name: Reach the license terms from the English (US) Setup shelf option

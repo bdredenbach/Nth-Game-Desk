@@ -22,7 +22,7 @@ jobs:
           name: emulator-test-apk
           path: candidate
           github-token: ${{ github.token }}
-          run-id: 47586558865
+          run-id: 47588454224
       - name: Prepare Android test tools
         run: |
           mkdir -p evidence
@@ -73,6 +73,9 @@ jobs:
           adb shell run-as com.nthwinpc mkdir -p no_backup/windows11
           adb shell "cat /sdcard/Download/Windows11-arm64.iso | run-as com.nthwinpc sh -c 'cat > no_backup/windows11/setup.iso'"
           python3 -u tools/windows11/test_retained_iso.py
+      - name: Read the guest activity log if Setup is still blank
+        if: failure()
+        run: python3 -u tools/windows11/verify_setup_tools.py
       - uses: actions/upload-artifact@v4
         if: always()
         with:

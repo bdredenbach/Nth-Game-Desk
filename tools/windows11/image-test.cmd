@@ -16,9 +16,9 @@ if errorlevel 1 goto :fail
 echo IMAGE_READ >>status.txt
 (echo select disk 0& echo detail disk& echo list partition& echo exit)>X:\inspect-disk.txt
 diskpart /s X:\inspect-disk.txt >disk-info.txt
-findstr /i /c:"NTHWIN11" /c:"QEMU NVMe" disk-info.txt >nul
+call :contains disk-info.txt "QEMU NVMe"
 if errorlevel 1 goto :fail
-findstr /i /c:"There are no partitions" disk-info.txt >nul
+call :contains disk-info.txt "There are no partitions"
 if errorlevel 1 goto :fail
 if exist S:\nul goto :fail
 if exist W:\nul goto :fail
@@ -43,3 +43,12 @@ goto :eof
 :fail
 echo FAILED >>status.txt
 echo FAILED>done.txt
+
+exit /b 1
+
+:contains
+for /f "usebackq delims=" %%L in ("%~1") do (
+  set "line=%%L"
+  if not "!line:%~2=!"=="!line!" exit /b 0
+)
+exit /b 1

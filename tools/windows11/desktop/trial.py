@@ -100,8 +100,11 @@ def live():
         return False
 
 def boot():
+    # Match the normal shelf registration after BCDBoot succeeds on a new drive.
+    assert 'READY' in (out/'efi.txt').read_text()
+    d.adb('shell','run-as',d.PKG,'touch','no_backup/windows11/image-install/guided-installed',check=True)
     shelf()
-    tap('Boot image-installed Windows')
+    tap('Start Windows')
     assert d.wait_for(live,120,2)
     assert 'setup.iso' not in monitor('info block'), 'Desktop test must boot the installed disk alone'
 

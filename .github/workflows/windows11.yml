@@ -123,6 +123,12 @@ jobs:
       - name: Install the guest EFI boot files with Windows PE
         if: github.ref_name == 'test/windows11-desktop'
         run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py efi
+      - uses: actions/upload-artifact@v4
+        if: github.ref_name == 'test/windows11-desktop' && success()
+        with:
+          name: prepared-windows-boot-files
+          path: evidence/efi.txt
+          retention-days: 3
       - name: Boot the prepared disk in Game Desk with the ISO disconnected
         if: github.ref_name == 'test/windows11-desktop'
         run: sudo --preserve-env=ANDROID_SERIAL,RUNNER_TEMP python3 -u tools/windows11/desktop/trial.py boot

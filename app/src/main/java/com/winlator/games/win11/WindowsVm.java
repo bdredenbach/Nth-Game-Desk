@@ -210,7 +210,7 @@ final class WindowsVm {
                         monitor.getOutputStream().write("info block\n".getBytes(StandardCharsets.US_ASCII));
                         String drives = readMonitorReply(monitor.getInputStream());
                         boolean matches = mode == BootMode.IMAGE_DRIVE ? !drives.contains("setup.iso")
-                                : drives.contains(imageInstall ? "image-tools-v1.img" : "setup-us-v1.img");
+                                : drives.contains(imageInstall ? "image-tools-v2.img" : "setup-us-v1.img");
                         if (!matches) throw new IOException("Close the other running Windows session before switching boot modes.");
                     }
                     reattached = true;
@@ -244,7 +244,7 @@ final class WindowsVm {
                 "-device","usb-storage,bus=usb.0,port=3,drive=media,bootindex=1");
         if (mode == BootMode.SETUP_US || imageInstall) {
             String asset = imageInstall ? "windows11/image-install.img" : "windows11/setup-us.img";
-            Path localeImage = new File(home, imageInstall ? "image-tools-v1.img" : "setup-us-v1.img").toPath();
+            Path localeImage = new File(home, imageInstall ? "image-tools-v2.img" : "setup-us-v1.img").toPath();
             if (!Files.isRegularFile(localeImage)) {
                 Path part = Files.createTempFile(home.toPath(), "setup-us-", ".part");
                 // Android packages .gz source assets under their decompressed names.
@@ -256,7 +256,7 @@ final class WindowsVm {
                 }
             }
         }
-        if (imageInstall) Collections.addAll(args, "-drive", "if=none,id=helper,format=raw,file=image-tools-v1.img,readonly=on",
+        if (imageInstall) Collections.addAll(args, "-drive", "if=none,id=helper,format=raw,file=image-tools-v2.img,readonly=on",
                 "-device", "usb-storage,id=image-tools,drive=helper,bus=usb.0,port=5,removable=on");
         status.accept("Booting Windows 11 ARM64…");
         launch("libwin11qemu.so",args,false);

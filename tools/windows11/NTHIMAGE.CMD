@@ -32,9 +32,9 @@ set "work=X:\nth-image"
 if not exist "%work%\" md "%work%"
 (echo select disk 0&echo detail disk&echo list partition&echo exit)>"%work%\inspect.txt"
 diskpart /s "%work%\inspect.txt" >"%work%\disk.txt"
-findstr /i /c:"QEMU NVMe" /c:"NTHIMAGE" "%work%\disk.txt" >nul
+call :contains "%work%\disk.txt" "QEMU NVMe"
 if errorlevel 1 goto unknown
-findstr /i /c:"There are no partitions" "%work%\disk.txt" >nul
+call :contains "%work%\disk.txt" "There are no partitions"
 if errorlevel 1 goto existing
 if exist S:\ goto letters
 if exist W:\ goto letters
@@ -72,16 +72,16 @@ if not exist S:\ (
   (echo select disk 0&echo select partition 1&echo assign letter=S&echo exit)>"%work%\efi.txt"
   diskpart /s "%work%\efi.txt"
 )
-vol S: | findstr /i /c:"NTH_EFI" >nul
+call :label S: NTH_EFI
 if errorlevel 1 goto unknown
 set "efi=S:"
 echo Resuming the interrupted Windows image on !os!.
 call :confirm
 if errorlevel 1 exit /b 0
 :apply
-vol !efi! | findstr /i /c:"NTH_EFI" >nul
+call :label !efi! NTH_EFI
 if errorlevel 1 goto unknown
-vol !os! | findstr /i /c:"NTH_WIN" >nul
+call :label !os! NTH_WIN
 if errorlevel 1 goto unknown
 if not exist "!os!\NthScratch\" md "!os!\NthScratch"
 echo Applying Windows. Keep this VM open until the completion message.
@@ -121,4 +121,18 @@ type "%work%\disk.txt"
 exit /b 1
 :failed
 echo Image installation stopped. Read the Windows error above.
+exit /b 1
+
+
+:label
+vol %~1 >"%work%\volume.txt" 2>&1
+if errorlevel 1 exit /b 1
+call :contains "%work%\volume.txt" "%~2"
+exit /b %errorlevel%
+
+:contains
+for /f "usebackq delims=" %%L in ("%~1") do (
+  set "line=%%L"
+  if not "!line:%~2=!"=="!line!" exit /b 0
+)
 exit /b 1

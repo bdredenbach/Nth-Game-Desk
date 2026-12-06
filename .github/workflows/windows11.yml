@@ -134,6 +134,21 @@ jobs:
       - name: Apply the selected edition and build the EFI boot files on an isolated disk
         if: github.ref_name == 'test/windows11-image-install'
         run: python3 -u tools/windows11/verify_image_install.py apply
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-image-install'
+        with:
+          name: windows-image-apply-start
+          path: evidence/
+          retention-days: 7
+      - name: Complete the Windows file copy and verify the boot files
+        if: github.ref_name == 'test/windows11-image-install'
+        run: python3 -u tools/windows11/verify_image_install.py ready
+      - uses: actions/upload-artifact@v4
+        if: always() && github.ref_name == 'test/windows11-image-install'
+        with:
+          name: windows-image-boot-files
+          path: evidence/
+          retention-days: 7
       - name: Boot Windows from the independent image drive
         if: github.ref_name == 'test/windows11-image-install'
         run: python3 -u tools/windows11/verify_image_install.py boot
